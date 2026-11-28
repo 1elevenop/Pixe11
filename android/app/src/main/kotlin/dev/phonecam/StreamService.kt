@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.Manifest
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
@@ -15,8 +16,10 @@ import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import android.view.Surface
 import dev.phonecam.camera.CameraCaps
@@ -33,8 +36,11 @@ import dev.phonecam.media.AudioCapture
 import dev.phonecam.media.CodecConfigAccumulator
 import dev.phonecam.media.MicState
 import dev.phonecam.media.ConfigFallback
+import dev.phonecam.media.StatsMeter
 import dev.phonecam.media.StreamConfig
 import dev.phonecam.media.VideoEncoder
+import dev.phonecam.net.Advertiser
+import dev.phonecam.net.MsgType
 import dev.phonecam.net.ServerListener
 import dev.phonecam.net.StreamServer
 import dev.phonecam.net.WifiAddressWatcher
@@ -70,6 +76,7 @@ class StreamService : Service() {
     private lateinit var server: StreamServer
     private lateinit var camera: CameraController
     private lateinit var wifi: WifiAddressWatcher
+    private lateinit var advertiser: Advertiser
     private lateinit var cameraManager: CameraManager
     private var foreground = false   // main thread
 
@@ -92,6 +99,24 @@ class StreamService : Service() {
     @Volatile private var hello = JSONObject()
     @Volatile private var serverError: String? = null
 
+    // Control-thread confined (acquired/released only in the posted authed/gone/teardown blocks).
+    private val meter = StatsMeter()   // fed from the encoder output thread; thread-safe itself
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLocks = emptyList<WifiManager.WifiLock>()
+    private val statusTick = object : Runnable {
+        override fun run() {
+            try {
+                val (fps, kbps) = meter.snapshot(System.nanoTime())
+                val b = batteryInfo(registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+                if (b.tempC >= HOT_C) log("battery is hot: ${b.tempC} C")
+                server.sendJson(MsgType.STATUS, statusJson(b, fps, kbps))
+            } catch (t: Throwable) {
+                log("status tick failed: $t")
+            }
+            ctl.postDelayed(this, STATUS_MS)   // always rescheduled; gone/destroy remove it
+        }
+    }
+
     /** Preview SurfaceView buffer size (16:9, <= 1080p); null until the camera list is read. */
     @Volatile var previewSize: Size2? = null
         private set
@@ -113,6 +138,8 @@ class StreamService : Service() {
             mic.newSession()
             post("authed") {
                 fallback.newEpisode()   // a fresh client gets a fresh set of attempts
+                acquireLocks()
+                startStatusTicker()
                 resetCameraForNewClient()
                 startStreaming()
                 startAudio()
@@ -120,6 +147,8 @@ class StreamService : Service() {
         }
         override fun onKeyframeNeeded() { encoder?.requestKeyframe() }
         override fun onClientGone() = post("gone") {
+            stopStatusTicker()
+            releaseLocks()
             stopAudio()
             stopStreaming()
             // No PC left to turn it off (the preview may keep the camera running).
@@ -148,6 +177,7 @@ class StreamService : Service() {
         cameraManager = getSystemService(CameraManager::class.java)
         camera = CameraController(this, ::log) { why -> post("camera failure") { onStreamFailed("camera: $why", null) } }
         server = StreamServer(PORT, code, listener, ::log)
+        advertiser = Advertiser(this, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Streaming", NotificationManager.IMPORTANCE_LOW)
@@ -184,6 +214,7 @@ class StreamService : Service() {
                 try {
                     server.start()
                     serverError = null
+                    advertiser.start(PORT)
                 } catch (e: Exception) {
                     serverError = "Port $PORT unavailable: ${e.message}"
                     log(serverError!!)
@@ -199,9 +230,12 @@ class StreamService : Service() {
     override fun onDestroy() {
         foreground = false   // refresh() posted from now on must not re-post the notification
         wifi.stop()
+        advertiser.stop()
         onStateChanged = null
         runSync("teardown") {
             server.stop()        // no more listener callbacks after this
+            stopStatusTicker()
+            releaseLocks()
             stopAudio()
             stopStreaming()
             preview = null
@@ -279,6 +313,7 @@ class StreamService : Service() {
                         confirmed = true
                         post("confirm") { if (encoder?.cfg === c) fallback.succeeded(c) }
                     }
+                    meter.onFrame(data.size, System.nanoTime())
                     server.sendVideo(key, pts, data)
                 }
             }, ::log, { e -> post("encoder fatal") { onStreamFailed("encoder error ${e.diagnosticInfo}", c) } })
@@ -435,6 +470,46 @@ class StreamService : Service() {
         return true
     }
 
+    // ---- locks and status (control thread) ----
+
+    /**
+     * Keeps CPU and Wi-Fi awake while a client streams (screen off, doze-ish power save). Idempotent;
+     * released by [releaseLocks] on gone and on destroy. FULL_LOW_LATENCY only engages while the app is
+     * foreground with the screen on, so on API 29+ a HIGH_PERF lock covers the screen-off case.
+     */
+    @Suppress("DEPRECATION")   // HIGH_PERF is deprecated on API 29+ but still the one that holds with the screen off
+    private fun acquireLocks() {
+        if (wakeLock == null) {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhoneCam:stream").apply { setReferenceCounted(false) }
+        }
+        if (wifiLocks.isEmpty()) {
+            val wm = applicationContext.getSystemService(WifiManager::class.java)
+            val modes = if (Build.VERSION.SDK_INT >= 29)
+                listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+            else listOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+            wifiLocks = modes.map { wm.createWifiLock(it, "PhoneCam:stream").apply { setReferenceCounted(false) } }
+        }
+        try {
+            wakeLock?.acquire()
+            wifiLocks.forEach { it.acquire() }
+        } catch (e: Exception) {
+            log("acquiring locks failed: $e")
+        }
+    }
+
+    private fun releaseLocks() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wifiLocks.forEach { if (it.isHeld) it.release() }
+    }
+
+    private fun startStatusTicker() {
+        ctl.removeCallbacks(statusTick)
+        ctl.post(statusTick)   // first STATUS right away, then every second
+    }
+
+    private fun stopStatusTicker() = ctl.removeCallbacks(statusTick)
+
     // ---- helpers ----
 
     private fun post(what: String, block: () -> Unit) {
@@ -483,6 +558,7 @@ class StreamService : Service() {
         const val ACTION_STOP = "dev.phonecam.STOP"
         private const val CHANNEL = "stream"
         private const val NOTIFICATION_ID = 1
+        private const val STATUS_MS = 1000L
 
         fun log(msg: String) {
             Log.i(TAG, msg)

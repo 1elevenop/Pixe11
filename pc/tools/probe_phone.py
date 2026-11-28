@@ -44,6 +44,7 @@ class _Probe:
         self.first_frame: object = None
         self.video_before_config = 0
         self.states: list[str] = []
+        self.status_count = 0
         self.audio_packets = 0
         self.audio_bad_size = 0
         self.audio_samples = 0
@@ -106,7 +107,13 @@ class _Probe:
                 self.muted_nonzero += nonzero
 
     def on_status(self, msg: dict) -> None:
-        pass
+        with self.lock:
+            self.status_count += 1
+        print(
+            f"STATUS: battery {msg.get('battery')}% charging={msg.get('charging')} "
+            f"temp {msg.get('temp_c')} C fps {msg.get('fps')} bitrate {msg.get('bitrate_kbps')} kbps"
+            + (" HOT" if msg.get("hot") else "")
+        )
 
 
 def _save_png(frame, path: str) -> None:
@@ -168,6 +175,7 @@ def main() -> int:
             f"({probe.audio_peak / 32768 * 100:.1f}% FS), bad-size packets {probe.audio_bad_size}, "
             f"pts regressions {probe.audio_pts_regressions}"
         )
+        print(f"status: {probe.status_count} messages ({probe.status_count / elapsed:.1f}/s)")
         ok = probe.keyframes > 0 and probe.frames > 0 and probe.video_before_config == 0
         if args.mic_test:
             muted_ok = probe.muted_packets > 0 and probe.muted_nonzero == 0
