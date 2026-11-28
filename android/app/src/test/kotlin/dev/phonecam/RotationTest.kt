@@ -31,11 +31,25 @@ class RotationTest {
         assertEquals(0, streamRotation(0, 0, front = false))
     }
 
-    @Test fun displayRotationToDeviceOrientation() {
-        assertEquals(0, deviceOrientationForDisplay(0))
-        assertEquals(270, deviceOrientationForDisplay(90))    // Surface.ROTATION_90: top of the phone to the left
-        assertEquals(180, deviceOrientationForDisplay(180))
-        assertEquals(90, deviceOrientationForDisplay(270))
+    @Test fun heldOrientationIsUnknownUntilTheFirstReading() {
+        // Regression: the service seeded the orientation from the display rotation. Under
+        // sensorLandscape the display was ROTATION_270 while the phone was held upright, so the
+        // back camera reported 180 instead of 90.
+        val held = HeldOrientation()
+        assertNull(held.quadrant)
+        assertNull(held.rotation(90, front = false))
+        assertEquals(false, held.onReading(-1))   // flat: still unknown
+        assertNull(held.rotation(90, front = false))
+    }
+
+    @Test fun heldUprightGives90ForTheBackCamera() {
+        val held = HeldOrientation()
+        assertEquals(true, held.onReading(355))   // what the Redmi Note 8 Pro reports held upright
+        assertEquals(90, held.rotation(90, front = false))
+        assertEquals(270, held.rotation(270, front = true))
+        assertEquals(false, held.onReading(356))  // same quadrant: no change
+        assertEquals(true, held.onReading(265))   // turned to landscape (top to the left)
+        assertEquals(0, held.rotation(90, front = false))
     }
 
     @Test fun quantiserStartsAtNearestQuadrant() {

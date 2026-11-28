@@ -12,12 +12,6 @@ fun streamRotation(deviceOrientation: Int, sensorOrientation: Int, front: Boolea
     return Math.floorMod(sensorOrientation + dev, 360)
 }
 
-/**
- * Device orientation (OrientationEventListener convention) matching a display rotation in degrees
- * (Surface.ROTATION_* x 90): the display turns against the device, e.g. ROTATION_90 is the phone
- * held with its top to the left = 270.
- */
-fun deviceOrientationForDisplay(displayRotationDeg: Int): Int = Math.floorMod(-displayRotationDeg, 360)
 
 /**
  * Snaps OrientationEventListener degrees (0..359, or -1 when the phone lies flat) to a quadrant
@@ -46,4 +40,27 @@ class OrientationQuantiser(initial: Int? = null) {
     companion object {
         const val HYSTERESIS = 60
     }
+}
+
+/**
+ * How the phone is held, fed by OrientationEventListener readings (main thread) and read from the
+ * control thread. Unknown until the first reading: it is deliberately not guessed from the display
+ * rotation, which under sensorLandscape is landscape even while the phone is held upright.
+ */
+class HeldOrientation {
+    private val quantiser = OrientationQuantiser()
+
+    @Volatile var quadrant: Int? = null
+        private set
+
+    /** One reading; true when the quadrant changed. */
+    @Synchronized fun onReading(degrees: Int): Boolean {
+        val before = quadrant
+        quadrant = quantiser.update(degrees)
+        return quadrant != before
+    }
+
+    /** STATUS `rotation` for a camera, or null while the orientation is unknown. */
+    fun rotation(sensorOrientation: Int, front: Boolean): Int? =
+        quadrant?.let { streamRotation(it, sensorOrientation, front) }
 }

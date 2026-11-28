@@ -244,6 +244,7 @@ class _Probe:
         print(
             f"STATUS: battery {msg.get('battery')}% charging={msg.get('charging')} "
             f"temp {msg.get('temp_c')} C fps {msg.get('fps')} bitrate {msg.get('bitrate_kbps')} kbps"
+            f" rotation {msg.get('rotation', '-')}"
             + (" HOT" if msg.get("hot") else "")
         )
 

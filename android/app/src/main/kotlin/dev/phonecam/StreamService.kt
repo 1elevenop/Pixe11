@@ -12,7 +12,6 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.hardware.camera2.CameraManager
-import android.hardware.display.DisplayManager
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -22,7 +21,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
-import android.view.Display
 import android.view.OrientationEventListener
 import android.view.Surface
 import dev.phonecam.camera.CameraCaps
@@ -117,7 +115,8 @@ class StreamService : Service() {
     private val meter = StatsMeter()   // fed from the encoder output thread; thread-safe itself
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLocks = emptyList<WifiManager.WifiLock>()
-    private var orientation = OrientationQuantiser()
+    private val held = HeldOrientation()   // kept across clients: the phone is still held the same way
+    @Volatile private var firstReading = true
     private var statusRunning = false
     private var sentRotation: Int? = null
     private val statusTick = object : Runnable {
@@ -208,7 +207,14 @@ class StreamService : Service() {
         failedPairings = pairingFailures(this)
         cameraManager = getSystemService(CameraManager::class.java)
         orientationListener = object : OrientationEventListener(this) {
-            override fun onOrientationChanged(degrees: Int) = post("orientation") { onOrientation(degrees) }
+            // Main thread: quantised here so a busy control thread (encoder start) cannot delay it.
+            override fun onOrientationChanged(degrees: Int) {
+                if (firstReading) {
+                    firstReading = false
+                    log("first orientation reading $degrees")
+                }
+                if (held.onReading(degrees)) post("orientation") { onHeldChanged() }
+            }
         }
         camera = CameraController(this, ::log) { why -> post("camera failure") { onStreamFailed("camera: $why", null) } }
         server = StreamServer(PORT, code, listener, ::log, throttle = AuthThrottle(initialFailures = failedPairings))
@@ -542,11 +548,9 @@ class StreamService : Service() {
     private fun startStatusTicker() {
         ctl.removeCallbacks(statusTick)
         if (!statusRunning) {
-            // Until the first reading, assume the phone is held the way the display is turned.
-            val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-            orientation = OrientationQuantiser(display?.let { deviceOrientationForDisplay(it.rotation * 90) })
+            firstReading = true
             if (orientationListener.canDetectOrientation()) orientationListener.enable()
-            else log("no orientation sensor; rotation follows the display at start")
+            else log("no orientation sensor; STATUS carries no rotation")
         }
         statusRunning = true
         sentRotation = null
@@ -570,18 +574,13 @@ class StreamService : Service() {
 
     /** STATUS `rotation` for the current camera and how the phone is held; null while unknown. */
     private fun currentRotation(): Int? {
-        val held = orientation.quadrant ?: return null
         val caps = cameras[cameraId] ?: return null
-        return streamRotation(held, caps.sensorOrientation, front = caps.facing == "front")
+        return held.rotation(caps.sensorOrientation, front = caps.facing == "front")
     }
 
-    private fun onOrientation(degrees: Int) {
-        if (!statusRunning) return   // a reading queued before the listener was disabled
-        val before = orientation.quadrant
-        if (orientation.update(degrees) != before) {
-            log("phone held at ${orientation.quadrant} deg; stream rotation ${currentRotation()}")
-            sendRotationIfChanged()
-        }
+    private fun onHeldChanged() {
+        log("phone held at ${held.quadrant} deg; stream rotation ${currentRotation()}")
+        sendRotationIfChanged()
     }
 
     /** Sends STATUS now (rather than at the next tick) when the PC's rotation would change. */
