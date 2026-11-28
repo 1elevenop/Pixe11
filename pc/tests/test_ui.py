@@ -505,3 +505,21 @@ def test_signals_queued_before_disconnect_are_ignored(qapp, settings):
         assert not win.controls.res_combo.isEnabled()  # stale HELLO did not re-enable the controls
     finally:
         win.close()
+
+
+def test_clearing_the_lut_removes_the_loaded_message(qapp, settings, tmp_path):
+    from tests.test_lut import INVERT, cube_text
+
+    good = tmp_path / "invert.cube"
+    good.write_text(cube_text(2, INVERT))
+    win, _ = make_window(settings)
+    try:
+        assert win.load_lut(str(good))
+        assert win.message_label.text() == "LUT loaded: invert.cube"
+        win.controls.lut_clear_button.click()
+        assert win.message_label.text() == ""
+        win._on_message("Virtual camera unavailable: x")  # other messages are left alone
+        win._clear_lut()
+        assert win.message_label.text() == "Virtual camera unavailable: x"
+    finally:
+        win.close()

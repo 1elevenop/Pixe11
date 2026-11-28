@@ -412,6 +412,8 @@ class MainWindow(QMainWindow):
         return True
 
     def _clear_lut(self) -> None:
+        if self.message_label.text().startswith("LUT loaded"):
+            self.message_label.clear()  # no longer true
         self._lut = None
         self._settings.remove("output/lut_path")
         self.controls.set_lut_name(None)

@@ -195,6 +195,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         status.text = s?.statusLine() ?: "Press Start to stream"
         codeView.text = s?.code ?: pairingCode(this)   // the service rotates it after many wrong codes
         previewHint.visibility = if (s == null) View.VISIBLE else View.GONE
+        // Stopped: hide the SurfaceView so it does not keep showing the camera's last frame. Hiding
+        // destroys its surface (surfaceDestroyed detaches); showing it again recreates it and re-attaches.
+        val previewVis = if (s == null) View.INVISIBLE else View.VISIBLE
+        if (preview.visibility != previewVis) preview.visibility = previewVis
 
         val settled = settle(pending, running = s != null)
         if (settled != pending) {
