@@ -16,6 +16,7 @@ import org.json.JSONObject
  *   starts from them) and calls [restart] with the unchanged stream config. If [restart] rejects it
  *   (returns false) the old camera and settings are restored.
  * - `keyframe` and `mic` are not camera controls; the service handles them.
+ * - [reset] starts a new client session: the given (default) camera with its default settings.
  */
 class ControlHandler(
     caps: CameraCaps,
@@ -30,6 +31,17 @@ class ControlHandler(
         private set
     var settings: CameraSettings = CameraSettings.defaultsFor(caps)
         private set
+
+    /**
+     * New client session: [to] (the default camera) with [CameraSettings.defaultsFor] settings, always
+     * pushed through [onSettings] (the PC shows defaults after every HELLO). Moving the stream to
+     * that camera is the caller's job.
+     */
+    fun reset(to: CameraCaps) {
+        caps = to
+        settings = CameraSettings.defaultsFor(to)
+        onSettings(settings)
+    }
 
     fun handle(cmd: JSONObject) {
         val name = cmd.optString("cmd")

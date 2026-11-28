@@ -340,15 +340,14 @@ class CameraController(
             b.set(CaptureRequest.CONTROL_AWB_MODE, mode)
         }
 
-        if (c.ois) {
+        val stab = stabilizationFor(s.stabilization, c)
+        stab.ois?.let {
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
-                if (s.stabilization) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
-                else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+                if (it) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
         }
-        if (c.eis) {
+        stab.eis?.let {
             b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                if (s.stabilization) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
-                else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                if (it) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
         }
     }
 

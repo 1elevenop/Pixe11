@@ -195,11 +195,11 @@ class ControlHandlerTest {
         val h = handler()
         h.handle(cmd("""{"cmd":"ae_lock","on":true}"""))
         h.handle(cmd("""{"cmd":"exposure_comp","index":-40}"""))
-        h.handle(cmd("""{"cmd":"stabilization","on":false}"""))
+        h.handle(cmd("""{"cmd":"stabilization","on":true}"""))
         h.handle(cmd("""{"cmd":"shutter","ns":1}"""))
         assertTrue(h.settings.aeLock)
         assertEquals(-12, h.settings.evIndex)
-        assertFalse(h.settings.stabilization)
+        assertTrue(h.settings.stabilization)
         assertEquals(100_000L, h.settings.shutterNs)
         h.handle(cmd("""{"cmd":"af_lock","on":true}"""))
         assertTrue(h.settings.afLock)
@@ -212,4 +212,26 @@ class ControlHandlerTest {
 
     private fun manualExposureFor(s: CameraSettings) =
         resolveManualExposure(s.iso, s.shutterNs, back.isoRange!!, back.shutterNs!!, 30, null, null)
+
+    @Test
+    fun stabilizationDefaultsOffLikeThePcCheckbox() {
+        assertFalse(CameraSettings().stabilization)
+        assertFalse(CameraSettings.defaultsFor(back).stabilization)
+    }
+
+    @Test
+    fun sessionResetGoesBackToDefaultCameraAndDefaults() {
+        val h = handler(front)
+        h.handle(cmd("""{"cmd":"zoom","ratio":3}"""))
+        settings.clear()
+        h.reset(back)
+        assertEquals("0", h.caps.id)
+        assertEquals(CameraSettings.defaultsFor(back), h.settings)
+        assertEquals(listOf(CameraSettings.defaultsFor(back)), settings)   // pushed to the camera
+        assertTrue(restarts.isEmpty())   // the service moves the stream itself
+        h.reset(back)                    // pushed again even when unchanged (controller may differ)
+        assertEquals(2, settings.size)
+        h.handle(cmd("""{"cmd":"torch","on":true}"""))
+        assertTrue(h.settings.torch)     // the reset camera's capabilities apply
+    }
 }

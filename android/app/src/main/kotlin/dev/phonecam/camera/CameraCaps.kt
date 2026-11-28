@@ -65,6 +65,16 @@ data class CameraCaps(
     private fun round3(v: Double) = (v * 1000).roundToLong() / 1000.0
 }
 
+/**
+ * [cameras] with the phone's default camera (the first back camera) moved to the front, others in
+ * their original order. HELLO lists them this way so the PC's camera combo index 0 is the camera the
+ * phone starts (and resets to) on each client session.
+ */
+fun withDefaultFirst(cameras: List<CameraCaps>): List<CameraCaps> {
+    val def = cameras.firstOrNull { it.facing == "back" } ?: return cameras
+    return listOf(def) + cameras.filter { it !== def }
+}
+
 /** HELLO payload: `{"cameras":[...], "codecs":[...]}`. */
 fun helloJson(cameras: List<CameraCaps>, codecs: List<String>): JSONObject = JSONObject()
     .put("cameras", JSONArray().also { a -> cameras.forEach { a.put(it.toHelloJson()) } })

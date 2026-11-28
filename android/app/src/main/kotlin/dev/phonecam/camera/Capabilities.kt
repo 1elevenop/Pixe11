@@ -13,7 +13,7 @@ import org.json.JSONObject
 
 /** HELLO capabilities (see [CameraCaps.toHelloJson]) for every camera usable for normal capture. */
 fun buildHello(manager: CameraManager, log: (String) -> Unit = {}): JSONObject =
-    helloJson(readCameraCaps(manager, log), availableCodecs())
+    helloJson(withDefaultFirst(readCameraCaps(manager, log)), availableCodecs())
 
 /** [CameraCaps] of every backward-compatible camera; a camera whose characteristics fail is skipped. */
 fun readCameraCaps(manager: CameraManager, log: (String) -> Unit = {}): List<CameraCaps> =

@@ -28,7 +28,8 @@ data class CameraSettings(
     val shutterNs: Long? = null,
     /** Manual focus distance; null = autofocus. */
     val focusDiopters: Float? = null,
-    val stabilization: Boolean = true,
+    /** Off by default, like the PC's checkbox and the RECORD template. */
+    val stabilization: Boolean = false,
 ) {
     companion object {
         /** Defaults for a freshly selected camera. */
@@ -38,6 +39,19 @@ data class CameraSettings(
 
 /** The protocol's preset white-balance modes (`wb{mode}` besides "manual"). */
 val WB_PRESETS = setOf("auto", "daylight", "cloudy", "incandescent", "fluorescent")
+
+/** LENS_OPTICAL_STABILIZATION_MODE / CONTROL_VIDEO_STABILIZATION_MODE on (true) or off; null = key not set. */
+data class StabilizationModes(val ois: Boolean?, val eis: Boolean?)
+
+/**
+ * Stabilization request modes: when [on], OIS if the camera has it, else EIS -- never both (Android
+ * advises against combining them, and EIS crops the frame and adds latency). When off, every
+ * available mode is explicitly OFF.
+ */
+fun stabilizationFor(on: Boolean, caps: CameraCaps) = StabilizationModes(
+    ois = if (caps.ois) on else null,
+    eis = if (caps.eis) on && !caps.ois else null,
+)
 
 enum class AfMode { OFF, AUTO, CONTINUOUS_VIDEO }
 

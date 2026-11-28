@@ -49,7 +49,6 @@ class CameraSettingsTest {
         )
         val bare = CameraCaps(id = "2", facing = "front")
         val hello = helloJson(listOf(caps, bare), listOf("h264", "hevc"))
-        println("HELLO example: $hello")
         val cam = hello.getJSONArray("cameras").getJSONObject(0)
         assertEquals(
             setOf("id", "facing", "sizes", "zoom", "torch", "ois", "eis", "iso", "shutter_ns",
@@ -77,4 +76,27 @@ class CameraSettingsTest {
     }
 
     private fun JSONArray.doubles() = (0 until length()).map { getDouble(it) }
+
+    @Test
+    fun stabilizationPrefersOisAndNeverUsesBoth() {
+        val both = CameraCaps(id = "0", ois = true, eis = true)
+        assertEquals(StabilizationModes(ois = true, eis = false), stabilizationFor(true, both))
+        assertEquals(StabilizationModes(ois = false, eis = false), stabilizationFor(false, both))
+        val eisOnly = CameraCaps(id = "0", eis = true)
+        assertEquals(StabilizationModes(ois = null, eis = true), stabilizationFor(true, eisOnly))
+        assertEquals(StabilizationModes(ois = null, eis = false), stabilizationFor(false, eisOnly))
+        val oisOnly = CameraCaps(id = "0", ois = true)
+        assertEquals(StabilizationModes(ois = true, eis = null), stabilizationFor(true, oisOnly))
+        assertEquals(StabilizationModes(null, null), stabilizationFor(true, CameraCaps(id = "0")))
+    }
+
+    @Test
+    fun helloListsTheDefaultCameraFirst() {
+        val cams = listOf(CameraCaps("1", "front"), CameraCaps("2", "external"), CameraCaps("0", "back"), CameraCaps("3", "back"))
+        assertEquals(listOf("0", "1", "2", "3"), withDefaultFirst(cams).map { it.id })
+        assertEquals(listOf("1", "2"), withDefaultFirst(cams.take(2)).map { it.id })   // no back camera: keep order
+        assertEquals(emptyList<CameraCaps>(), withDefaultFirst(emptyList()))
+        val hello = helloJson(withDefaultFirst(cams), listOf("h264"))
+        assertEquals("0", hello.getJSONArray("cameras").getJSONObject(0).getString("id"))
+    }
 }

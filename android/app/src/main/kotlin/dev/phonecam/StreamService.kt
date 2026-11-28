@@ -25,6 +25,7 @@ import dev.phonecam.camera.availableCodecs
 import dev.phonecam.camera.helloJson
 import dev.phonecam.camera.previewSize
 import dev.phonecam.camera.readCameraCaps
+import dev.phonecam.camera.withDefaultFirst
 import dev.phonecam.camera.sizeCaps
 import dev.phonecam.media.CodecConfigAccumulator
 import dev.phonecam.media.ConfigFallback
@@ -79,6 +80,7 @@ class StreamService : Service() {
     private val fallback = ConfigFallback()
     private var cameras = mapOf<String, CameraCaps>()
     private var controls: ControlHandler? = null   // null until the camera list is read
+    private var defaultCameraId = "0"               // HELLO's first camera
 
     @Volatile private var encoder: VideoEncoder? = null
     @Volatile private var hello = JSONObject()
@@ -102,10 +104,15 @@ class StreamService : Service() {
     private val listener = object : ServerListener {
         override fun onClientAuthed() = post("authed") {
             fallback.newEpisode()   // a fresh client gets a fresh set of attempts
+            resetCameraForNewClient()
             startStreaming()
         }
         override fun onKeyframeNeeded() { encoder?.requestKeyframe() }
-        override fun onClientGone() = post("gone") { stopStreaming() }
+        override fun onClientGone() = post("gone") {
+            stopStreaming()
+            // No PC left to turn it off (the preview may keep the camera running).
+            controls?.takeIf { it.settings.torch }?.handle(JSONObject().put("cmd", "torch").put("on", false))
+        }
         override fun helloJson(): JSONObject = hello
 
         override fun onControl(msg: JSONObject) {
@@ -202,11 +209,12 @@ class StreamService : Service() {
     // ---- control thread ----
 
     private fun readCameras() {
-        val caps = readCameraCaps(cameraManager, ::log)
+        val caps = withDefaultFirst(readCameraCaps(cameraManager, ::log))   // HELLO index 0 = default camera
         codecs = availableCodecs()
         hello = helloJson(caps, codecs)
         cameras = caps.associateBy { it.id }
-        cameraId = (caps.firstOrNull { it.facing == "back" } ?: caps.firstOrNull())?.id ?: cameraId
+        cameraId = caps.firstOrNull()?.id ?: cameraId
+        defaultCameraId = cameraId
         previewSize = previewSize(cameraManager.getCameraCharacteristics(cameraId), cfg)
         controls = ControlHandler(
             cameras[cameraId] ?: CameraCaps(cameraId),
@@ -309,6 +317,18 @@ class StreamService : Service() {
     private fun applyCameraTargets() {
         val targets = listOfNotNull(encoder?.inputSurface, preview)
         if (targets.isEmpty()) camera.close() else camera.open(cameraId, targets, cfg.fps, Size2(cfg.width, cfg.height))
+    }
+
+    /**
+     * Each client session starts like the PC's UI after HELLO: the default camera (HELLO index 0)
+     * with default settings, pushed to the camera. The stream config is kept (CONFIG tells the PC
+     * what runs); [restartStream] adapts it if the default camera cannot run it.
+     */
+    private fun resetCameraForNewClient() {
+        val ctl = controls ?: return
+        val def = cameras[defaultCameraId] ?: return
+        ctl.reset(def)
+        if (cameraId != def.id && !restartStream(cfg, def.id)) log("could not return to default camera ${def.id}")
     }
 
     /**
