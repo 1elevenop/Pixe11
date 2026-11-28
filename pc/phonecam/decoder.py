@@ -57,7 +57,9 @@ class Decoder:
                 self._open(hw=False)
                 if pkt.keyframe:
                     try:
-                        return self._decode(pkt)
+                        frames = self._decode(pkt)
+                        self._need_key = False  # keyframe decoded fine on the new context
+                        return frames
                     except Exception as e2:
                         e = e2
             log.warning("dropping corrupt packet (%s); waiting for keyframe", e)

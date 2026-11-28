@@ -149,3 +149,23 @@ def test_falls_back_to_software_when_hw_unavailable(capture, monkeypatch):
     frames = _decode_all(dec, packets)
     assert len(frames) >= len(packets) - 2
     assert all(f.format.name == "nv12" and (f.width, f.height) == (1280, 720) for f in frames)
+
+
+def test_hw_failure_fallback_keeps_decoding_following_deltas(capture):
+    col, _ = capture
+    assert _wait(lambda: len(col.snapshot()[1]) >= 10)
+    _, packets = col.snapshot()
+    assert packets[0].keyframe and not packets[1].keyframe
+
+    class _FailingCtx:
+        def decode(self, packet):
+            raise RuntimeError("simulated hw decode failure")
+
+    dec = Decoder()
+    dec.configure("h264", 1280, 720)
+    dec._ctx = _FailingCtx()  # hw context that dies on the first packet
+    dec._hw = True
+    assert len(dec.decode(packets[0])) >= 1  # keyframe retried on software
+    assert dec.hw is False
+    frames = _decode_all(dec, packets[1:8])
+    assert len(frames) >= 6  # deltas must not be dropped waiting for another keyframe
