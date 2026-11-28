@@ -29,14 +29,58 @@ def test_underrun_returns_to_filling():
     assert jb.pull(480) == bytes(960)
 
 
-def test_overflow_drops_oldest():
+def test_overflow_drops_oldest_down_to_target():
     jb = JitterBuffer()
     pcm = np.arange(14400, dtype="<i2").tobytes()  # 300 ms
     jb.push(pcm)
-    assert jb.buffered_ms == 200
+    assert jb.buffered_ms == 40  # back to the target, not just under a cap
     out = jb.pull(480)
-    assert out == pcm[-200 * MS:][:960]
-    assert np.frombuffer(out, "<i2")[0] == 14400 - 9600
+    assert out == pcm[-40 * MS:][:960]
+    assert np.frombuffer(out, "<i2")[0] == 14400 - 1920
+
+
+def _run(jb, ticks, push_frames=480, pull_frames=480, pushing=True):
+    """Simulate `ticks` 10 ms output callbacks, each after one 10 ms chunk arrives; returns the
+    pulled audio. `buffered_ms` read afterwards is the level just after a pull (target - 10 ms)."""
+    out = bytearray()
+    for _ in range(ticks):
+        if pushing:
+            jb.push(bytes([1, 0]) * push_frames)
+        out += jb.pull(pull_frames)
+    return bytes(out)
+
+
+def test_latency_recovers_after_stall_and_burst():
+    """Review I2: 150 ms stall, then the phone flushes 1.5 s of backlog, then 10 s steady.
+    The buffer used to stay at ~190 ms for the rest of the session."""
+    jb = JitterBuffer()
+    _run(jb, 200)  # 2 s steady
+    steady = jb.buffered_ms
+    assert steady == 30  # 40 ms target, read just after a 10 ms pull
+    _run(jb, 15, pushing=False)  # 150 ms stall: underrun, back to filling
+    for _ in range(150):  # 1.5 s of audio arrives in one burst
+        jb.push(bytes([1, 0]) * 480)
+    assert jb.buffered_ms <= 80
+    _run(jb, 1000)  # 10 s steady
+    assert abs(jb.buffered_ms - steady) <= 20
+
+
+def test_fast_phone_clock_drift_stays_bounded():
+    jb = JitterBuffer()
+    _run(jb, 10)
+    levels = []
+    for _ in range(60):  # 60 s at +2000 ppm (one extra sample per block): far worse than real clocks
+        _run(jb, 100, push_frames=481)
+        levels.append(jb.buffered_ms)
+    assert max(levels) <= 51  # target + slack, read just after a pull: held by dropped single samples
+
+
+def test_slow_phone_clock_drift_does_not_underrun():
+    jb = JitterBuffer()
+    _run(jb, 10)
+    out = _run(jb, 6000, push_frames=479)  # 60 s at -2000 ppm
+    assert bytes(2) * 480 not in out[960 * 10:]  # no silent block once playing
+    assert jb.buffered_ms >= 9  # held near target - slack (read just after a pull)
 
 
 def test_pull_always_exact_size():

@@ -15,12 +15,22 @@ VBCABLE_MISSING = "VB-Cable not found: install VB-Audio Virtual Cable to use the
 
 
 class JitterBuffer:
-    """Thread-safe PCM FIFO: silence until `target_ms` buffered, drops oldest past `max_ms`."""
+    """Thread-safe PCM FIFO that holds playback latency near `target_ms`.
 
-    def __init__(self, target_ms: int = 40, max_ms: int = 200, rate: int = RATE):
+    - Silence until `target_ms` is buffered (and again after an underrun).
+    - Burst: when a push takes the buffer above `high_ms` (the phone flushing its backlog after
+      a Wi-Fi stall, which it never drops), the oldest audio is dropped down to `target_ms`, so
+      latency recovers at once instead of staying at the high-water mark.
+    - Clock drift (phone mic vs. output device, ~50-100 ppm): while the buffer sits more than
+      `slack_ms` above the target, each pull drops one sample; more than `slack_ms` below it,
+      each pull repeats one. That is at most 1 sample per 10 ms block, which is inaudible.
+    """
+
+    def __init__(self, target_ms: int = 40, high_ms: int = 80, slack_ms: int = 20, rate: int = RATE):
         self._bytes_per_ms = rate * BYTES_PER_FRAME // 1000
         self._target = target_ms * self._bytes_per_ms
-        self._max = max_ms * self._bytes_per_ms
+        self._high = high_ms * self._bytes_per_ms
+        self._slack = slack_ms * self._bytes_per_ms
         self._buf = bytearray()
         self._playing = False
         self._lock = threading.Lock()
@@ -33,8 +43,8 @@ class JitterBuffer:
     def push(self, pcm: bytes) -> None:
         with self._lock:
             self._buf += pcm
-            excess = len(self._buf) - self._max
-            if excess > 0:
+            if len(self._buf) > self._high:
+                excess = len(self._buf) - self._target
                 del self._buf[:excess + (excess & 1)]  # keep sample alignment
             if not self._playing and len(self._buf) >= self._target:
                 self._playing = True
@@ -44,6 +54,14 @@ class JitterBuffer:
         with self._lock:
             if not self._playing:
                 return bytes(n)
+            level = len(self._buf)
+            if level >= n + BYTES_PER_FRAME:  # never adjust on the edge of an underrun
+                if level > self._target + self._slack:
+                    del self._buf[:BYTES_PER_FRAME]  # drop one sample
+                elif level < self._target - self._slack:
+                    out = bytes(self._buf[:n - BYTES_PER_FRAME])
+                    del self._buf[:n - BYTES_PER_FRAME]
+                    return out + out[-BYTES_PER_FRAME:]  # repeat one sample
             out = bytes(self._buf[:n])
             del self._buf[:n]
             if len(out) < n:  # underrun: pad and refill before resuming
