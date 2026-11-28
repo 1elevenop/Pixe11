@@ -1,0 +1,293 @@
+package dev.phonecam.net
+
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.EOFException
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+class StreamServerTest {
+    private class FakeListener : ServerListener {
+        val authed = LinkedBlockingQueue<Unit>()
+        val gone = LinkedBlockingQueue<Unit>()
+        val keyframes = LinkedBlockingQueue<Unit>()
+        val controls = LinkedBlockingQueue<JSONObject>()
+        override fun onClientAuthed() { authed.add(Unit) }
+        override fun onControl(msg: JSONObject) { controls.add(msg) }
+        override fun onClientGone() { gone.add(Unit) }
+        override fun onKeyframeNeeded() { keyframes.add(Unit) }
+        override fun helloJson(): JSONObject = JSONObject().put("device", "test-phone")
+    }
+
+    private class TestClient(port: Int) {
+        val socket = Socket("127.0.0.1", port).also { it.soTimeout = 3000 }
+        private val reader = FrameReader(socket.getInputStream())
+        fun send(type: MsgType, payload: ByteArray) {
+            socket.getOutputStream().write(Protocol.frame(type, payload))
+            socket.getOutputStream().flush()
+        }
+        fun auth(code: String) = send(
+            MsgType.AUTH,
+            JSONObject().put("code", code).put("client", "phonecam-pc").put("version", 1).toString().toByteArray()
+        )
+        fun read() = reader.read()
+        fun close() = try { socket.close() } catch (_: Exception) {}
+    }
+
+    private val listener = FakeListener()
+    private val server = StreamServer(port = 0, code = "1234", listener = listener, authTimeoutMs = 500)
+    private val clients = mutableListOf<TestClient>()
+
+    private fun started() { server.start() }
+
+    private fun client(): TestClient = TestClient(server.localPort).also { clients.add(it) }
+
+    private fun authedClient(): TestClient {
+        val c = client()
+        c.auth("1234")
+        assertEquals(MsgType.AUTH_OK, c.read().first)
+        assertEquals(MsgType.HELLO, c.read().first)
+        assertNotNull(listener.authed.poll(3, TimeUnit.SECONDS))
+        return c
+    }
+
+    private fun assertEof(c: TestClient) {
+        try {
+            c.read()
+            fail("expected EOF")
+        } catch (_: EOFException) {
+        } catch (_: SocketException) {
+        }
+    }
+
+    @After fun tearDown() {
+        clients.forEach { it.close() }
+        server.stop()
+    }
+
+    @Test(timeout = 10000)
+    fun wrongCodeGetsAuthFail() {
+        started()
+        val c = client()
+        c.auth("9999")
+        val (type, payload) = c.read()
+        assertEquals(MsgType.AUTH_FAIL, type)
+        assertEquals("bad_code", JSONObject(String(payload)).getString("reason"))
+        assertEof(c)
+        assertFalse(server.clientConnected)
+    }
+
+    @Test(timeout = 10000)
+    fun rightCodeGetsHelloAndConfig() {
+        started()
+        server.setConfig(JSONObject().put("codec", "h264").put("width", 1920))
+        val c = client()
+        c.auth("1234")
+        val (t1, p1) = c.read()
+        assertEquals(MsgType.AUTH_OK, t1)
+        assertEquals(0, p1.size)
+        val (t2, p2) = c.read()
+        assertEquals(MsgType.HELLO, t2)
+        assertEquals("test-phone", JSONObject(String(p2)).getString("device"))
+        val (t3, p3) = c.read()
+        assertEquals(MsgType.CONFIG, t3)
+        assertEquals(1920, JSONObject(String(p3)).getInt("width"))
+        assertNotNull(listener.authed.poll(3, TimeUnit.SECONDS))
+        assertNotNull(listener.keyframes.poll(3, TimeUnit.SECONDS))
+        assertTrue(server.clientConnected)
+    }
+
+    @Test(timeout = 10000)
+    fun configChangeIsBroadcastToConnectedClient() {
+        started()
+        val c = authedClient()
+        server.setConfig(JSONObject().put("width", 1280))
+        val (type, payload) = c.read()
+        assertEquals(MsgType.CONFIG, type)
+        assertEquals(1280, JSONObject(String(payload)).getInt("width"))
+    }
+
+    @Test(timeout = 10000)
+    fun keyframePrependsCodecConfig() {
+        started()
+        val csd = byteArrayOf(0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3)
+        server.setCodecConfig(csd)
+        val c = authedClient()
+        val idr = byteArrayOf(0, 0, 0, 1, 0x65, 9, 9)
+        server.sendVideo(true, 1234L, idr)
+        val (type, payload) = c.read()
+        assertEquals(MsgType.VIDEO, type)
+        assertEquals(1, payload[0].toInt() and 1)
+        assertEquals(1234L, ByteBuffer.wrap(payload, 1, 8).long)
+        assertArrayEquals(csd + idr, payload.copyOfRange(9, payload.size))
+    }
+
+    @Test(timeout = 10000)
+    fun keyframeAlreadyStartingWithCsdIsNotDoubled() {
+        started()
+        val csd = byteArrayOf(0, 0, 0, 1, 0x67, 1)
+        server.setCodecConfig(csd)
+        val c = authedClient()
+        val keyed = csd + byteArrayOf(0, 0, 0, 1, 0x65, 5)
+        server.sendVideo(true, 1L, keyed)
+        val (_, payload) = c.read()
+        assertArrayEquals(keyed, payload.copyOfRange(9, payload.size))
+    }
+
+    @Test(timeout = 10000)
+    fun deltaFramesAndAudioAreForwarded() {
+        started()
+        val c = authedClient()
+        server.sendVideo(true, 1L, byteArrayOf(1))
+        assertEquals(MsgType.VIDEO, c.read().first)
+        server.sendVideo(false, 2L, byteArrayOf(2))
+        val (t, p) = c.read()
+        assertEquals(MsgType.VIDEO, t)
+        assertEquals(0, p[0].toInt() and 1)
+        server.sendAudio(77L, ByteArray(960))
+        val (ta, pa) = c.read()
+        assertEquals(MsgType.AUDIO, ta)
+        assertEquals(77L, ByteBuffer.wrap(pa, 0, 8).long)
+        assertEquals(968, pa.size)
+        server.sendJson(MsgType.STATUS, JSONObject().put("battery", 80))
+        val (ts, ps) = c.read()
+        assertEquals(MsgType.STATUS, ts)
+        assertEquals(80, JSONObject(String(ps)).getInt("battery"))
+    }
+
+    @Test(timeout = 10000)
+    fun deltaFramesBeforeFirstKeyframeAreSkipped() {
+        started()
+        val c = authedClient()
+        server.sendVideo(false, 1L, byteArrayOf(1))
+        server.sendVideo(true, 2L, byteArrayOf(2))
+        val (_, payload) = c.read()
+        assertEquals(2L, ByteBuffer.wrap(payload, 1, 8).long)
+    }
+
+    @Test(timeout = 10000)
+    fun sendsAreNoOpsWithoutClient() {
+        started()
+        server.sendVideo(true, 1L, byteArrayOf(1))
+        server.sendAudio(1L, ByteArray(4))
+        server.sendJson(MsgType.STATUS, JSONObject())
+        assertFalse(server.clientConnected)
+        // A client connecting later must not receive anything buffered from before.
+        val c = authedClient()
+        c.socket.soTimeout = 300
+        try {
+            c.read()
+            fail("unexpected frame")
+        } catch (_: SocketTimeoutException) {
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun failedAuthDoesNotDisturbCurrentClient() {
+        started()
+        val good = authedClient()
+        val bad = client()
+        bad.auth("0000")
+        assertEquals(MsgType.AUTH_FAIL, bad.read().first)
+        assertEof(bad)
+        assertTrue(server.clientConnected)
+        server.sendVideo(true, 5L, byteArrayOf(1))
+        assertEquals(MsgType.VIDEO, good.read().first)
+        assertNull(listener.gone.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test(timeout = 10000)
+    fun garbageFirstFrameDoesNotDisturbCurrentClient() {
+        started()
+        val good = authedClient()
+        val bad = client()
+        bad.socket.getOutputStream().write(byteArrayOf(99, 0, 0, 0, 0))
+        assertEof(bad)
+        server.sendVideo(true, 5L, byteArrayOf(1))
+        assertEquals(MsgType.VIDEO, good.read().first)
+    }
+
+    @Test(timeout = 10000)
+    fun newAuthedClientReplacesOldOne() {
+        started()
+        val old = authedClient()
+        val fresh = authedClient()
+        assertEof(old)
+        server.sendVideo(true, 9L, byteArrayOf(1))
+        assertEquals(MsgType.VIDEO, fresh.read().first)
+        assertTrue(server.clientConnected)
+        assertNull(listener.gone.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test(timeout = 10000)
+    fun controlMessagesReachListener() {
+        started()
+        val c = authedClient()
+        c.send(MsgType.CONTROL, """{"cmd":"zoom","ratio":2.5}""".toByteArray())
+        val msg = listener.controls.poll(3, TimeUnit.SECONDS)
+        assertNotNull(msg)
+        assertEquals("zoom", msg!!.getString("cmd"))
+        assertEquals(2.5, msg.getDouble("ratio"), 0.0)
+    }
+
+    @Test(timeout = 10000)
+    fun malformedControlJsonIsIgnored() {
+        started()
+        val c = authedClient()
+        c.send(MsgType.CONTROL, "not json".toByteArray())
+        c.send(MsgType.CONTROL, """{"cmd":"keyframe"}""".toByteArray())
+        assertEquals("keyframe", listener.controls.poll(3, TimeUnit.SECONDS)!!.getString("cmd"))
+        assertTrue(server.clientConnected)
+    }
+
+    @Test(timeout = 10000)
+    fun clientDisconnectReportsGoneAndClearsConnected() {
+        started()
+        val c = authedClient()
+        c.close()
+        assertNotNull(listener.gone.poll(3, TimeUnit.SECONDS))
+        assertFalse(server.clientConnected)
+    }
+
+    @Test(timeout = 10000)
+    fun silentConnectionIsClosedAfterAuthTimeout() {
+        started()
+        val c = client()
+        assertEof(c)   // server closes after 500 ms without AUTH
+        assertFalse(server.clientConnected)
+    }
+
+    @Test(timeout = 10000)
+    fun stopClosesEverythingAndFreesPort() {
+        started()
+        val c = authedClient()
+        val idle = client()
+        val port = server.localPort
+        server.stop()
+        assertEof(c)
+        assertEof(idle)
+        assertFalse(server.clientConnected)
+        Socket().use { s ->
+            try {
+                s.connect(InetSocketAddress("127.0.0.1", port), 500)
+                fail("should be refused")
+            } catch (_: IOException) {
+            }
+        }
+        server.stop()   // idempotent
+    }
+}
