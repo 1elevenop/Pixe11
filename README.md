@@ -33,6 +33,10 @@ pairing code and starts listening on port 4747 (it also advertises itself over m
 Packaged build (from `pc/`: `uv run pyinstaller phonecam.spec`): run `pc\dist\PhoneCam\PhoneCam.exe`.
 It is a one-folder build, so keep the whole `dist\PhoneCam` folder together. `dist/` and `build/` are git-ignored.
 
+Desktop and Start-menu shortcuts: after building, run
+`powershell -ExecutionPolicy Bypass -File pc	ools\make_shortcut.ps1`. It creates (or updates) "PhoneCam"
+shortcuts pointing at `pc\dist\PhoneCam\PhoneCam.exe`; run it again if you move the project folder.
+
 From source (Python 3.14, [uv](https://docs.astral.sh/uv/)), in `pc/`:
 
 ```

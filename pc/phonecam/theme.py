@@ -56,6 +56,8 @@ def load_fonts() -> bool:
     if not any(FONTS_DIR.glob("*.ttf")):
         log.warning("no fonts in %s", FONTS_DIR)
         ok = False
+    elif ok:
+        log.info("fonts loaded from %s", FONTS_DIR)
     return ok
 
 
