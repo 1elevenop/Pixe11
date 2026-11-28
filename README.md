@@ -71,17 +71,17 @@ You can check the camera first in the Windows Camera app.
 
 ## Tuning results
 
-Targets from the plan, to be measured on the real phone. The phone was offline when this was written,
-so these four checks are **PENDING**; nothing below is estimated. Run from `pc/` with the phone address
+Targets from the plan, measured on a Redmi Note 8 Pro over home Wi-Fi (2026-11-28, phone charging,
+35-36 °C). The delay test is manual and still **PENDING**. Run from `pc/` with the phone address
 and code (`probe_phone.py` asks the phone for the config, measures fps, bitrate and receive jitter, then
 restores 1080p30 H.264 16 Mbit/s). Format: `WxH@FPS:KBPS[:h264|hevc]`.
 
 | Check | Target | Result | How to run |
 |---|---|---|---|
-| 1080p60 at 20 Mbit/s | holds 60 fps (fps within ~5% of target) | PENDING | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 20 --camera <id> --stream 1920x1080@60:20000[:hevc]` (see below) |
-| 2160p30 at 35 Mbit/s | holds 30 fps | PENDING | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 20 --stream 3840x2160@30:35000:hevc` |
-| HEVC 1080p30 decodes | decodes, stats show frames | PENDING | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 10 --stream 1920x1080@30:16000:hevc --save hevc.png` |
-| Delay at 1080p60 | under 150 ms | PENDING | Manual, see below |
+| 1080p60 at 20 Mbit/s | holds 60 fps (fps within ~5% of target) | Not supported on this phone: both cameras top out at 30 fps (HELLO lists no `@60` size in any codec) | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 20 --camera <id> --stream 1920x1080@60:20000[:hevc]` (see below) |
+| 2160p30 at 35 Mbit/s | holds 30 fps | PASS (HEVC only; back camera): 29.6 fps, 34.7 Mbit/s over 20 s, hw decode, jitter p95 90 ms | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 20 --stream 3840x2160@30:35000:hevc` |
+| HEVC 1080p30 decodes | decodes, stats show frames | PASS: 298/298 frames decoded (hw), 29.7 fps, 15.8 Mbit/s, jitter p95 18 ms | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 10 --stream 1920x1080@30:16000:hevc --save hevc.png` |
+| Delay at 1080p60 (run at 1080p30, since 60 fps is not offered) | under 150 ms | PENDING | Manual, see below |
 
 Reading the probe output: it prints the cameras from HELLO first (`camera id=... facing=... h264: 1920x1080@30; hevc: ...`, each size with its max fps), and at the end the measured VIDEO packets per second (`in 20.0s: N VIDEO packets (X/s)`). That X is the fps; the pass criterion is within about 5% of the requested fps (57 or more for 60, 28.5 or more for 30).
 
@@ -93,7 +93,7 @@ Notes on the table:
 - Delay test: put a millisecond stopwatch on the PC monitor, point the phone camera at it, view the PhoneCam output (the preview or the virtual camera in OBS) beside the real stopwatch, and screenshot both. The difference between the two readings is the delay. Repeat a few times at 1080p60 and take the typical value.
 - `probe_phone.py` timing is jitter and queue growth, not glass-to-glass latency (phone and PC clocks are unrelated).
 
-Already measured: 1080p30 H.264 over Wi-Fi gave about 29.4 fps at 15.7 Mbit/s with the phone screen off, over 60 s.
+Already measured: 1080p30 H.264 over Wi-Fi gave about 29.4 fps at 15.7 Mbit/s with the phone screen off, over 60 s; with the final build, 30.0 fps at 16.1 Mbit/s, hw decode, audio 100 packets/s with 0 pts regressions.
 
 Limitation: the back camera's auto-exposure range tops out at 30 fps, so 1080p60 is not offered on the
 back camera. 60 fps only appears for a camera that supports it; the frame-rate list in the controls
