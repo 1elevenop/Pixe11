@@ -9,6 +9,16 @@ Over Wi-Fi:
 Audio: counts AUDIO packets (expect ~100/s), the non-zero-sample ratio and peak level; with --mic-test
 sends {"cmd":"mic","on":false} after 2 s and checks everything received afterwards is all zeros.
 
+--stream WxH@FPS:KBPS[:CODEC] (e.g. 3840x2160@30:35000:hevc) asks the phone for that stream config,
+measures only once the phone's CONFIG confirms it (FAIL when it is rejected), and restores the default
+1080p30 H.264 16 Mbit/s afterwards (the phone keeps its stream config across clients).
+
+Timing: for every VIDEO packet the phone's pts_us is compared with the PC receive time. The spread of
+(receive - pts) around its minimum is the network/queueing jitter, and its trend over the run is
+queue growth (a link that cannot keep up grows without bound). This is NOT glass-to-glass latency:
+the phone and PC clocks are unrelated, so only differences are meaningful. Decoding runs on its own
+thread so a slow decoder does not distort the receive times.
+
 Exit code 0 when at least one keyframe arrived and frames decoded (and, with --mic-test, audio flowed
 and muting worked); 1 otherwise.
 """
@@ -16,6 +26,9 @@ and muting worked); 1 otherwise.
 import argparse
 import array
 import logging
+import queue
+import re
+import statistics
 import sys
 import threading
 import time
@@ -29,11 +42,72 @@ from phonecam.net import PhoneClient  # noqa: E402
 from phonecam.protocol import AudioPacket, VideoPacket  # noqa: E402
 
 
+STREAM_KEYS = ("width", "height", "fps", "bitrate_kbps", "codec")
+DEFAULT_STREAM = {"cmd": "stream", "width": 1920, "height": 1080, "fps": 30, "bitrate_kbps": 16000, "codec": "h264"}
+_SPEC = re.compile(r"^(\d+)x(\d+)@(\d+):(\d+)(?::(h264|hevc))?$")
+
+
+def parse_stream_spec(spec: str) -> dict:
+    """`WxH@FPS:KBPS[:CODEC]` -> a `stream` CONTROL message (codec defaults to h264)."""
+    m = _SPEC.match(spec.strip())
+    if not m:
+        raise ValueError(f"bad stream spec {spec!r}; expected WxH@FPS:KBPS[:h264|hevc]")
+    w, h, fps, kbps, codec = m.groups()
+    return {"cmd": "stream", "width": int(w), "height": int(h), "fps": int(fps),
+            "bitrate_kbps": int(kbps), "codec": codec or "h264"}
+
+
+def _pct(sorted_vals: list[float], q: float) -> float:
+    return sorted_vals[min(len(sorted_vals) - 1, int(round(q * (len(sorted_vals) - 1))))]
+
+
+def timing_stats(samples: list[tuple[int, float]]) -> dict | None:
+    """Jitter / queue growth from (pts_us, receive_monotonic_s) pairs; None with < 2 samples.
+
+    offset = receive - pts (plus an unknown constant: the clocks are unrelated). jitter_* are
+    percentiles of offset above its minimum (the least-delayed frame); growth_ms_per_min is the
+    least-squares slope of offset over receive time; gap_* are receive inter-arrival times.
+    """
+    if len(samples) < 2:
+        return None
+    t = [r for _, r in samples]
+    off = [r * 1000.0 - p / 1000.0 for p, r in samples]
+    base = min(off)
+    rel = sorted(o - base for o in off)
+    t_mean, o_mean = statistics.fmean(t), statistics.fmean(off)
+    var = sum((x - t_mean) ** 2 for x in t)
+    slope = sum((x - t_mean) * (y - o_mean) for x, y in zip(t, off)) / var if var else 0.0  # ms per s
+    gaps = sorted((b - a) * 1000.0 for a, b in zip(t, t[1:]))
+    return {
+        "n": len(samples),
+        "jitter_p05_ms": _pct(rel, 0.05),
+        "jitter_p50_ms": _pct(rel, 0.50),
+        "jitter_p95_ms": _pct(rel, 0.95),
+        "jitter_p99_ms": _pct(rel, 0.99),
+        "jitter_max_ms": rel[-1],
+        "growth_ms_per_min": slope * 60.0,
+        "gap_p99_ms": _pct(gaps, 0.99),
+        "gap_max_ms": gaps[-1],
+    }
+
+
 class _Probe:
-    def __init__(self) -> None:
+    def __init__(self, want: dict | None = None) -> None:
         self.lock = threading.Lock()
         self.decoder = Decoder()
         self.configured = False
+        # --stream: only measure once a CONFIG matching `want` arrived
+        self.want = want
+        self.measuring = want is None
+        self.sent_at: float | None = None
+        self.rejected: dict | None = None
+        self.measure_start: float | None = None
+        self.timing: list[tuple[int, float]] = []
+        self.statuses: list[dict] = []
+        self.decode_backlog_max = 0
+        self._decode_q: queue.Queue = queue.Queue()
+        self._decode_thread = threading.Thread(target=self._decode_loop, name="probe-decode", daemon=True)
+        self._decode_thread.start()
         self.hello: dict | None = None
         self.config: dict | None = None
         self.packets = 0
@@ -69,22 +143,52 @@ class _Probe:
         print(f"CONFIG: {msg}")
         with self.lock:
             self.config = msg
-            self.decoder.configure(msg["codec"], msg["width"], msg["height"])
             self.configured = True
+            if self.want is not None and not self.measuring and self.sent_at is not None:
+                if all(msg.get(k) == self.want[k] for k in STREAM_KEYS):
+                    self.measuring = True
+                else:
+                    self.rejected = msg  # the phone re-stated a different config after our request
+        self._decode_q.put(("config", msg))
 
     def on_video(self, pkt: VideoPacket) -> None:
+        now = time.monotonic()
         with self.lock:
             if not self.configured:
                 self.video_before_config += 1
                 return
+            if not self.measuring:
+                return
+            if self.packets == 0:
+                if not pkt.keyframe:
+                    return  # every measurement starts at a keyframe
+                self.measure_start = now
             self.packets += 1
             self.keyframes += pkt.keyframe
             self.bytes += len(pkt.data)
-            for f in self.decoder.decode(pkt):
-                self.frames += 1
-                self.size = (f.width, f.height)
-                if self.first_frame is None:
-                    self.first_frame = f
+            self.timing.append((pkt.pts_us, now))
+        self._decode_q.put(("video", pkt))
+        self.decode_backlog_max = max(self.decode_backlog_max, self._decode_q.qsize())
+
+    def _decode_loop(self) -> None:
+        while True:
+            kind, item = self._decode_q.get()
+            if kind == "stop":
+                return
+            if kind == "config":
+                self.decoder.configure(item["codec"], item["width"], item["height"])
+                continue
+            frames = self.decoder.decode(item)
+            with self.lock:
+                for f in frames:
+                    self.frames += 1
+                    self.size = (f.width, f.height)
+                    if self.first_frame is None:
+                        self.first_frame = f
+
+    def finish_decoding(self, timeout: float = 30.0) -> None:
+        self._decode_q.put(("stop", None))
+        self._decode_thread.join(timeout)
 
     def on_audio(self, pkt: AudioPacket) -> None:
         samples = array.array("h")
@@ -93,6 +197,8 @@ class _Probe:
             samples.byteswap()
         nonzero = sum(1 for v in samples if v)
         with self.lock:
+            if not (self.measuring and self.packets):
+                return  # count audio over the same window as video
             self.audio_packets += 1
             self.audio_bad_size += len(pkt.pcm) != 960
             if self._last_audio_pts is not None and pkt.pts_us <= self._last_audio_pts:
@@ -109,6 +215,9 @@ class _Probe:
     def on_status(self, msg: dict) -> None:
         with self.lock:
             self.status_count += 1
+            # the first STATUS after the switch still averages over the encoder restart: skip it
+            if self.measuring and self.packets and time.monotonic() - (self.measure_start or 0) > 1.0:
+                self.statuses.append(msg)
         print(
             f"STATUS: battery {msg.get('battery')}% charging={msg.get('charging')} "
             f"temp {msg.get('temp_c')} C fps {msg.get('fps')} bitrate {msg.get('bitrate_kbps')} kbps"
@@ -135,15 +244,39 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=5.0)
     ap.add_argument("--mic-test", action="store_true", help="mute the mic after 2 s and verify silence")
     ap.add_argument("--save", metavar="PNG", help="save the first decoded frame as PNG")
+    ap.add_argument("--stream", metavar="WxH@FPS:KBPS[:CODEC]", type=parse_stream_spec,
+                    help="request this stream config first, measure it, then restore the default")
     args = ap.parse_args()
     logging.basicConfig(level=logging.WARNING)
 
-    probe = _Probe()
+    probe = _Probe(want=args.stream)
     client = PhoneClient(args.host, args.port, args.code, probe)
     client.start()
     deadline = time.monotonic() + 10.0
     while client.state != "streaming" and time.monotonic() < deadline:
         time.sleep(0.05)
+    if args.stream:
+        time.sleep(1.0)  # let the session's HELLO / CONFIG arrive first
+        with probe.lock:
+            probe.sent_at = time.monotonic()
+            if probe.config and all(probe.config.get(k) == args.stream[k] for k in STREAM_KEYS):
+                probe.measuring = True  # already running it: the phone just re-states CONFIG
+        print(f"requesting {args.stream}")
+        client.send_control(args.stream)
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            with probe.lock:
+                if (probe.measuring and probe.packets) or probe.rejected:
+                    break
+            time.sleep(0.05)
+        with probe.lock:
+            applied = probe.measuring and probe.packets > 0
+        if not applied:
+            print(f"stream request NOT applied (phone CONFIG: {probe.rejected or probe.config})")
+            client.stop()
+            probe.finish_decoding()
+            print("FAIL")
+            return 1
     t0 = time.monotonic()
     if args.mic_test:
         time.sleep(2.0)
@@ -156,7 +289,16 @@ def main() -> int:
     else:
         time.sleep(args.seconds)
     elapsed = time.monotonic() - t0
+    with probe.lock:
+        probe.measuring = False  # nothing after this point is counted
+        if probe.timing and probe.measure_start is not None:
+            elapsed = max(0.1, probe.timing[-1][1] - probe.measure_start)
+    if args.stream and args.stream != DEFAULT_STREAM:
+        client.send_control(DEFAULT_STREAM)
+        time.sleep(1.5)
+        print(f"restored {DEFAULT_STREAM}")
     client.stop()
+    probe.finish_decoding()
 
     with probe.lock:
         print(
@@ -175,7 +317,20 @@ def main() -> int:
             f"({probe.audio_peak / 32768 * 100:.1f}% FS), bad-size packets {probe.audio_bad_size}, "
             f"pts regressions {probe.audio_pts_regressions}"
         )
-        print(f"status: {probe.status_count} messages ({probe.status_count / elapsed:.1f}/s)")
+        print(f"status: {probe.status_count} messages")
+        fps_vals = [m["fps"] for m in probe.statuses if isinstance(m.get("fps"), (int, float))]
+        temps = [m["temp_c"] for m in probe.statuses if isinstance(m.get("temp_c"), (int, float))]
+        if fps_vals:
+            print(f"phone STATUS while measuring: fps min {min(fps_vals):.1f} / mean {statistics.fmean(fps_vals):.1f}, "
+                  f"temp {min(temps, default=0):.1f}..{max(temps, default=0):.1f} C")
+        ts = timing_stats(probe.timing)
+        if ts:
+            print(
+                f"timing ({ts['n']} frames; receive vs pts, NOT absolute latency): jitter p05 {ts['jitter_p05_ms']:.1f} / p50 {ts['jitter_p50_ms']:.1f} / "
+                f"p95 {ts['jitter_p95_ms']:.1f} / p99 {ts['jitter_p99_ms']:.1f} / max {ts['jitter_max_ms']:.1f} ms, "
+                f"queue growth {ts['growth_ms_per_min']:+.1f} ms/min, inter-arrival p99 {ts['gap_p99_ms']:.1f} / "
+                f"max {ts['gap_max_ms']:.1f} ms, decode backlog max {probe.decode_backlog_max}"
+            )
         ok = probe.keyframes > 0 and probe.frames > 0 and probe.video_before_config == 0
         if args.mic_test:
             muted_ok = probe.muted_packets > 0 and probe.muted_nonzero == 0
