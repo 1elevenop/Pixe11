@@ -33,11 +33,11 @@ Set up as its own git repo inside the working folder.
 ## Phone app (android/)
 - `CameraController`: Camera2 session that sends the encoder's input surface and the on‑screen preview. Lists every camera Camera2 exposes (rear main, ultrawide, front, plus others if the phone exposes them).
 - `VideoEncoder`: MediaCodec feeding from a surface. Resolutions 720p, 1080p and 4K, at 30 or 60 fps where the phone supports it. Bitrate 4 to 50 Mbit/s (default 16 Mbit/s at 1080p). Keyframe every 2 s, plus on request. High profile.
-- `AudioCapture`: AudioRecord at 48 kHz, with optional noise suppression and echo cancel.
+- `AudioCapture`: AudioRecord at 48 kHz, with noise suppression and echo cancel always on (no toggle).
 - `StreamServer`: TCP server, pairing code check, framing, frame dropping when behind.
 - `StreamService`: foreground service (camera and microphone types) so streaming keeps going with the screen off or dimmed. That saves battery and reduces heat.
-- UI: preview, IP and code display, settings, and a "dim screen" button.
-- Runtime controls, from the phone or the PC: switch camera, zoom, torch, tap to focus and expose, lock or unlock autofocus and exposure, exposure brightness, white balance presets or manual Kelvin, manual ISO and shutter, manual focus distance, stabilization on or off, resolution, fps, bitrate, codec, mic on or off.
+- UI: Start, Stop and "dim screen" buttons, the preview, and the IP and pairing code. There are no settings or camera controls on the phone.
+- Runtime controls, all made from the PC app: switch camera, zoom, torch, tap to focus and expose, lock or unlock autofocus and exposure, exposure brightness, white balance presets or manual Kelvin, manual ISO and shutter, manual focus distance, stabilization on or off, resolution, fps, bitrate, codec, mic on or off.
 
 ## PC app (pc/)
 Libraries: PySide6 (window), PyAV (decoding, with hardware decoding via d3d11va when available), pyvirtualcam (OBS backend, NV12 to avoid a color conversion), sounddevice (sends audio to "CABLE Input"), zeroconf, numpy.
