@@ -19,5 +19,6 @@ markers = ["vcam: opens the real OBS virtual camera driver (needs PHONECAM_VCAM_
 
 [dependency-groups]
 dev = [
+    "pyinstaller>=6.22.3",
     "pytest>=9.2.0",
 ]

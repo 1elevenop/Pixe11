@@ -1,10 +1,13 @@
 """Output of NV12 frames to the OBS virtual camera driver via pyvirtualcam."""
 from __future__ import annotations
 
+import logging
 import time
 
 import numpy as np
 import pyvirtualcam
+
+log = logging.getLogger("phonecam.vcam")
 
 
 class VirtualCamUnavailable(Exception):
@@ -48,6 +51,7 @@ class VirtualCamOutput:
             raise VirtualCamUnavailable(self._failure) from e
         self._cam, self._key, self._failed_at = cam, key, None
         self.device = cam.device
+        log.info("virtual camera opened: %s %dx%d @ %d fps", cam.device, w, h, fps)
 
     def _fail(self, message: str) -> None:
         self.close()

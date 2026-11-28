@@ -252,6 +252,12 @@ class MainWindow(QMainWindow):
 
     # -- connection -------------------------------------------------------
 
+    def connect_to(self, address: str, code: str) -> None:
+        """Fill in address and code and connect, as if typed and Connect clicked."""
+        self.address_edit.setText(address)
+        self.code_edit.setText(code)
+        self._connect()
+
     def _connect(self) -> None:
         addr = parse_address(self.address_edit.text())
         code = self.code_edit.text().strip()
@@ -308,6 +314,7 @@ class MainWindow(QMainWindow):
         self.controls.set_hello(hello)
 
     def _on_state(self, state: str) -> None:
+        log.info("connection state: %s", state)
         if not (state == "stopped" and self._last_state == "auth_failed"):
             self.state_label.setText(STATE_TEXT.get(state, state))
         self._last_state = state

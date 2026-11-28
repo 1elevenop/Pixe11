@@ -313,3 +313,20 @@ def test_resolution_only_one_codec_can_do_switches_codec(qapp):
     panel.set_hello(FULL_HELLO)
     panel.res_combo.setCurrentIndex(2)
     assert item(0).isEnabled() and panel.codec_combo.currentData() == "h264"
+
+
+def test_command_line_options():
+    from phonecam.__main__ import parse_args
+
+    args, rest = parse_args(["--connect", "192.168.1.5:4747", "--code", "1234", "-platform", "offscreen"])
+    assert (args.connect, args.code, args.settings, args.log) == ("192.168.1.5:4747", "1234", None, None)
+    assert rest == ["-platform", "offscreen"]  # left for Qt
+
+
+def test_connect_to_streams_from_fake_phone(qapp, settings, fake_phone):
+    win, _ = make_window(settings)
+    try:
+        win.connect_to(f"127.0.0.1:{fake_phone.port}", fake_phone.code)
+        assert pump(qapp, lambda: win.state_label.text() == "Streaming", 5.0)
+    finally:
+        win.close()
