@@ -55,6 +55,20 @@ Resolution, frame rate, bitrate, codec, camera, zoom, exposure, white balance, I
 stabilisation and the mic switch are in the controls panel. The output transform (mirror, flip, rotate
 0/90/180/270 degrees) is applied on the PC and remembered between runs.
 
+## LUT
+
+The "LUT" panel applies a 3D colour LUT (Adobe/Resolve `.cube`, size 2-65) to the output, after
+mirror/flip/rotate, so the virtual camera and the preview both show the graded picture. "Load .cube..."
+picks the file, "Strength" blends between the original (0 %) and the full LUT (100 %), "Clear" removes it.
+The file and strength are remembered; if the file is missing or invalid at start-up, the LUT is cleared and
+the status line says why. 1D LUTs are not supported.
+
+Each LUT is baked once at load (about 0.4 s for a 33^3 LUT) into a YUV lookup table with chroma quantised
+to 64 levels, so the source colour is off by at most 1.5 code values in U/V; a strength change only
+re-blends (~20 ms). Measured on the development PC: 1080p about 6 ms per frame, 2160p about 22 ms
+(`uv run python tools/bench_lut.py`), so 1080p30/60 and 2160p30 hold their frame rate. At 0 % or with no
+LUT loaded nothing extra runs.
+
 ## OBS
 
 - Sources: add **Video Capture Device** and choose **OBS Virtual Camera** as the device.

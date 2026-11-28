@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QSlider,
     QSpinBox,
     QVBoxLayout,
@@ -125,6 +126,9 @@ class ControlPanel(QWidget):
     command = Signal(dict)
     transform_changed = Signal(bool, bool, int)
     auto_rotate_changed = Signal(bool)
+    lut_load_requested = Signal()
+    lut_clear_requested = Signal()
+    lut_strength_changed = Signal(int)  # percent 0..100
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -136,6 +140,7 @@ class ControlPanel(QWidget):
         layout.addWidget(self._build_stream())
         layout.addWidget(self._build_camera())
         layout.addWidget(self._build_output())
+        layout.addWidget(self._build_lut())
         layout.addStretch(1)
         self.set_hello(None)
 
@@ -244,6 +249,40 @@ class ControlPanel(QWidget):
         self.flip_check.toggled.connect(self._emit_transform)
         self.rotate_combo.currentIndexChanged.connect(self._emit_transform)
         return box
+
+    def _build_lut(self) -> QGroupBox:
+        box = QGroupBox("LUT")
+        form = QFormLayout(box)
+        self.lut_name_label = QLabel()
+        self.lut_name_label.setWordWrap(True)
+        form.addRow(self.lut_name_label)
+        self.lut_load_button = QPushButton("Load .cube...")
+        self.lut_load_button.clicked.connect(self.lut_load_requested)
+        self.lut_clear_button = QPushButton("Clear")
+        self.lut_clear_button.clicked.connect(self.lut_clear_requested)
+        row = QHBoxLayout()
+        row.addWidget(self.lut_load_button)
+        row.addWidget(self.lut_clear_button)
+        form.addRow(row)
+        self.lut_strength = SliderRow()
+        self.lut_strength.configure(0, 100, 100, int, lambda v: f"{v} %")
+        self.lut_strength.changed.connect(lambda v: self.lut_strength_changed.emit(int(v)))
+        form.addRow("Strength", self.lut_strength)
+        self.set_lut_name(None)
+        return box
+
+    def set_lut_name(self, name: str | None) -> None:
+        """Show the loaded LUT's name (None = no LUT: Clear and Strength disabled)."""
+        self.lut_name_label.setText(name if name else "No LUT loaded")
+        self.lut_clear_button.setEnabled(bool(name))
+        self.lut_strength.setEnabled(bool(name))
+
+    def lut_strength_pct(self) -> int:
+        return int(self.lut_strength.value())
+
+    def set_lut_strength_pct(self, pct: int) -> None:
+        """Set the strength slider (clamped to 0..100) without emitting lut_strength_changed."""
+        self.lut_strength.configure(0, 100, max(0, min(100, int(pct))), int, lambda v: f"{v} %")
 
     @staticmethod
     def _with_auto(auto: QCheckBox, row: SliderRow) -> QWidget:

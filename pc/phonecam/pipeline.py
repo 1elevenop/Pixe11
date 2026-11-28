@@ -22,6 +22,7 @@ import numpy as np
 
 from .audio import AudioOut
 from .decoder import Decoder
+from .lut import NV12Tables
 from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
 from .transform import effective_transform, nv12_transform, status_rotation
@@ -82,6 +83,7 @@ class Pipeline:
         self._transform: tuple[bool, bool, int] = (False, False, 0)  # the user's (manual) transform
         self._auto_rotate = True
         self._phone_rotation = 0  # STATUS "rotation": what makes the phone's image upright
+        self._lut: NV12Tables | None = None  # colour LUT applied after the transform (None = off)
 
         # queue shared by the reader thread (producer) and the decode thread (consumer)
         self._cond = threading.Condition()
@@ -145,6 +147,10 @@ class Pipeline:
     def set_auto_rotate(self, on: bool) -> None:
         """On: the phone's STATUS rotation is added to the manual rotation (see effective_transform)."""
         self._auto_rotate = bool(on)
+
+    def set_lut(self, tables: NV12Tables | None) -> None:
+        """Colour LUT for the output (virtual camera and preview); None turns it off."""
+        self._lut = tables
 
     def effective_transform(self) -> tuple[bool, bool, int]:
         """(mirror, flip, rotate) applied to the output and inverted by preview_to_stream."""
@@ -261,10 +267,14 @@ class Pipeline:
         return int(cfg.get("fps", 30)) or 30, key
 
     def _transformed(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
-        """(nv12 buffer, width, height, transformed?) after mirror/flip/rotate."""
+        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate and the LUT."""
         mirror, flip, rotate = self.effective_transform()
         buf, w, h = nv12_transform(frame.to_ndarray(), frame.width, frame.height, mirror, flip, rotate)
-        return buf, w, h, bool(mirror or flip or rotate)
+        changed = bool(mirror or flip or rotate)
+        lut = self._lut
+        if lut is not None and not (w % 2 or h % 2):
+            buf, changed = lut.apply(buf, w, h), True
+        return buf, w, h, changed
 
     def _send_vcam(self, out: tuple[np.ndarray, int, int, bool], fps: int, last_error: str) -> str:
         """Send to the virtual camera; returns the current error text ("" when fine).

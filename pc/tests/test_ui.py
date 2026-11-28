@@ -443,3 +443,52 @@ def test_preview_click_uses_the_phone_rotation(qapp, settings):
         assert sent[1]["y"] == pytest.approx(0.1, abs=0.02)
     finally:
         win.close()
+
+
+def test_lut_load_strength_clear_and_restore(qapp, settings, tmp_path):
+    from tests.test_lut import INVERT, cube_text
+
+    good = tmp_path / "invert.cube"
+    good.write_text(cube_text(2, INVERT))
+    bad = tmp_path / "bad.cube"
+    bad.write_text("LUT_1D_SIZE 2\n0 0 0\n1 1 1\n")
+    win, _ = make_window(settings)
+    try:
+        assert win._pipeline._lut is None
+        assert not win.controls.lut_clear_button.isEnabled()
+        assert win.load_lut(str(good))
+        assert win.controls.lut_name_label.text() == "invert.cube"
+        assert win._pipeline._lut is not None
+        win._on_lut_strength(0)  # 0 % = exact pass-through: no LUT work at all
+        win.controls.set_lut_strength_pct(0)
+        win._apply_lut()
+        assert win._pipeline._lut is None
+        win.controls.set_lut_strength_pct(60)
+        win._on_lut_strength(60)
+        assert win._pipeline._lut is not None
+        assert not win.load_lut(str(bad))  # a bad file clears the LUT and says why
+        assert "1D LUT" in win.message_label.text()
+        assert win._pipeline._lut is None
+        assert win.load_lut(str(good))
+    finally:
+        win.close()
+    assert settings.value("output/lut_strength", type=int) == 60
+
+    win, _ = make_window(settings)  # restored on start
+    try:
+        assert win.controls.lut_strength_pct() == 60
+        assert win._pipeline._lut is not None
+        win.controls.lut_clear_button.click()
+        assert win._pipeline._lut is None
+    finally:
+        win.close()
+    assert not settings.value("output/lut_path", "")
+
+    settings.setValue("output/lut_path", str(tmp_path / "gone.cube"))
+    win, _ = make_window(settings)  # a missing file on start clears it with a message
+    try:
+        assert win._pipeline._lut is None
+        assert "LUT not loaded" in win.message_label.text()
+    finally:
+        win.close()
+    assert not settings.value("output/lut_path", "")

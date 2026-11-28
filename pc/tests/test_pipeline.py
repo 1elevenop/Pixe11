@@ -436,3 +436,29 @@ def test_phone_rotation_applies_to_vcam_output(fake_phone, make_pipeline):
     p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
     assert wait_for(lambda: any(c.size == (720, 1280) for c in opener.cams), 4.0)
     assert wait_for(lambda: rec.previews and rec.previews[-1].shape == (1280, 720, 3), 2.0)
+
+
+def test_lut_applies_to_vcam_output_and_can_be_turned_off(fake_phone, make_pipeline):
+    from phonecam.lut import Nv12Lut, parse_cube
+    from tests.test_lut import INVERT, cube_text
+
+    opener = Opener()
+    p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: opener.frame_count() >= 2, 3.0)
+    plain = opener.cams[0].frames[-1].copy()
+    tables = Nv12Lut(parse_cube(cube_text(2, INVERT))).tables(1.0)
+    p.set_lut(tables)
+    n = opener.frame_count()
+    assert wait_for(lambda: opener.frame_count() >= n + 3, 3.0)
+    graded = opener.cams[0].frames[-1]
+    assert graded.shape == plain.shape
+    h, w = 720, 1280
+    expected = tables.apply(plain, w, h)  # testsrc2 is mostly static between frames
+    diff = lambda a, b: np.abs(a.astype(int) - b.astype(int))  # noqa: E731
+    assert np.median(diff(graded, plain)) > 20
+    assert np.median(diff(graded, expected)) <= 2
+    p.set_lut(None)
+    n = opener.frame_count()
+    assert wait_for(lambda: opener.frame_count() >= n + 3, 3.0)
+    assert np.median(diff(opener.cams[0].frames[-1], plain)) <= 2

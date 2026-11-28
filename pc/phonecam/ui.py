@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import logging
 import threading
+from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, QSettings, Qt, Signal
 from PySide6.QtGui import QCloseEvent, QColor, QImage, QMouseEvent, QPainter, QPaintEvent, QRegularExpressionValidator
 from PySide6.QtWidgets import (
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -30,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from .controls import ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
+from .lut import CubeError, Nv12Lut, load_cube
 from .pipeline import Pipeline, preview_to_stream
 
 log = logging.getLogger("phonecam.ui")
@@ -187,6 +190,11 @@ class MainWindow(QMainWindow):
         self.controls.auto_rotate_changed.connect(self._pipeline.set_auto_rotate)
         self.controls.auto_rotate_changed.connect(lambda on: self._settings.setValue("output/auto_rotate", on))
         self.controls.set_auto_rotate(self._settings.value("output/auto_rotate", True, type=bool))
+        self._lut: Nv12Lut | None = None
+        self.controls.lut_load_requested.connect(self._choose_lut)
+        self.controls.lut_clear_requested.connect(self._clear_lut)
+        self.controls.lut_strength_changed.connect(self._on_lut_strength)
+        self.controls.set_lut_strength_pct(self._settings.value("output/lut_strength", 100, type=int))
         scroll = QScrollArea()
         scroll.setWidget(self.controls)
         scroll.setWidgetResizable(True)
@@ -197,6 +205,9 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self._build_status_bar()
         self._update_buttons()
+        lut_path = self._settings.value("output/lut_path", "", type=str)
+        if lut_path:
+            self.load_lut(lut_path)
 
         self._browser = browser_factory(self._bridge.phones.emit)
         self._browser.start()
@@ -359,6 +370,44 @@ class MainWindow(QMainWindow):
         self._settings.setValue("output/mirror", mirror)
         self._settings.setValue("output/flip", flip)
         self._settings.setValue("output/rotate", rotate)
+
+    # -- LUT ------------------------------------------------------------
+
+    def _choose_lut(self) -> None:
+        start = str(Path(self._settings.value("output/lut_path", "", type=str)).parent)
+        path, _ = QFileDialog.getOpenFileName(self, "Load LUT", start, "Cube LUTs (*.cube);;All files (*)")
+        if path:
+            self.load_lut(path)
+
+    def load_lut(self, path: str) -> bool:
+        """Load and apply a .cube LUT. On failure the LUT is cleared and the message says why."""
+        try:
+            lut = Nv12Lut(load_cube(path), Path(path).name)
+        except CubeError as e:
+            self._clear_lut()
+            self._on_message(f"LUT not loaded: {e}")
+            return False
+        self._lut = lut
+        self._settings.setValue("output/lut_path", str(path))
+        self.controls.set_lut_name(lut.name)
+        self._apply_lut()
+        self._on_message(f"LUT loaded: {lut.name}")
+        return True
+
+    def _clear_lut(self) -> None:
+        self._lut = None
+        self._settings.remove("output/lut_path")
+        self.controls.set_lut_name(None)
+        self._pipeline.set_lut(None)
+
+    def _on_lut_strength(self, pct: int) -> None:
+        self._settings.setValue("output/lut_strength", pct)
+        self._apply_lut()
+
+    def _apply_lut(self) -> None:
+        pct = self.controls.lut_strength_pct()
+        # 0 % is an exact pass-through, so it skips the LUT (and its cost) entirely
+        self._pipeline.set_lut(self._lut.tables(pct / 100) if self._lut is not None and pct > 0 else None)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._browser.stop()
