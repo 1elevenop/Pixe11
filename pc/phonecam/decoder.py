@@ -7,7 +7,7 @@ Not thread-safe: call from a single thread.
 import logging
 
 import av
-from av.codec.hwaccel import HWAccel
+from av.codec.hwaccel import HWAccel, hwdevices_available
 
 from .protocol import VideoPacket
 
@@ -86,6 +86,8 @@ class Decoder:
         self._ctx = None
         if hw:
             try:
+                if _HW_DEVICE not in hwdevices_available():
+                    raise RuntimeError(f"{_HW_DEVICE} not supported by this FFmpeg build")
                 ctx = av.CodecContext.create(
                     self._codec, "r", hwaccel=HWAccel(device_type=_HW_DEVICE, allow_software_fallback=False)
                 )
