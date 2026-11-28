@@ -178,6 +178,12 @@ class Pipeline:
     def on_status(self, msg: dict) -> None:
         self._status = msg
 
+    def on_auth_fail(self, reason: str, retry_after_s: int | None) -> None:
+        if reason == "rate_limited":
+            wait = f"about {retry_after_s} s" if retry_after_s else "a while"
+            self._message(f"The phone is refusing pairing after too many wrong codes. "
+                          f"Try again in {wait}.")
+
     # -- decode thread ----------------------------------------------------
 
     def _decode_loop(self) -> None:

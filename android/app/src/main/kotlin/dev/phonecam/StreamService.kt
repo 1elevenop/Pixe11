@@ -40,6 +40,7 @@ import dev.phonecam.media.StatsMeter
 import dev.phonecam.media.StreamConfig
 import dev.phonecam.media.VideoEncoder
 import dev.phonecam.net.Advertiser
+import dev.phonecam.net.AuthThrottle
 import dev.phonecam.net.MsgType
 import dev.phonecam.net.ServerListener
 import dev.phonecam.net.StreamServer
@@ -80,7 +81,12 @@ class StreamService : Service() {
     private lateinit var cameraManager: CameraManager
     private var foreground = false   // main thread
 
-    lateinit var code: String
+    /** Pairing code in force (rotated after too many wrong codes). Read on main. */
+    @Volatile lateinit var code: String
+        private set
+
+    /** Wrong pairing codes since the last successful pairing, shown in the UI and notification. */
+    @Volatile var failedPairings = 0
         private set
 
     // Control-thread confined.
@@ -127,10 +133,10 @@ class StreamService : Service() {
     val ip: String? get() = wifi.address
     val streaming: Boolean get() = encoder != null
 
-    fun statusLine(): String = serverError ?: when {
+    fun statusLine(): String = serverError ?: (when {
         streaming -> "Streaming ${cfg.width}x${cfg.height} @ ${cfg.fps} fps"
         else -> "Waiting for PC"
-    }
+    } + failedPairings.let { n -> if (n > 0) "  ·  $n failed pairing attempt${if (n == 1) "" else "s"}" else "" })
 
     private val listener = object : ServerListener {
         override fun onClientAuthed() {
@@ -156,6 +162,20 @@ class StreamService : Service() {
         }
         override fun helloJson(): JSONObject = hello
 
+        override fun onAuthFailures(failures: Int) {
+            failedPairings = failures
+            setPairingFailures(this@StreamService, failures)
+            main.post { refresh() }
+        }
+
+        override fun newPairingCode(): String {
+            val next = rotatePairingCode(this@StreamService)
+            code = next
+            log("too many wrong pairing codes: new code shown on the phone")
+            main.post { refresh() }
+            return next
+        }
+
         override fun onControl(msg: JSONObject) {
             try {
                 when (val cmd = msg.optString("cmd")) {
@@ -174,9 +194,10 @@ class StreamService : Service() {
     override fun onCreate() {
         super.onCreate()
         code = pairingCode(this)
+        failedPairings = pairingFailures(this)
         cameraManager = getSystemService(CameraManager::class.java)
         camera = CameraController(this, ::log) { why -> post("camera failure") { onStreamFailed("camera: $why", null) } }
-        server = StreamServer(PORT, code, listener, ::log)
+        server = StreamServer(PORT, code, listener, ::log, throttle = AuthThrottle(initialFailures = failedPairings))
         advertiser = Advertiser(this, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
         getSystemService(NotificationManager::class.java).createNotificationChannel(

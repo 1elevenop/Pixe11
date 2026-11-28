@@ -146,6 +146,21 @@ def test_wrong_code_shows_message_and_frees_connect(qapp, settings, fake_phone):
         win.close()
 
 
+def test_locked_out_phone_shows_a_distinct_message(qapp, settings, fake_phone):
+    fake_phone.auth_fail = {"reason": "rate_limited", "retry_after_s": 120}
+    win, _ = make_window(settings)
+    try:
+        win.connect_to(f"127.0.0.1:{fake_phone.port}", "9999")
+        assert pump(qapp, lambda: "Too many wrong codes" in win.state_label.text(), 5.0)
+        assert pump(qapp, win.connect_button.isEnabled, 1.0)
+        assert "Wrong code" not in win.state_label.text()
+        assert "120 s" in win.message_label.text()
+        qapp.processEvents()
+        assert "Too many wrong codes" in win.state_label.text()  # not overwritten by "stopped"
+    finally:
+        win.close()
+
+
 FULL_HELLO = {
     "cameras": [
         {"id": "0", "facing": "back", "sizes": [[1280, 720, 60], [1920, 1080, 60], [3840, 2160, 30]],

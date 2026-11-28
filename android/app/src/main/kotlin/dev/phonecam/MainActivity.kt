@@ -150,6 +150,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val s = service
         address.text = if (s == null) "Not running" else "${s.ip ?: "No Wi-Fi"}:${StreamService.PORT}"
         status.text = s?.statusLine() ?: "Press Start to stream"
+        codeView.text = s?.code ?: pairingCode(this)   // the service rotates it after many wrong codes
         previewHint.visibility = if (s == null) View.VISIBLE else View.GONE
     }
 

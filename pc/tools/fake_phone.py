@@ -122,7 +122,7 @@ class _Session:
                 if code == self._phone.code:
                     self._send(encode(MsgType.AUTH_OK, b""))
                     return True
-                self._send(encode_json(MsgType.AUTH_FAIL, {"reason": "bad_code"}))
+                self._send(encode_json(MsgType.AUTH_FAIL, self._phone.auth_fail))
                 return False
 
     def _read_controls(self) -> None:
@@ -231,6 +231,7 @@ class FakePhone:
         self.host = host
         self.controls: list[dict] = []
         self.connections = 0
+        self.auth_fail: dict = {"reason": "bad_code"}  # AUTH_FAIL payload for a wrong code
         self._listener: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
         self._session: _Session | None = None

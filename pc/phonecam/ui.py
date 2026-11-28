@@ -40,8 +40,11 @@ STATE_TEXT = {
     "streaming": "Streaming",
     "reconnecting": "Connection lost - reconnecting...",
     "auth_failed": "Wrong code - check the code shown on the phone",
+    "rate_limited": "Too many wrong codes - pairing is locked on the phone for now",
     "stopped": "Disconnected",
 }
+
+_AUTH_FAILURES = ("auth_failed", "rate_limited")
 
 
 def parse_address(text: str) -> tuple[str, int] | None:
@@ -321,12 +324,12 @@ class MainWindow(QMainWindow):
 
     def _on_state(self, state: str) -> None:
         log.info("connection state: %s", state)
-        if not (state == "stopped" and self._last_state == "auth_failed"):
+        if not (state == "stopped" and self._last_state in _AUTH_FAILURES):
             self.state_label.setText(STATE_TEXT.get(state, state))
         self._last_state = state
-        if state == "auth_failed":
+        if state in _AUTH_FAILURES:
             self._disconnect()  # the client gave up; free the decode thread and devices
-        if state in ("stopped", "auth_failed"):
+        if state in ("stopped", *_AUTH_FAILURES):
             self.controls.set_hello(None)
             self.preview.clear()
             self._reset_stats()

@@ -24,6 +24,19 @@ class PairingTest {
     }
 
     @Test
+    fun rotatedCodeDiffersFromTheOldOne() {
+        val rnd = Random(7)
+        repeat(1000) {
+            val old = generatePairingCode(rnd)
+            assertTrue(generatePairingCode(rnd, avoid = old) != old)
+        }
+        // a generator that keeps producing the avoided code is retried until it does not
+        val seq = intArrayOf(1234, 1234, 42).iterator()
+        val stuck = object : Random() { override fun nextInt(bound: Int) = seq.next() }
+        assertEquals("0042", generatePairingCode(stuck, avoid = "1234"))
+    }
+
+    @Test
     fun codeIgnoresDefaultLocaleDigits() {
         val old = Locale.getDefault()
         try {

@@ -22,7 +22,7 @@ from .protocol import (
 
 log = logging.getLogger("phonecam.net")
 
-State = Literal["connecting", "streaming", "reconnecting", "auth_failed", "stopped"]
+State = Literal["connecting", "streaming", "reconnecting", "auth_failed", "rate_limited", "stopped"]
 
 CONNECT_TIMEOUT = 5.0
 IDLE_TIMEOUT = 3.0
@@ -37,10 +37,29 @@ class ClientListener(Protocol):
     def on_video(self, pkt: VideoPacket) -> None: ...
     def on_audio(self, pkt: AudioPacket) -> None: ...
     def on_status(self, msg: dict) -> None: ...
+    # Optional: def on_auth_fail(self, reason: str, retry_after_s: int | None) -> None,
+    # called just before the "auth_failed" / "rate_limited" state.
 
 
 class _AuthFailed(Exception):
-    pass
+    def __init__(self, reason: str, retry_after_s: int | None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.retry_after_s = retry_after_s
+
+
+def _auth_fail_info(payload: bytes) -> tuple[str, int | None]:
+    """AUTH_FAIL payload -> (reason, retry_after_s); tolerant of junk (then "bad_code")."""
+    try:
+        msg = json.loads(payload)
+    except ValueError:
+        return "bad_code", None
+    if not isinstance(msg, dict):
+        return "bad_code", None
+    reason = msg.get("reason")
+    retry = msg.get("retry_after_s")
+    return (reason if isinstance(reason, str) else "bad_code",
+            int(retry) if isinstance(retry, (int, float)) and not isinstance(retry, bool) else None)
 
 
 class PhoneClient:
@@ -125,9 +144,13 @@ class PhoneClient:
         while not self._stop.is_set():
             try:
                 self._session()
-            except _AuthFailed:
-                log.warning("authentication rejected by phone")
-                self._set_state("auth_failed")
+            except _AuthFailed as e:
+                log.warning("authentication rejected by phone: %s", e.reason)
+                if hasattr(self._listener, "on_auth_fail"):
+                    self._call("on_auth_fail", e.reason, e.retry_after_s)
+                # Locked out (too many wrong codes): reported apart from a wrong code. Either way
+                # retrying automatically would not help, so the client stops.
+                self._set_state("rate_limited" if e.reason == "rate_limited" else "auth_failed")
                 return
             except (OSError, ProtocolError, ValueError) as e:
                 log.info("connection lost: %s", e)
@@ -163,7 +186,7 @@ class PhoneClient:
                 raise ConnectionError("peer closed")
             for msg_type, payload in reader.feed(data):
                 if msg_type == MsgType.AUTH_FAIL:
-                    raise _AuthFailed
+                    raise _AuthFailed(*_auth_fail_info(payload))
                 if msg_type == MsgType.AUTH_OK:
                     authed = True
                     self._attempt = 0

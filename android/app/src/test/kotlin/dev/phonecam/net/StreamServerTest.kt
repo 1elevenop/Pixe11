@@ -31,6 +31,11 @@ class StreamServerTest {
         override fun onClientGone() { gone.add(Unit) }
         override fun onKeyframeNeeded() { keyframes.add(Unit) }
         override fun helloJson(): JSONObject = JSONObject().put("device", "test-phone")
+        val failures = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val rotatedAt = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        @Volatile var nextCode: String? = null
+        override fun onAuthFailures(failures: Int) { this.failures.add(failures) }
+        override fun newPairingCode(): String? { rotatedAt.add(failures.size + 1); return nextCode }
     }
 
     private class TestClient(port: Int) {
@@ -294,38 +299,60 @@ class StreamServerTest {
         server.stop()   // idempotent
     }
 
-    @Test(timeout = 10000)
-    fun rateLimitsAfterFiveBadCodesThenRecovers() {
-        started()
-        repeat(5) {
-            val bad = client()
-            bad.auth("0000")
-            val (t, p) = bad.read()
-            assertEquals(MsgType.AUTH_FAIL, t)
-            assertEquals("bad_code", JSONObject(String(p)).getString("reason"))
-            assertEof(bad)
-        }
-        val locked = client()
-        locked.auth("1234")   // right code, but locked out
-        val (t, p) = locked.read()
+    private fun badAuth(code: String = "0000"): String {
+        val bad = client()
+        bad.auth(code)
+        val (t, p) = bad.read()
         assertEquals(MsgType.AUTH_FAIL, t)
-        assertEquals("rate_limited", JSONObject(String(p)).getString("reason"))
-        assertEof(locked)
-        assertFalse(server.clientConnected)
-        now += 30_000
-        authedClient()
-        assertTrue(server.clientConnected)
+        assertEof(bad)
+        return String(p)
     }
 
     @Test(timeout = 10000)
-    fun failuresOutsideWindowDoNotLockOut() {
+    fun rateLimitsAfterFiveBadCodesThenRecovers() {
+        started()
+        repeat(5) { assertEquals("bad_code", JSONObject(badAuth()).getString("reason")) }
+        assertEquals(5, listener.failures.last())
+        val locked = JSONObject(badAuth("1234"))   // right code, but locked out
+        assertEquals("rate_limited", locked.getString("reason"))
+        assertEquals(30, locked.getInt("retry_after_s"))
+        assertFalse(server.clientConnected)
+        assertEquals(5, listener.failures.size)    // a refused attempt is not counted
+        now += 30_000
+        authedClient()
+        assertTrue(server.clientConnected)
+        assertEquals(0, listener.failures.last())  // success resets the count
+    }
+
+    @Test(timeout = 10000)
+    fun lockoutEscalatesAndSlowGuessingStillCounts() {
+        started()
+        repeat(4) { badAuth(); now += 61_000 }      // slow guessing: no sliding window to hide in
+        badAuth()
+        assertEquals(30, JSONObject(badAuth("1234")).getInt("retry_after_s"))
+        now += 30_000
+        repeat(5) { badAuth() }
+        assertEquals(60, JSONObject(badAuth("1234")).getInt("retry_after_s"))   // doubled
+        now += 59_000
+        assertEquals(1, JSONObject(badAuth("1234")).getInt("retry_after_s"))
+        now += 1_000
+        authedClient()
+    }
+
+    @Test(timeout = 20000)
+    fun codeRotatesAfterTwentyFailures() {
+        listener.nextCode = "5678"
         started()
         repeat(4) {
-            val bad = client(); bad.auth("0000"); bad.read(); assertEof(bad)
+            repeat(5) { badAuth() }
+            now += 3_600_000   // sit out each lockout
         }
-        now += 61_000
-        val bad = client(); bad.auth("0000"); bad.read(); assertEof(bad)
-        authedClient()   // only 1 failure in the window
+        assertEquals(listOf(20), listener.rotatedAt)
+        assertEquals("5678", server.code)
+        assertEquals("bad_code", JSONObject(badAuth("1234")).getString("reason"))   // old code is dead
+        val c = client()
+        c.auth("5678")
+        assertEquals(MsgType.AUTH_OK, c.read().first)
     }
 
     @Test(timeout = 10000)

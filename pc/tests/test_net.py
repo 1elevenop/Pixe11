@@ -1,6 +1,8 @@
 import threading
 import time
 
+import pytest
+
 from phonecam.net import PhoneClient
 from phonecam.protocol import AudioPacket, VideoPacket
 from tools.fake_phone import FakePhone
@@ -100,6 +102,39 @@ def test_auth_fail_stops_without_retry():
     finally:
         client.stop()
         phone.stop()
+
+
+def test_rate_limited_is_reported_apart_from_a_wrong_code():
+    phone = FakePhone(code="9999")
+    phone.auth_fail = {"reason": "rate_limited", "retry_after_s": 60}
+    phone.start()
+    rec = Recorder()
+    fails = []
+    rec.on_auth_fail = lambda reason, retry: fails.append((reason, retry))
+    client = PhoneClient("127.0.0.1", phone.port, "1234", rec)
+    client.start()
+    try:
+        assert wait_until(lambda: client.state == "rate_limited")
+        assert rec.states == ["connecting", "rate_limited"]
+        assert fails == [("rate_limited", 60)]
+        assert phone.connections == 1  # no automatic retry into the lockout
+    finally:
+        client.stop()
+        phone.stop()
+
+
+@pytest.mark.parametrize("payload,expected", [
+    (b'{"reason":"bad_code"}', ("bad_code", None)),
+    (b'{"reason":"rate_limited","retry_after_s":30}', ("rate_limited", 30)),
+    (b'{"reason":"rate_limited"}', ("rate_limited", None)),
+    (b'{"reason":"rate_limited","retry_after_s":true}', ("rate_limited", None)),
+    (b"", ("bad_code", None)),
+    (b"[1]", ("bad_code", None)),
+])
+def test_auth_fail_payload_parsing(payload, expected):
+    from phonecam.net import _auth_fail_info
+
+    assert _auth_fail_info(payload) == expected
 
 
 def test_reconnects_after_server_restart(fake_phone):

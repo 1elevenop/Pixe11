@@ -17,16 +17,26 @@ Maximum payload is 8 MiB (8388608 bytes). A receiver must treat an unknown type 
 | 1 | HELLO | phone to PC | JSON capabilities |
 | 2 | AUTH | PC to phone | JSON `{"code":"1234","client":"phonecam-pc","version":1}` |
 | 3 | AUTH_OK | phone to PC | empty |
-| 4 | AUTH_FAIL | phone to PC | JSON `{"reason":"bad_code"}`, then the phone closes the connection |
+| 4 | AUTH_FAIL | phone to PC | JSON `{"reason":"bad_code"}` or `{"reason":"rate_limited","retry_after_s":30}`, then the phone closes the connection (see Pairing below) |
 | 5 | VIDEO | phone to PC | `flags:u8` (bit0 = keyframe), `pts_us:i64` BE, then Annex-B data. Keyframes always start with SPS/PPS (and VPS for hevc) |
 | 6 | AUDIO | phone to PC | `pts_us:i64` BE, then PCM (s16le, mono, 48 kHz, 10 ms chunks of 960 bytes) |
 | 7 | CONTROL | PC to phone | JSON `{"cmd":...}` |
-| 8 | STATUS | phone to PC | JSON `{"battery":int,"charging":bool,"temp_c":float,"fps":float,"bitrate_kbps":int}` once per second |
+| 8 | STATUS | phone to PC | JSON `{"battery":int,"charging":bool,"temp_c":float,"fps":float,"bitrate_kbps":int}` once per second, plus `"hot":true` only while the battery is at or above 45 C |
 | 9 | CONFIG | phone to PC | JSON `{"codec":"h264","width":1920,"height":1080,"fps":30,"bitrate_kbps":16000,"camera":"0"}`, sent before the first VIDEO and on every change (see CONFIG below) |
 
 ## Session order
 
 PC sends AUTH; the phone replies AUTH_OK, then HELLO, CONFIG, then VIDEO / AUDIO / STATUS. No media is sent before AUTH_OK. On a bad code the phone sends AUTH_FAIL and closes.
+
+## Pairing
+
+The phone counts wrong codes since the last successful AUTH, from any source, with no time window. That count is persisted across service restarts.
+
+- **Lockout:** every 5th wrong code starts a lockout of 30 s. Each later lockout doubles (60 s, 120 s, and so on), up to 1 h. During a lockout every AUTH, right or wrong, gets `{"reason":"rate_limited","retry_after_s":n}`, and that attempt is not counted. `n` is the number of seconds left.
+- **New code:** every 20th wrong code makes the phone generate and show a new pairing code. The old code stops working.
+- **Reset:** a successful AUTH resets the count.
+
+The phone shows the number of failed attempts in its UI and notification. The PC reports `rate_limited` apart from `bad_code`. It does not retry automatically after either one.
 
 ## HELLO
 

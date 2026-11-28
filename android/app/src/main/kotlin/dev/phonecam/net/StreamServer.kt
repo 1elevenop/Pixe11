@@ -30,6 +30,18 @@ interface ServerListener {
 
     /** HELLO capabilities, sent to every newly authed client. May be called on any server thread. */
     fun helloJson(): JSONObject
+
+    /**
+     * Failed pairing attempts since the last successful one changed (a wrong code, or 0 after a
+     * success), for the phone UI and for persisting. Any server thread.
+     */
+    fun onAuthFailures(failures: Int) {}
+
+    /**
+     * Too many wrong codes ([AuthThrottle]): return a new pairing code, already persisted and shown
+     * on the phone, or null to keep the current one. Any server thread.
+     */
+    fun newPairingCode(): String? = null
 }
 
 /**
@@ -45,13 +57,11 @@ interface ServerListener {
  */
 class StreamServer(
     private val port: Int = 4747,
-    private val code: String,
+    code: String,
     private val listener: ServerListener,
     private val log: (String) -> Unit = {},
     private val authTimeoutMs: Long = 5000,
-    private val maxAuthFailures: Int = 5,
-    private val failWindowMs: Long = 60_000,
-    private val lockoutMs: Long = 30_000,
+    private val throttle: AuthThrottle = AuthThrottle(),
     private val maxPreAuth: Int = 4,
     private val maxAuthPayload: Int = 1024,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
@@ -79,10 +89,12 @@ class StreamServer(
     private val threads = ConcurrentHashMap.newKeySet<Thread>()
     private val preAuth = AtomicInteger(0)
 
-    // Auth throttling (any source): maxAuthFailures within failWindowMs => refuse for lockoutMs.
-    private val authLock = Any()
-    private val failTimes = ArrayDeque<Long>()
-    private var lockedUntil = Long.MIN_VALUE
+    // Auth throttling (any source): escalating lockouts and code rotation, see AuthThrottle.
+    private val authLock = Any()   // guards throttle
+
+    /** The pairing code in force; replaced when [throttle] asks for a rotation. */
+    @Volatile var code: String = code
+        private set
 
     val clientConnected: Boolean get() = synchronized(lock) { current != null }
 
@@ -213,9 +225,7 @@ class StreamServer(
             val verdict = checkAuth(payload)
             if (verdict != null) {
                 log("auth refused: $verdict")
-                socket.getOutputStream().write(
-                    Protocol.json(MsgType.AUTH_FAIL, JSONObject().put("reason", verdict))
-                )
+                socket.getOutputStream().write(Protocol.json(MsgType.AUTH_FAIL, verdict))
                 socket.getOutputStream().flush()
                 socket.shutdownOutput()
                 return
@@ -314,22 +324,41 @@ class StreamServer(
         t.start()
     }
 
-    /** Null when the code is right; otherwise the AUTH_FAIL reason. Throttles guessing. */
-    private fun checkAuth(payload: ByteArray): String? {
+    /**
+     * Null when the code is right; otherwise the AUTH_FAIL payload: `{"reason":"bad_code"}`, or
+     * `{"reason":"rate_limited","retry_after_s":n}` during a lockout (the code is not even checked
+     * then, and the attempt does not count). Throttles guessing per [throttle].
+     */
+    private fun checkAuth(payload: ByteArray): JSONObject? {
         val now = clock()
+        val failures: Int
+        val rotate: Boolean
         synchronized(authLock) {
-            if (now < lockedUntil) return "rate_limited"
-        }
-        if (codeMatches(payload)) return null
-        synchronized(authLock) {
-            failTimes.addLast(now)
-            while (failTimes.isNotEmpty() && now - failTimes.first() > failWindowMs) failTimes.removeFirst()
-            if (failTimes.size >= maxAuthFailures) {
-                lockedUntil = now + lockoutMs
-                failTimes.clear()
+            val wait = throttle.lockoutRemaining(now)
+            if (wait > 0) {
+                return JSONObject().put("reason", "rate_limited").put("retry_after_s", (wait + 999) / 1000)
+            }
+            if (codeMatches(payload)) {
+                val had = throttle.failures
+                throttle.succeeded()
+                if (had == 0) return null
+                failures = 0
+                rotate = false
+            } else {
+                rotate = throttle.failed(now)
+                failures = throttle.failures
             }
         }
-        return "bad_code"
+        // Listener calls outside the lock.
+        if (rotate) {
+            val next = try { listener.newPairingCode() } catch (e: Exception) { log("newPairingCode threw: $e"); null }
+            if (next != null) {
+                code = next
+                log("pairing code rotated after $failures failed attempts")
+            }
+        }
+        try { listener.onAuthFailures(failures) } catch (e: Exception) { log("onAuthFailures threw: $e") }
+        return if (failures == 0) null else JSONObject().put("reason", "bad_code")
     }
 
     private fun codeMatches(payload: ByteArray): Boolean = try {
