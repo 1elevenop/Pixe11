@@ -12,9 +12,10 @@ import java.util.concurrent.atomic.AtomicReference
 class SendQueueTest {
     private var now = 0L
     private val needKey = intArrayOf(0)
+    private val dead = intArrayOf(0)
 
     private fun queue(maxAgeMs: Long = 200, maxBytes: Int = 4 shl 20) =
-        SendQueue(maxAgeMs, maxBytes) { now }.also { it.onNeedKeyframe = { needKey[0]++ } }
+        SendQueue(maxAgeMs, maxBytes) { now }.also { it.onNeedKeyframe = { needKey[0]++ }; it.onDead = { dead[0]++ } }
 
     private fun f(tag: Int, size: Int = 1) = ByteArray(size) { tag.toByte() }
 
@@ -142,5 +143,39 @@ class SendQueueTest {
         q.offerVideo(true, f(2))
         q.clear()
         assertEquals(0, q.size())
+    }
+
+    @Test(timeout = 5000)
+    fun deadWhenOldestFrameOfAnyKindExceedsDeadAfter() {
+        val q = queue()
+        q.offerOther(f(1))
+        now += 3000
+        q.offerOther(f(2))          // exactly 3000 ms: still alive
+        assertEquals(0, dead[0])
+        now += 1
+        q.offerOther(f(3))          // 3001 ms: dead
+        assertEquals(1, dead[0])
+        q.offerOther(f(4))
+        q.offerVideo(true, f(5))
+        assertEquals(1, dead[0])    // fires once
+    }
+
+    @Test(timeout = 5000)
+    fun deadCheckAlsoRunsOnVideoOffers() {
+        val q = queue()
+        q.offerOther(f(1))
+        now += 3001
+        q.offerVideo(true, f(2))
+        assertEquals(1, dead[0])
+    }
+
+    @Test(timeout = 5000)
+    fun drainedQueueIsNeverDead() {
+        val q = queue()
+        q.offerOther(f(1))
+        q.take()
+        now += 10_000
+        q.offerOther(f(2))
+        assertEquals(0, dead[0])
     }
 }

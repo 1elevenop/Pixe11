@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 interface ServerListener {
     /** A client passed auth and is now the current client. Runs on that client's reader thread. */
@@ -48,6 +49,12 @@ class StreamServer(
     private val listener: ServerListener,
     private val log: (String) -> Unit = {},
     private val authTimeoutMs: Long = 5000,
+    private val maxAuthFailures: Int = 5,
+    private val failWindowMs: Long = 60_000,
+    private val lockoutMs: Long = 30_000,
+    private val maxPreAuth: Int = 4,
+    private val maxAuthPayload: Int = 1024,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private class Client(val socket: Socket, val queue: SendQueue) {
         @Volatile private var closed = false
@@ -70,6 +77,12 @@ class StreamServer(
     private var timer: ScheduledExecutorService? = null
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val threads = ConcurrentHashMap.newKeySet<Thread>()
+    private val preAuth = AtomicInteger(0)
+
+    // Auth throttling (any source): maxAuthFailures within failWindowMs => refuse for lockoutMs.
+    private val authLock = Any()
+    private val failTimes = ArrayDeque<Long>()
+    private var lockedUntil = Long.MIN_VALUE
 
     val clientConnected: Boolean get() = synchronized(lock) { current != null }
 
@@ -167,6 +180,12 @@ class StreamServer(
                 try { s.close() } catch (_: IOException) {}
                 return
             }
+            if (preAuth.incrementAndGet() > maxPreAuth) {
+                preAuth.decrementAndGet()
+                log("too many unauthenticated connections, refusing")
+                try { s.close() } catch (_: IOException) {}
+                continue
+            }
             sockets.add(s)
             val t = Thread({ handle(s) }, "phonecam-client")
             t.isDaemon = true
@@ -177,21 +196,25 @@ class StreamServer(
 
     private fun handle(socket: Socket) {
         var client: Client? = null
+        var preAuthHeld = true
+        fun releasePreAuth() { if (preAuthHeld) { preAuthHeld = false; preAuth.decrementAndGet() } }
         try {
             socket.tcpNoDelay = true
             socket.sendBufferSize = 1 shl 20
             val deadline = timer?.schedule({ closeQuietly(socket) }, authTimeoutMs, TimeUnit.MILLISECONDS)
-            val reader = FrameReader(socket.getInputStream())
+            val input = socket.getInputStream()
 
-            val (type, payload) = reader.read()
+            // Pre-auth frames are capped (rejected before allocation); full-size reader afterwards.
+            val (type, payload) = FrameReader(input, maxAuthPayload).read()
             if (type != MsgType.AUTH) {
                 log("first message was $type, closing")
                 return
             }
-            if (!codeMatches(payload)) {
-                log("bad code")
+            val verdict = checkAuth(payload)
+            if (verdict != null) {
+                log("auth refused: $verdict")
                 socket.getOutputStream().write(
-                    Protocol.json(MsgType.AUTH_FAIL, JSONObject().put("reason", "bad_code"))
+                    Protocol.json(MsgType.AUTH_FAIL, JSONObject().put("reason", verdict))
                 )
                 socket.getOutputStream().flush()
                 socket.shutdownOutput()
@@ -200,7 +223,9 @@ class StreamServer(
             if (deadline != null && !deadline.cancel(false)) return  // timed out concurrently
 
             client = register(socket)
+            releasePreAuth()
             startWriter(client)
+            val reader = FrameReader(input)
             log("client authed")
             listener.onClientAuthed()
             listener.onKeyframeNeeded()
@@ -219,32 +244,44 @@ class StreamServer(
             // EOF, reset, close from stop()/replacement/timeout, or ProtocolException.
             if (!stopped) log("connection ended: $e")
         } finally {
-            val c = client
-            var wasCurrent = false
-            if (c != null) {
-                synchronized(lock) {
-                    if (current === c) {
-                        current = null
-                        wasCurrent = true
-                    }
-                }
-                c.close()
-            }
+            releasePreAuth()
+            val wasCurrent = client?.let { release(it) } ?: false
             closeQuietly(socket)
             sockets.remove(socket)
             threads.remove(Thread.currentThread())
-            if (wasCurrent && !stopped) {
-                try { listener.onClientGone() } catch (e: Exception) { log("onClientGone threw: $e") }
-            }
+            if (wasCurrent) notifyGone()
         }
     }
 
+    /** Detaches and closes [c]. True if it was the current client (caller then reports gone). */
+    private fun release(c: Client): Boolean {
+        var wasCurrent = false
+        synchronized(lock) {
+            if (current === c) {
+                current = null
+                wasCurrent = true
+            }
+        }
+        c.close()
+        return wasCurrent
+    }
+
+    private fun notifyGone() {
+        if (stopped) return
+        try { listener.onClientGone() } catch (e: Exception) { log("onClientGone threw: $e") }
+    }
+
     private fun register(socket: Socket): Client {
-        val queue = SendQueue(clock = { System.nanoTime() / 1_000_000 })
+        val queue = SendQueue(clock = clock)
         queue.onNeedKeyframe = { listener.onKeyframeNeeded() }
         queue.waitForKeyframe()   // a new client must start on a keyframe
         val hello = Protocol.json(MsgType.HELLO, listener.helloJson())
         val client = Client(socket, queue)
+        // Writer stalled for too long (peer vanished): drop the client and report it gone.
+        queue.onDead = {
+            log("send queue stalled, dropping client")
+            if (release(client)) notifyGone()
+        }
         val old: Client?
         synchronized(lock) {
             queue.offerOther(Protocol.frame(MsgType.AUTH_OK, ByteArray(0)))
@@ -275,6 +312,24 @@ class StreamServer(
         t.isDaemon = true
         threads.add(t)
         t.start()
+    }
+
+    /** Null when the code is right; otherwise the AUTH_FAIL reason. Throttles guessing. */
+    private fun checkAuth(payload: ByteArray): String? {
+        val now = clock()
+        synchronized(authLock) {
+            if (now < lockedUntil) return "rate_limited"
+        }
+        if (codeMatches(payload)) return null
+        synchronized(authLock) {
+            failTimes.addLast(now)
+            while (failTimes.isNotEmpty() && now - failTimes.first() > failWindowMs) failTimes.removeFirst()
+            if (failTimes.size >= maxAuthFailures) {
+                lockedUntil = now + lockoutMs
+                failTimes.clear()
+            }
+        }
+        return "bad_code"
     }
 
     private fun codeMatches(payload: ByteArray): Boolean = try {

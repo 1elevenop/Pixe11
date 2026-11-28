@@ -63,7 +63,7 @@ object Protocol {
 }
 
 /** Blocking frame parser over a stream. */
-class FrameReader(private val input: InputStream) {
+class FrameReader(private val input: InputStream, private val maxPayload: Int = Protocol.MAX_PAYLOAD) {
     private val header = ByteArray(Protocol.HEADER_SIZE)
 
     /**
@@ -75,7 +75,7 @@ class FrameReader(private val input: InputStream) {
         val rawType = header[0].toInt() and 0xFF
         val len = ByteBuffer.wrap(header, 1, 4).int
         val type = MsgType.from(rawType) ?: throw ProtocolException("unknown message type $rawType")
-        if (len < 0 || len > Protocol.MAX_PAYLOAD) throw ProtocolException("payload too large: ${len.toUInt()}")
+        if (len < 0 || len > maxPayload) throw ProtocolException("payload too large: ${len.toUInt()}")
         val payload = ByteArray(len)
         readFully(payload)
         return type to payload

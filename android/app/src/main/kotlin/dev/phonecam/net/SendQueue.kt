@@ -13,6 +13,10 @@ import kotlin.concurrent.withLock
  * triggered the drop is itself a keyframe, since that keyframe resumes the stream). Audio and
  * control frames ([offerOther]) are never dropped.
  *
+ * Dead connection: audio/control are unbounded, so if the oldest queued frame of ANY kind is older
+ * than [deadAfterMs] when something is offered (the writer is stuck on a stalled socket), [onDead]
+ * fires once, on the offering thread, outside the lock. The owner is expected to close the queue.
+ *
  * [take] blocks, is interruptible (throws [InterruptedException]) and returns null once the queue
  * has been [close]d. After close all offers are ignored.
  *
@@ -22,10 +26,14 @@ import kotlin.concurrent.withLock
 class SendQueue(
     private val maxAgeMs: Long = 200,
     private val maxBytes: Int = 4 shl 20,
+    private val deadAfterMs: Long = 3000,
     private val clock: () -> Long,
 ) {
     @Volatile
     var onNeedKeyframe: () -> Unit = {}
+
+    @Volatile
+    var onDead: () -> Unit = {}
 
     private class Entry(val frame: ByteArray, val video: Boolean, val queuedAt: Long)
 
@@ -35,11 +43,23 @@ class SendQueue(
     private var videoBytes = 0
     private var awaitingKeyframe = false
     private var closed = false
+    private var deadFired = false
+
+    /** Caller holds the lock. True the first time the oldest queued frame is too old. */
+    private fun checkDead(): Boolean {
+        if (deadFired) return false
+        val oldest = items.firstOrNull() ?: return false
+        if (clock() - oldest.queuedAt <= deadAfterMs) return false
+        deadFired = true
+        return true
+    }
 
     fun offerVideo(keyframe: Boolean, frame: ByteArray) {
         var needKeyframe = false
+        var dead = false
         lock.withLock {
             if (closed) return
+            dead = checkDead()
             if (awaitingKeyframe) {
                 if (!keyframe) return
                 awaitingKeyframe = false
@@ -61,14 +81,18 @@ class SendQueue(
             }
         }
         if (needKeyframe) onNeedKeyframe()
+        if (dead) onDead()
     }
 
     fun offerOther(frame: ByteArray) {
+        val dead: Boolean
         lock.withLock {
             if (closed) return
+            dead = checkDead()
             items.addLast(Entry(frame, false, clock()))
             notEmpty.signal()
         }
+        if (dead) onDead()
     }
 
     /** Discards delta frames until the next keyframe, without firing [onNeedKeyframe]. */

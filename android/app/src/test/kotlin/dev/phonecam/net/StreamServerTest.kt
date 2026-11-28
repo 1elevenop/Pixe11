@@ -49,12 +49,15 @@ class StreamServerTest {
     }
 
     private val listener = FakeListener()
-    private val server = StreamServer(port = 0, code = "1234", listener = listener, authTimeoutMs = 500)
+    private var now = 0L
+    private val server = StreamServer(
+        port = 0, code = "1234", listener = listener, authTimeoutMs = 500, clock = { now }
+    )
     private val clients = mutableListOf<TestClient>()
 
     private fun started() { server.start() }
 
-    private fun client(): TestClient = TestClient(server.localPort).also { clients.add(it) }
+    private fun client(port: Int = server.localPort): TestClient = TestClient(port).also { clients.add(it) }
 
     private fun authedClient(): TestClient {
         val c = client()
@@ -289,5 +292,81 @@ class StreamServerTest {
             }
         }
         server.stop()   // idempotent
+    }
+
+    @Test(timeout = 10000)
+    fun rateLimitsAfterFiveBadCodesThenRecovers() {
+        started()
+        repeat(5) {
+            val bad = client()
+            bad.auth("0000")
+            val (t, p) = bad.read()
+            assertEquals(MsgType.AUTH_FAIL, t)
+            assertEquals("bad_code", JSONObject(String(p)).getString("reason"))
+            assertEof(bad)
+        }
+        val locked = client()
+        locked.auth("1234")   // right code, but locked out
+        val (t, p) = locked.read()
+        assertEquals(MsgType.AUTH_FAIL, t)
+        assertEquals("rate_limited", JSONObject(String(p)).getString("reason"))
+        assertEof(locked)
+        assertFalse(server.clientConnected)
+        now += 30_000
+        authedClient()
+        assertTrue(server.clientConnected)
+    }
+
+    @Test(timeout = 10000)
+    fun failuresOutsideWindowDoNotLockOut() {
+        started()
+        repeat(4) {
+            val bad = client(); bad.auth("0000"); bad.read(); assertEof(bad)
+        }
+        now += 61_000
+        val bad = client(); bad.auth("0000"); bad.read(); assertEof(bad)
+        authedClient()   // only 1 failure in the window
+    }
+
+    @Test(timeout = 10000)
+    fun fifthConcurrentUnauthenticatedSocketIsClosed() {
+        val s2 = StreamServer(port = 0, code = "1234", listener = listener, authTimeoutMs = 5000)
+        try {
+            s2.start()
+            repeat(4) { client(s2.localPort) }
+            val fifth = client(s2.localPort)
+            assertEof(fifth)
+        } finally {
+            s2.stop()
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun oversizePreAuthHeaderIsRejectedWithoutReadingBody() {
+        val s2 = StreamServer(port = 0, code = "1234", listener = listener, authTimeoutMs = 5000)
+        try {
+            s2.start()
+            val c = client(s2.localPort)
+            // AUTH header claiming 2000 bytes (> 1 KiB cap); no body is ever sent.
+            c.socket.getOutputStream().write(byteArrayOf(MsgType.AUTH.id.toByte(), 0, 0, 0x07, 0xD0.toByte()))
+            c.socket.getOutputStream().flush()
+            assertEof(c)
+        } finally {
+            s2.stop()
+        }
+    }
+
+    @Test(timeout = 20000)
+    fun stalledWriterIsDeclaredDeadAndReportsGone() {
+        started()
+        val c = authedClient()   // never reads again, so the writer eventually blocks
+        val chunk = ByteArray(64 * 1024)
+        repeat(1000) { server.sendAudio(it.toLong(), chunk) }   // far more than socket buffers hold
+        assertTrue(server.clientConnected)
+        now += 3001
+        server.sendAudio(0L, ByteArray(16))
+        assertNotNull(listener.gone.poll(3, TimeUnit.SECONDS))
+        assertFalse(server.clientConnected)
+        c.close()
     }
 }
