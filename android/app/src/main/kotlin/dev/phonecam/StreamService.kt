@@ -153,6 +153,9 @@ class StreamService : Service() {
         }
         override fun onKeyframeNeeded() { encoder?.requestKeyframe() }
         override fun onClientGone() = post("gone") {
+            // A late gone for client A can run after B authed (A's release() and this post race
+            // with B's register()): B is current and streaming, so leave everything running.
+            if (server.clientConnected) return@post
             stopStatusTicker()
             releaseLocks()
             stopAudio()
