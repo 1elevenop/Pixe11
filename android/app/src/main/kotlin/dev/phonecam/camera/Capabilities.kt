@@ -12,16 +12,18 @@ import dev.phonecam.media.StreamConfig
 import org.json.JSONObject
 
 /** HELLO capabilities (see [CameraCaps.toHelloJson]) for every camera usable for normal capture. */
-fun buildHello(manager: CameraManager, log: (String) -> Unit = {}): JSONObject =
-    helloJson(withDefaultFirst(readCameraCaps(manager, log)), availableCodecs())
+fun buildHello(manager: CameraManager, log: (String) -> Unit = {}): JSONObject {
+    val codecs = availableCodecs()
+    return helloJson(withDefaultFirst(readCameraCaps(manager, codecs, log)), codecs)
+}
 
 /** [CameraCaps] of every backward-compatible camera; a camera whose characteristics fail is skipped. */
-fun readCameraCaps(manager: CameraManager, log: (String) -> Unit = {}): List<CameraCaps> =
+fun readCameraCaps(manager: CameraManager, codecs: List<String>, log: (String) -> Unit = {}): List<CameraCaps> =
     manager.cameraIdList.mapNotNull { id ->
         try {
             val ch = manager.getCameraCharacteristics(id)
             if (!isBackwardCompatible(ch)) return@mapNotNull null
-            cameraCaps(id, ch).also {
+            cameraCaps(id, ch, codecs).also {
                 log("camera $id: sensorOrientation=${ch.get(CameraCharacteristics.SENSOR_ORIENTATION)} " +
                     "aeRanges=${aeRanges(ch)} caps=$it")
             }
@@ -32,11 +34,13 @@ fun readCameraCaps(manager: CameraManager, log: (String) -> Unit = {}): List<Cam
     }
 
 /**
- * Reads one camera's controls. Sizes are those [sizeCaps] keeps for the H.264 encoder (both the camera
- * and the encoder support them). ISO/shutter need MANUAL_SENSOR; manual Kelvin needs AWB_MODE_OFF and
+ * Reads one camera's controls. Sizes are those [sizeCaps] keeps per codec in [codecs] (both the camera
+ * and that codec's encoder support them); `sizes` is their union. On the Redmi Note 8 Pro the MTK AVC
+ * encoder reports level 4.1 (no 2160p, no 1080p60) while the HEVC one reports 5.1 High, so 2160p30 is
+ * only reachable with HEVC -- the reason sizes are per codec. ISO/shutter need MANUAL_SENSOR; manual Kelvin needs AWB_MODE_OFF and
  * MANUAL_POST_PROCESSING. The advertised shutter range stops at 1/30 s, the longest frame we stream.
  */
-fun cameraCaps(id: String, ch: CameraCharacteristics): CameraCaps {
+fun cameraCaps(id: String, ch: CameraCharacteristics, codecs: List<String> = availableCodecs()): CameraCaps {
     val capabilities = ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
     val manualSensor = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in capabilities
     val manualPost = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING in capabilities
@@ -50,10 +54,12 @@ fun cameraCaps(id: String, ch: CameraCharacteristics): CameraCaps {
     val iso = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
     val exposure = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
     val minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+    val codecSizes = codecs.associateWith { sizeCaps(ch, StreamConfig.mimeFor(it)) }
     return CameraCaps(
         id = id,
         facing = facing(ch),
-        sizes = sizeCaps(ch, "video/avc"),
+        sizes = mergeSizeCaps(codecSizes.values),
+        codecSizes = codecSizes,
         zoomMin = (ratioRange?.lower ?: 1f).toDouble(),
         zoomMax = (ratioRange?.upper ?: maxDigital.coerceAtLeast(1f)).toDouble(),
         torch = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,

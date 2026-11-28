@@ -36,6 +36,14 @@ fun streamSizeCaps(
         ?.let { SizeCap(s.width, s.height, it) }
 }
 
+/** Union of per-codec [SizeCap] lists: every size any codec can do, at the best fps, in [STREAM_SIZES] order. */
+fun mergeSizeCaps(perCodec: Collection<List<SizeCap>>): List<SizeCap> {
+    val all = perCodec.flatten()
+    return STREAM_SIZES.mapNotNull { s ->
+        all.filter { it.width == s.width && it.height == s.height }.maxByOrNull { it.maxFps }
+    }
+}
+
 /**
  * AE target fps range for a stream at [fps]: the fixed range `[fps, fps]` when offered, otherwise the
  * range containing [fps] with the highest lower bound (steadiest frame rate), ties broken by the

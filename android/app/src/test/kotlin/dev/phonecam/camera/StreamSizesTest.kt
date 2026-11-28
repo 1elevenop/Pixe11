@@ -57,6 +57,18 @@ class StreamSizesTest {
     }
 
     @Test
+    fun mergedSizeCapsAreTheUnionWithTheBestFpsInStandardOrder() {
+        val h264 = listOf(SizeCap(1280, 720, 30), SizeCap(1920, 1080, 30))
+        val hevc = listOf(SizeCap(1920, 1080, 60), SizeCap(3840, 2160, 30), SizeCap(1280, 720, 30))
+        assertEquals(
+            listOf(SizeCap(1280, 720, 30), SizeCap(1920, 1080, 60), SizeCap(3840, 2160, 30)),
+            mergeSizeCaps(listOf(h264, hevc)),
+        )
+        assertEquals(emptyList<SizeCap>(), mergeSizeCaps(emptyList()))
+        assertEquals(h264, mergeSizeCaps(listOf(h264)))
+    }
+
+    @Test
     fun aeRangePrefersExactFixedRange() {
         assertEquals(30..30, chooseAeRange(ae, 30))
         assertEquals(60..60, chooseAeRange(ae, 60))

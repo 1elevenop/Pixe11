@@ -46,16 +46,20 @@ class CameraSettingsTest {
             id = "0", facing = "back", sizes = listOf(SizeCap(1920, 1080, 60)), zoomMin = 1.0, zoomMax = 10.0,
             torch = true, ois = false, eis = true, evMin = -12, evMax = 12, evStep = 1.0 / 6, manualWb = true,
             isoRange = 100..6400, shutterNs = 10_000L..33_333_333L, focusMinDiopters = 10.0,
+            codecSizes = mapOf("h264" to listOf(SizeCap(1920, 1080, 30)), "hevc" to listOf(SizeCap(1920, 1080, 60))),
         )
         val bare = CameraCaps(id = "2", facing = "front")
         val hello = helloJson(listOf(caps, bare), listOf("h264", "hevc"))
         val cam = hello.getJSONArray("cameras").getJSONObject(0)
         assertEquals(
             setOf("id", "facing", "sizes", "zoom", "torch", "ois", "eis", "iso", "shutter_ns",
-                  "focus_min_diopters", "ev", "ev_step", "manual_wb"),
+                  "focus_min_diopters", "ev", "ev_step", "manual_wb", "codec_sizes"),
             cam.keys().asSequence().toSet(),
         )
         assertEquals("[[1920,1080,60]]", cam.getJSONArray("sizes").toString())
+        val codecSizes = cam.getJSONObject("codec_sizes")
+        assertEquals("[[1920,1080,30]]", codecSizes.getJSONArray("h264").toString())
+        assertEquals("[[1920,1080,60]]", codecSizes.getJSONArray("hevc").toString())
         assertEquals(listOf(1.0, 10.0), cam.getJSONArray("zoom").doubles())
         assertEquals(listOf(100.0, 6400.0), cam.getJSONArray("iso").doubles())
         assertEquals(listOf(10_000.0, 33_333_333.0), cam.getJSONArray("shutter_ns").doubles())
@@ -72,6 +76,7 @@ class CameraSettingsTest {
         assertFalse(b.getBoolean("torch"))
         assertEquals(listOf(1.0, 1.0), b.getJSONArray("zoom").doubles())
         assertEquals("[]", b.getJSONArray("sizes").toString())
+        assertEquals("{}", b.getJSONObject("codec_sizes").toString())
         assertTrue(JSONObject(hello.toString()).has("cameras"))   // round-trips
     }
 

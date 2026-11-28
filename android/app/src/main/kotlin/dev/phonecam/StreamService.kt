@@ -262,8 +262,8 @@ class StreamService : Service() {
     // ---- control thread ----
 
     private fun readCameras() {
-        val caps = withDefaultFirst(readCameraCaps(cameraManager, ::log))   // HELLO index 0 = default camera
         codecs = availableCodecs()
+        val caps = withDefaultFirst(readCameraCaps(cameraManager, codecs, ::log))   // HELLO index 0 = default camera
         hello = helloJson(caps, codecs)
         cameras = caps.associateBy { it.id }
         cameraId = caps.firstOrNull()?.id ?: cameraId

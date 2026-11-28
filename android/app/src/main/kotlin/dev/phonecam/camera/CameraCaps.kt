@@ -14,7 +14,10 @@ import kotlin.math.roundToLong
 data class CameraCaps(
     val id: String,
     val facing: String = "back",
+    /** Every size some codec can stream (union of [codecSizes]); what the PC offers in its size list. */
     val sizes: List<SizeCap> = emptyList(),
+    /** Per codec ("h264", "hevc"): the sizes / max fps that codec's encoder and this camera can do. */
+    val codecSizes: Map<String, List<SizeCap>> = emptyMap(),
     val zoomMin: Double = 1.0,
     val zoomMax: Double = 1.0,
     val torch: Boolean = false,
@@ -50,7 +53,8 @@ data class CameraCaps(
     fun toHelloJson(): JSONObject = JSONObject()
         .put("id", id)
         .put("facing", facing)
-        .put("sizes", JSONArray().also { a -> sizes.forEach { a.put(JSONArray().put(it.width).put(it.height).put(it.maxFps)) } })
+        .put("sizes", sizesJson(sizes))
+        .put("codec_sizes", JSONObject().also { o -> codecSizes.forEach { (codec, s) -> o.put(codec, sizesJson(s)) } })
         .put("zoom", JSONArray().put(round3(zoomMin)).put(round3(zoomMax)))
         .put("torch", torch)
         .put("ois", ois)
@@ -63,6 +67,9 @@ data class CameraCaps(
         .put("manual_wb", manualWb)
 
     private fun round3(v: Double) = (v * 1000).roundToLong() / 1000.0
+
+    private fun sizesJson(s: List<SizeCap>) =
+        JSONArray().also { a -> s.forEach { a.put(JSONArray().put(it.width).put(it.height).put(it.maxFps)) } }
 }
 
 /**

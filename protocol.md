@@ -28,6 +28,10 @@ Maximum payload is 8 MiB (8388608 bytes). A receiver must treat an unknown type 
 
 PC sends AUTH; the phone replies AUTH_OK, then HELLO, CONFIG, then VIDEO / AUDIO / STATUS. No media is sent before AUTH_OK. On a bad code the phone sends AUTH_FAIL and closes.
 
+## HELLO
+
+`{"cameras":[...],"codecs":["h264","hevc"]}`. Each camera has `id`, `facing`, `sizes` (`[[w,h,maxFps],...]`: every size *some* codec can stream), `codec_sizes` (`{"h264":[[w,h,maxFps],...],"hevc":[...]}`: per codec, since an encoder's level can limit it, e.g. 2160p only with HEVC), and its control capabilities (`zoom`, `torch`, `ois`, `eis`, `iso`, `shutter_ns`, `focus_min_diopters`, `ev`, `ev_step`, `manual_wb`; unavailable ones are `null`/`false`). A PC must accept a HELLO without `codec_sizes` (older phones) and then treat every codec as able to do every size.
+
 ## CONTROL commands
 
 `switch_camera{id}`, `zoom{ratio}`, `torch{on}`, `focus_point{x,y}` (0..1 normalized in the stream frame), `af_lock{on}`, `ae_lock{on}`, `exposure_comp{index}`, `wb{mode,kelvin?}` with mode one of `auto|daylight|cloudy|incandescent|fluorescent|manual`, `iso{value|null}`, `shutter{ns|null}`, `focus_distance{diopters|null}` (null = autofocus), `stabilization{on}`, `stream{width,height,fps,bitrate_kbps,codec}`, `mic{on}`, `keyframe{}`.
