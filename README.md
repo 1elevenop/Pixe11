@@ -47,7 +47,7 @@ Optional arguments: `--connect HOST[:PORT] --code 1234` to connect on start, `--
 
 1. Start streaming on the phone and note the 4-digit code.
 2. In PhoneCam pick the phone under "Found on this network", or type its address (`host` or `host:port`).
-3. Enter the 4-digit code and press Connect. A wrong code shows "Wrong code - check the code shown on the phone". The code is remembered for next time.
+3. Enter the 4-digit code and press Connect. A wrong code shows "Wrong code - check the code shown on the phone". The code is remembered for next time. After 5 wrong codes the phone refuses pairing for a while, and the PC says "Too many wrong codes" with the wait. Each further 5 doubles the wait, up to 1 h. After 20 wrong codes the phone shows a new code, and the phone screen counts failed attempts.
 
 Over USB instead of Wi-Fi: `adb forward tcp:4747 tcp:4747`, then connect to `127.0.0.1`.
 
@@ -101,7 +101,7 @@ reflects what the selected camera and codec can do.
 
 ## Troubleshooting
 
-- **Phone not listed / cannot connect:** allow PhoneCam through Windows Firewall on private networks (TCP port 4747, and mDNS UDP 5353 for discovery). Phone and PC must be on the same subnet; some routers block client-to-client traffic ("AP isolation"). If discovery fails, type the phone IP manually or use `adb forward` over USB.
+- **Phone not listed / cannot connect:** the PC connects *out* to the phone on TCP port 4747, so it needs no inbound TCP rule. The phone list (mDNS discovery) needs inbound UDP 5353 on the PC. When Windows asks, allow PhoneCam (or Python, when run from source) on private networks. Typing the phone's IP manually works without that rule. Phone and PC must be on the same subnet. Some routers block client-to-client traffic ("AP isolation"); in that case use `adb forward` over USB.
 - **MIUI / Xiaomi / Redmi phones:** the system may kill the stream when the screen is off. Set PhoneCam's battery saver to "No restrictions", enable Autostart, lock the app in the recents screen, and allow the foreground notification. Use the in-app "Dim screen" rather than turning the display off if the stream still stops.
 - **Image is sideways or upside down:** the phone streams in sensor orientation. Use the Rotate (0/90/180/270), Mirror and Flip controls on the PC.
 - **No audio in Zoom/Meet:** install VB-Cable, and select "CABLE Output" as the microphone. The mic switch in the controls must be on.
