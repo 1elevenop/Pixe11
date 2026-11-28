@@ -14,13 +14,14 @@ data class StreamConfig(
 ) {
     val mime: String get() = mimeFor(codec)
 
-    /** CONFIG message payload. */
-    fun toJson(): JSONObject = JSONObject()
+    /** CONFIG message payload; [cameraId] (the camera streaming it) is added as `camera` when given. */
+    fun toJson(cameraId: String? = null): JSONObject = JSONObject()
         .put("codec", codec)
         .put("width", width)
         .put("height", height)
         .put("fps", fps)
         .put("bitrate_kbps", bitrateKbps)
+        .apply { if (cameraId != null) put("camera", cameraId) }
 
     /** This config with the fields present in a `stream` CONTROL message applied. Never throws. */
     fun merge(msg: JSONObject): StreamConfig = StreamConfig(

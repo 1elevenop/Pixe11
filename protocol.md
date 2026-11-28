@@ -22,7 +22,7 @@ Maximum payload is 8 MiB (8388608 bytes). A receiver must treat an unknown type 
 | 6 | AUDIO | phone to PC | `pts_us:i64` BE, then PCM (s16le, mono, 48 kHz, 10 ms chunks of 960 bytes) |
 | 7 | CONTROL | PC to phone | JSON `{"cmd":...}` |
 | 8 | STATUS | phone to PC | JSON `{"battery":int,"charging":bool,"temp_c":float,"fps":float,"bitrate_kbps":int}` once per second |
-| 9 | CONFIG | phone to PC | JSON `{"codec":"h264","width":1920,"height":1080,"fps":30,"bitrate_kbps":16000}`, sent before the first VIDEO and on every change |
+| 9 | CONFIG | phone to PC | JSON `{"codec":"h264","width":1920,"height":1080,"fps":30,"bitrate_kbps":16000,"camera":"0"}`, sent before the first VIDEO and on every change (see CONFIG below) |
 
 ## Session order
 
@@ -31,6 +31,10 @@ PC sends AUTH; the phone replies AUTH_OK, then HELLO, CONFIG, then VIDEO / AUDIO
 ## HELLO
 
 `{"cameras":[...],"codecs":["h264","hevc"]}`. Each camera has `id`, `facing`, `sizes` (`[[w,h,maxFps],...]`: every size *some* codec can stream), `codec_sizes` (`{"h264":[[w,h,maxFps],...],"hevc":[...]}`: per codec, since an encoder's level can limit it, e.g. 2160p only with HEVC), and its control capabilities (`zoom`, `torch`, `ois`, `eis`, `iso`, `shutter_ns`, `focus_min_diopters`, `ev`, `ev_step`, `manual_wb`; unavailable ones are `null`/`false`). A PC must accept a HELLO without `codec_sizes` (older phones) and then treat every codec as able to do every size.
+
+## CONFIG
+
+`{"codec","width","height","fps","bitrate_kbps","camera"}`: what the phone is really streaming. It is sent after HELLO, after every change, and also when a `stream` or `switch_camera` command is rejected, or when the phone falls back to another config at runtime. `camera` is the id (as in HELLO) of the camera producing the stream. It is optional: a PC must accept a CONFIG without it (older phones) and ignore unknown keys. The PC mirrors every CONFIG in its controls. It reopens its decoder only when `codec`, `width` or `height` change, so a bitrate-only or fps-only CONFIG does not interrupt decoding.
 
 ## CONTROL commands
 

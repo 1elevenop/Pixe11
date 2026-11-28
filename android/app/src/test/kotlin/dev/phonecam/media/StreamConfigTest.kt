@@ -35,6 +35,13 @@ class StreamConfigTest {
     }
 
     @Test
+    fun toJsonNamesTheStreamingCameraWhenGiven() {
+        val j = StreamConfig().toJson("1")
+        assertEquals(setOf("codec", "width", "height", "fps", "bitrate_kbps", "camera"), j.keys().asSequence().toSet())
+        assertEquals("1", j.getString("camera"))
+    }
+
+    @Test
     fun mergeTakesOnlyGivenFields() {
         val base = StreamConfig()
         val m = base.merge(JSONObject("""{"cmd":"stream","width":1280,"height":720,"bitrate_kbps":8000}"""))

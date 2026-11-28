@@ -96,8 +96,11 @@ def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
                   c.iso_auto, c.shutter_auto, c.focus_auto, c.stab_check):
             assert not w.isEnabled()
 
-        c.res_combo.setCurrentIndex(0)  # 720p -> one debounced stream command
-        c.bitrate_spin.setValue(10)
+        # the stream widgets mirror the phone's CONFIG (720p30 at 4 Mbit/s), not the 1080p defaults
+        assert pump(qapp, lambda: c.res_combo.currentIndex() == 0 and c.bitrate_spin.value() == 4, 2.0)
+        assert c.fps_combo.currentData() == 30 and c.codec_combo.currentData() == "h264"
+
+        c.bitrate_spin.setValue(10)  # a nudge starts from the real config -> one debounced command
         assert pump(qapp, lambda: any(m.get("cmd") == "stream" for m in fake_phone.controls), 2.0)
         streams = [m for m in fake_phone.controls if m.get("cmd") == "stream"]
         assert streams == [{"cmd": "stream", "width": 1280, "height": 720, "fps": 30,
@@ -287,6 +290,54 @@ CODEC_SIZES_HELLO = {
     ],
     "codecs": ["h264", "hevc"],
 }
+
+
+def test_config_is_mirrored_without_sending_commands(qapp):
+    panel = ControlPanel()
+    sent = []
+    panel.command.connect(sent.append)
+    panel.set_config({"codec": "hevc", "width": 3840, "height": 2160, "fps": 30, "bitrate_kbps": 35000})
+    assert panel.res_combo.currentIndex() == 1  # disconnected: ignored, defaults stay
+    panel.set_hello(FULL_HELLO)
+    assert (panel.res_combo.currentIndex(), panel.bitrate_spin.value()) == (1, 16)  # HELLO alone: defaults
+
+    # what the phone kept across a reconnect: 2160p30 HEVC at 35 Mbit/s
+    panel.set_config({"codec": "hevc", "width": 3840, "height": 2160, "fps": 30, "bitrate_kbps": 35000,
+                      "camera": "0"})
+    assert panel.res_combo.currentIndex() == 2 and panel.fps_combo.currentData() == 30
+    assert panel.codec_combo.currentData() == "hevc" and panel.bitrate_spin.value() == 35
+    assert not panel.fps_combo.model().item(1).isEnabled()  # re-gated for 2160p: 30 fps only
+    QTest.qWait(250)
+    assert sent == []  # mirroring never sends anything
+
+    panel.bitrate_spin.setValue(36)  # the next tweak starts from the real config
+    assert pump(qapp, lambda: sent, 1.0)
+    assert sent == [{"cmd": "stream", "width": 3840, "height": 2160, "fps": 30, "bitrate_kbps": 36000,
+                     "codec": "hevc"}]
+
+    # a CONFIG arriving while a user change is still debounced does not overwrite it
+    sent.clear()
+    panel.bitrate_spin.setValue(20)
+    panel.set_config({"codec": "hevc", "width": 3840, "height": 2160, "fps": 30, "bitrate_kbps": 36000})
+    assert panel.bitrate_spin.value() == 20
+    assert pump(qapp, lambda: sent, 1.0)
+    assert sent[-1]["bitrate_kbps"] == 20000
+
+    # a rejected switch_camera: CONFIG names the camera really streaming, the combo follows it
+    sent.clear()
+    panel.camera_combo.setCurrentIndex(1)
+    assert sent == [{"cmd": "switch_camera", "id": "1"}] and not panel.zoom.isEnabled()
+    panel.set_config({"codec": "h264", "width": 1920, "height": 1080, "fps": 30, "bitrate_kbps": 16000,
+                      "camera": "0"})
+    assert panel.camera_combo.currentIndex() == 0 and panel.zoom.isEnabled()
+    assert panel.res_combo.currentIndex() == 1 and panel.codec_combo.currentData() == "h264"
+    QTest.qWait(250)
+    assert sent == [{"cmd": "switch_camera", "id": "1"}]  # nothing more was sent
+
+    # a CONFIG without "camera" (older phone build) leaves the camera combo alone
+    panel.set_config({"codec": "h264", "width": 1280, "height": 720, "fps": 60, "bitrate_kbps": 8000})
+    assert panel.camera_combo.currentIndex() == 0
+    assert (panel.res_combo.currentIndex(), panel.fps_combo.currentData(), panel.bitrate_spin.value()) == (0, 60, 8)
 
 
 def test_resolution_only_one_codec_can_do_switches_codec(qapp):

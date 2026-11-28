@@ -3,7 +3,8 @@
 Emits `command(dict)` with CONTROL payloads and `transform_changed(mirror, flip, rotate)` for
 the local output transform. Camera controls are enabled only when the selected camera's
 HELLO entry advertises the matching capability; stream settings and the mic work whenever
-a phone is connected.
+a phone is connected. The stream widgets mirror every CONFIG from the phone (`set_config`),
+so they always show what is really streaming and the next change starts from it.
 """
 from __future__ import annotations
 
@@ -51,6 +52,10 @@ class Debouncer(QObject):
 
     def cancel(self) -> None:
         self._timer.stop()
+
+    @property
+    def pending(self) -> bool:
+        return self._timer.isActive()
 
 
 class SliderRow(QWidget):
@@ -286,6 +291,37 @@ class ControlPanel(QWidget):
         for w in (self.res_combo, self.fps_combo, self.bitrate_spin, self.codec_combo, self.mic_check):
             w.setEnabled(connected)
         self._apply_camera(self._selected_camera())
+
+    def set_config(self, cfg: dict) -> None:
+        """Mirror a CONFIG (what the phone is really streaming) in the stream widgets, without
+        sending anything. Ignored while disconnected, and while a user change is still waiting
+        to be sent: that change makes the phone answer with a fresh CONFIG, mirrored then."""
+        if self._hello is None or self._stream_debounce.pending:
+            return
+        self._loading = True
+        try:
+            cam_id = cfg.get("camera")
+            if cam_id is not None:
+                index = next((i for i, c in enumerate(self._cameras) if str(c.get("id")) == str(cam_id)), -1)
+                if index >= 0 and index != self.camera_combo.currentIndex():
+                    # e.g. a rejected switch_camera: show (and gate for) the camera really in use
+                    self.camera_combo.setCurrentIndex(index)
+                    self._apply_camera(self._selected_camera())
+                    self._loading = True  # _apply_camera clears it
+            size = (int(cfg.get("width", 0)), int(cfg.get("height", 0)))
+            res_index = next((i for i in range(self.res_combo.count()) if self._resolution(i) == size), -1)
+            if res_index >= 0:
+                self.res_combo.setCurrentIndex(res_index)
+            for combo, value in ((self.fps_combo, cfg.get("fps")), (self.codec_combo, cfg.get("codec"))):
+                index = combo.findData(value)
+                if index >= 0:
+                    combo.setCurrentIndex(index)
+            kbps = cfg.get("bitrate_kbps")
+            if isinstance(kbps, (int, float)):
+                self.bitrate_spin.setValue(round(kbps / 1000))
+            self._gate_stream_choices()
+        finally:
+            self._loading = False
 
     def _selected_camera(self) -> dict:
         i = self.camera_combo.currentIndex()

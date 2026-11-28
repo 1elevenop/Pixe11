@@ -362,6 +362,27 @@ def test_overflow_on_keyframe_keeps_the_keyframe(stub_client, make_pipeline):
         dec.release_all()
 
 
+def test_config_restating_codec_and_size_keeps_the_decoder_open(stub_client, make_pipeline):
+    dec = GatedDecoder(hold=())
+    p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio(),
+                      decoder_factory=lambda: dec)
+    configs = []
+    p.on_stream_config = configs.append
+    p.connect("h", 1, "1234")
+    p.on_config(CFG_360)
+    p.on_config(CFG_360)  # the duplicate CONFIG at connect
+    p.on_config(dict(CFG_360, bitrate_kbps=8000))  # bitrate-only change, applied live on the phone
+    p.on_config(dict(CFG_360, fps=60))  # fps-only change: the new encoder sends an SPS keyframe
+    p.on_video(pkt(1))  # a delta right after a restated CONFIG still reaches the decoder
+    p.on_config(CFG_720)  # size change: reopen
+    p.on_config(dict(CFG_720, codec="hevc"))  # codec change: reopen
+    assert wait_for(lambda: len(dec.events) >= 4, 2.0)
+    time.sleep(0.2)
+    assert dec.events == [("cfg", 640, 360), ("pkt", 1, False), ("cfg", 1280, 720), ("cfg", 1280, 720)]
+    assert configs == [CFG_360, CFG_360, dict(CFG_360, bitrate_kbps=8000), dict(CFG_360, fps=60), CFG_720,
+                       dict(CFG_720, codec="hevc")]  # every CONFIG reaches the UI
+
+
 # -- preview click mapping -------------------------------------------------
 
 @pytest.mark.parametrize("mirror", [False, True])

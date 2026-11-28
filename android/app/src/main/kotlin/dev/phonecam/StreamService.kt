@@ -332,7 +332,7 @@ class StreamService : Service() {
         cfg = c
         // No input has reached the encoder yet (the camera is attached below), so CONFIG still
         // precedes the first VIDEO, and it describes the config that is really running.
-        server.setConfig(c.toJson())
+        server.setConfig(c.toJson(cameraId))
         encoder = enc
         applyCameraTargets()
         main.post { refresh() }
@@ -433,7 +433,7 @@ class StreamService : Service() {
     private fun restartStream(next: StreamConfig, id: String): Boolean {
         val switching = id != cameraId
         if (!switching && next == cfg) {
-            server.setConfig(cfg.toJson())
+            server.setConfig(cfg.toJson(cameraId))
             return true
         }
         val ch = cameraManager.getCameraCharacteristics(id)
@@ -441,7 +441,7 @@ class StreamService : Service() {
                      else next.takeIf { it.validate(sizeCaps(ch, it.mime), codecs) == null }
         if (chosen == null) {
             log("rejecting ${if (switching) "switch to camera $id with" else "stream"} $next; keeping $cfg on $cameraId")
-            server.setConfig(cfg.toJson())   // tell the PC what is really streaming
+            server.setConfig(cfg.toJson(cameraId))   // tell the PC what is really streaming
             return false
         }
         val enc = encoder
@@ -455,14 +455,14 @@ class StreamService : Service() {
         when {
             enc != null && bitrateOnly -> {
                 enc.setBitrate(chosen.bitrateKbps)
-                server.setConfig(cfg.toJson())
+                server.setConfig(cfg.toJson(cameraId))
             }
             enc != null -> {
                 stopStreaming()
                 startStreaming()
             }
             else -> {
-                server.setConfig(cfg.toJson())
+                server.setConfig(cfg.toJson(cameraId))
                 if (switching) applyCameraTargets()   // preview follows the new camera
             }
         }

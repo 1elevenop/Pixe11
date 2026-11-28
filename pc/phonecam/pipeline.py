@@ -73,6 +73,8 @@ class Pipeline:
         self.on_message: Callable[[str], None] = _noop
         self.on_hello: Callable[[dict], None] = _noop
         self.on_state: Callable[[str], None] = _noop
+        # Every CONFIG the phone sends (what it is really streaming), for the controls to mirror.
+        self.on_stream_config: Callable[[dict], None] = _noop
 
         self._client: PhoneClient | None = None
         self._thread: threading.Thread | None = None
@@ -144,6 +146,7 @@ class Pipeline:
         with self._cond:
             self._queue.append(("cfg", msg))
             self._cond.notify()
+        self._call(self.on_stream_config, msg)
 
     def on_video(self, pkt: VideoPacket) -> None:
         request_key = False
@@ -179,6 +182,7 @@ class Pipeline:
 
     def _decode_loop(self) -> None:
         decoder = self._decoder_factory()
+        decoder_key: tuple | None = None  # (codec, width, height) the decoder is open for
         fps = 30
         frames = 0
         window_start = time.monotonic()
@@ -191,7 +195,7 @@ class Pipeline:
                 kind, payload = item
                 try:
                     if kind == "cfg":
-                        fps = self._configure(decoder, payload)
+                        fps, decoder_key = self._configure(decoder, payload, decoder_key)
                     else:
                         for frame in decoder.decode(payload):
                             out = self._transformed(frame)
@@ -222,14 +226,21 @@ class Pipeline:
                 self._queued_packets -= 1
             return item
 
-    def _configure(self, decoder: Decoder, cfg: dict) -> int:
+    def _configure(self, decoder: Decoder, cfg: dict, current: tuple | None) -> tuple[int, tuple | None]:
+        """Apply a CONFIG; returns (fps, decoder key). The decoder is reopened only when the codec
+        or the size changes: a CONFIG that restates them (bitrate or fps change, a rejected
+        `stream` command, the duplicate CONFIG at connect) keeps decoding without waiting for a
+        keyframe. A new encoder always starts with an in-band SPS/PPS keyframe anyway."""
         codec = cfg.get("codec", "h264")
         width, height = int(cfg.get("width", 0)), int(cfg.get("height", 0))
-        try:
-            decoder.configure(codec, width, height)
-        except ValueError as e:
-            self._message(f"cannot decode stream: {e}")
-        return int(cfg.get("fps", 30)) or 30
+        key = (codec, width, height)
+        if key != current:
+            try:
+                decoder.configure(codec, width, height)
+            except ValueError as e:
+                self._message(f"cannot decode stream: {e}")
+                key = None
+        return int(cfg.get("fps", 30)) or 30, key
 
     def _transformed(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
         """(nv12 buffer, width, height, transformed?) after mirror/flip/rotate."""

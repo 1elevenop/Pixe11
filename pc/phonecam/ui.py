@@ -64,6 +64,7 @@ class _Bridge(QObject):
     stats = Signal(object)
     message = Signal(str)
     hello = Signal(object)
+    config = Signal(object)
     state = Signal(str)
     phones = Signal(object)
 
@@ -157,12 +158,14 @@ class MainWindow(QMainWindow):
         self._bridge.stats.connect(self._on_stats)
         self._bridge.message.connect(self._on_message)
         self._bridge.hello.connect(self._on_hello)
+        self._bridge.config.connect(self._on_config)
         self._bridge.state.connect(self._on_state)
         self._bridge.phones.connect(self._on_phones)
         self._pipeline.on_preview = self._bridge.post_preview
         self._pipeline.on_stats = self._bridge.stats.emit
         self._pipeline.on_message = self._bridge.message.emit
         self._pipeline.on_hello = self._bridge.hello.emit
+        self._pipeline.on_stream_config = self._bridge.config.emit
         self._pipeline.on_state = self._bridge.state.emit
 
         central = QWidget()
@@ -312,6 +315,9 @@ class MainWindow(QMainWindow):
 
     def _on_hello(self, hello: dict) -> None:
         self.controls.set_hello(hello)
+
+    def _on_config(self, cfg: dict) -> None:
+        self.controls.set_config(cfg)
 
     def _on_state(self, state: str) -> None:
         log.info("connection state: %s", state)
