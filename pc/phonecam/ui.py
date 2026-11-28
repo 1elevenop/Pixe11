@@ -174,6 +174,10 @@ class MainWindow(QMainWindow):
         self.controls = ControlPanel()
         self.controls.command.connect(self._send_control)
         self.controls.transform_changed.connect(self._pipeline.set_transform)
+        self.controls.transform_changed.connect(self._save_transform)
+        self.controls.set_transform(self._settings.value("output/mirror", False, type=bool),
+                                    self._settings.value("output/flip", False, type=bool),
+                                    self._settings.value("output/rotate", 0, type=int))
         scroll = QScrollArea()
         scroll.setWidget(self.controls)
         scroll.setWidgetResizable(True)
@@ -329,6 +333,12 @@ class MainWindow(QMainWindow):
             return
         sx, sy = preview_to_stream(x, y, *self.controls.transform())
         self._send_control({"cmd": "focus_point", "x": round(sx, 4), "y": round(sy, 4)})
+
+    def _save_transform(self, mirror: bool, flip: bool, rotate: int) -> None:
+        """The phone streams in sensor orientation: remember the user's rotation/mirroring."""
+        self._settings.setValue("output/mirror", mirror)
+        self._settings.setValue("output/flip", flip)
+        self._settings.setValue("output/rotate", rotate)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._browser.stop()

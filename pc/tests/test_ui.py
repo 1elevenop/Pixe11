@@ -241,3 +241,75 @@ def test_preview_click_sends_focus_point_in_stream_coordinates(qapp, settings):
 ])
 def test_parse_address(text, expected):
     assert parse_address(text) == expected
+
+
+def test_output_transform_is_remembered(qapp, settings):
+    win, _ = make_window(settings)
+    try:
+        assert win.controls.transform() == (False, False, 0)  # first run: identity
+        win.controls.mirror_check.setChecked(True)
+        win.controls.rotate_combo.setCurrentIndex(win.controls.rotate_combo.findData(270))
+    finally:
+        win.close()
+    assert settings.value("output/mirror", type=bool) is True
+    assert settings.value("output/rotate", type=int) == 270
+
+    win, _ = make_window(settings)
+    try:
+        assert win.controls.transform() == (True, False, 270)
+        assert win._pipeline._transform == (True, False, 270)  # applied to the output, not just the widgets
+    finally:
+        win.close()
+
+
+def test_restore_ignores_bad_rotation_values(qapp, settings):
+    settings.setValue("output/rotate", 45)
+    settings.setValue("output/flip", True)
+    win, _ = make_window(settings)
+    try:
+        assert win.controls.transform() == (False, True, 0)
+    finally:
+        win.close()
+
+
+CODEC_SIZES_HELLO = {
+    "cameras": [
+        {"id": "0", "facing": "back", "sizes": [[1280, 720, 30], [1920, 1080, 30], [3840, 2160, 30]],
+         "codec_sizes": {"h264": [[1280, 720, 30], [1920, 1080, 30]],
+                         "hevc": [[1280, 720, 30], [1920, 1080, 30], [3840, 2160, 30]]},
+         "zoom": [1.0, 8.0], "torch": True, "ois": False, "eis": False, "iso": None, "shutter_ns": None,
+         "focus_min_diopters": None, "ev": [-12, 12], "ev_step": 0.1666, "manual_wb": False},
+        {"id": "1", "facing": "front", "sizes": [[1280, 720, 30], [1920, 1080, 30]],
+         "codec_sizes": {"h264": [[1280, 720, 30], [1920, 1080, 30]],
+                         "hevc": [[1280, 720, 30], [1920, 1080, 30]]},
+         "zoom": [1.0, 1.0], "torch": False, "ois": False, "eis": False, "iso": None, "shutter_ns": None,
+         "focus_min_diopters": None, "ev": [-12, 12], "ev_step": 0.1666, "manual_wb": False},
+    ],
+    "codecs": ["h264", "hevc"],
+}
+
+
+def test_resolution_only_one_codec_can_do_switches_codec(qapp):
+    panel = ControlPanel()
+    sent = []
+    panel.command.connect(sent.append)
+    panel.set_hello(CODEC_SIZES_HELLO)
+    item = panel.codec_combo.model().item
+    assert panel.res_combo.model().item(2).isEnabled()  # 2160p offered (by HEVC)
+    assert panel.codec_combo.currentData() == "h264" and item(0).isEnabled() and item(1).isEnabled()
+
+    panel.res_combo.setCurrentIndex(2)  # 2160p: H.264 cannot, so HEVC is picked and H.264 greyed out
+    assert panel.codec_combo.currentData() == "hevc"
+    assert not item(0).isEnabled() and item(1).isEnabled()
+    assert pump(qapp, lambda: sent, 1.0)
+    QTest.qWait(250)
+    assert sent == [{"cmd": "stream", "width": 3840, "height": 2160, "fps": 30, "bitrate_kbps": 16000,
+                     "codec": "hevc"}]  # one debounced command with both changes
+
+    panel.res_combo.setCurrentIndex(1)  # 1080p: H.264 available again, HEVC kept
+    assert item(0).isEnabled() and panel.codec_combo.currentData() == "hevc"
+
+    # a HELLO without codec_sizes (older phone build): every advertised codec stays selectable
+    panel.set_hello(FULL_HELLO)
+    panel.res_combo.setCurrentIndex(2)
+    assert item(0).isEnabled() and panel.codec_combo.currentData() == "h264"

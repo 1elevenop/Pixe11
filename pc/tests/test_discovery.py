@@ -23,11 +23,14 @@ def test_finds_registered_service_and_reports_removal():
     found = threading.Event()
     gone = threading.Event()
 
+    test_phone = FoundPhone("Test", "127.0.0.1", 4747)
+
     def on_change(phones: list[FoundPhone]) -> None:
+        # a real PhoneCam phone on the LAN may show up too: only track the test service
         changes.append(phones)
-        if phones == [FoundPhone("Test", "127.0.0.1", 4747)]:
+        if test_phone in phones:
             found.set()
-        elif found.is_set() and not phones:
+        elif found.is_set():
             gone.set()
 
     registrar = Zeroconf(interfaces=["127.0.0.1"])

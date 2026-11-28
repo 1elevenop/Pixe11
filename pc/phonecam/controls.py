@@ -154,8 +154,8 @@ class ControlPanel(QWidget):
             self.codec_combo.addItem(codec.upper().replace("H264", "H.264"), codec)
         self._stream_debounce = Debouncer(self._send_stream, parent=self)
         self.res_combo.currentIndexChanged.connect(self._on_res_changed)
-        for signal in (self.fps_combo.currentIndexChanged, self.bitrate_spin.valueChanged,
-                       self.codec_combo.currentIndexChanged):
+        self.fps_combo.currentIndexChanged.connect(self._on_res_changed)  # fps also gates the codecs
+        for signal in (self.bitrate_spin.valueChanged, self.codec_combo.currentIndexChanged):
             signal.connect(self._stream_changed)
         form.addRow("Resolution", self.res_combo)
         form.addRow("Frame rate", self.fps_combo)
@@ -247,6 +247,20 @@ class ControlPanel(QWidget):
 
     def transform(self) -> tuple[bool, bool, int]:
         return self.mirror_check.isChecked(), self.flip_check.isChecked(), self.rotate_combo.currentData()
+
+    def set_transform(self, mirror: bool, flip: bool, rotate: int) -> None:
+        """Set the output transform widgets (rotate not in ROTATIONS -> 0); emits transform_changed once."""
+        widgets = (self.mirror_check, self.flip_check, self.rotate_combo)
+        for w in widgets:
+            w.blockSignals(True)
+        try:
+            self.mirror_check.setChecked(bool(mirror))
+            self.flip_check.setChecked(bool(flip))
+            self.rotate_combo.setCurrentIndex(max(0, self.rotate_combo.findData(rotate)))
+        finally:
+            for w in widgets:
+                w.blockSignals(False)
+        self._emit_transform()
 
     def focus_point_enabled(self) -> bool:
         """Tap-to-focus/meter needs a camera with focus or exposure control."""
@@ -363,11 +377,23 @@ class ControlPanel(QWidget):
         else:
             _set_items_enabled(self.res_combo, lambda i: True)
             _set_items_enabled(self.fps_combo, lambda i: True)
+        _set_items_enabled(self.codec_combo, lambda i: self._codec_ok(self.codec_combo.itemData(i)))
+
+    def _codec_ok(self, codec: str) -> bool:
+        """Codec listed in HELLO `codecs` and, when the camera has `codec_sizes` (per-codec sizes:
+        e.g. 2160p only with HEVC), able to do the selected resolution at the selected fps."""
         codecs = (self._hello or {}).get("codecs")
-        if isinstance(codecs, list) and codecs:
-            _set_items_enabled(self.codec_combo, lambda i: self.codec_combo.itemData(i) in codecs)
-        else:
-            _set_items_enabled(self.codec_combo, lambda i: True)
+        if isinstance(codecs, list) and codecs and codec not in codecs:
+            return False
+        per_codec = self._cam.get("codec_sizes")
+        if not isinstance(per_codec, dict):
+            return True
+        sizes = per_codec.get(codec)
+        if not isinstance(sizes, list):
+            return False
+        res, fps = self._resolution(), self.fps_combo.currentData()
+        return any(isinstance(s, (list, tuple)) and len(s) == 3 and (s[0], s[1]) == res and s[2] >= fps
+                   for s in sizes)
 
     def _reset_stream_widgets(self) -> None:
         self.res_combo.setCurrentIndex(self.res_combo.findText(DEFAULT_STREAM["res"], Qt.MatchFlag.MatchStartsWith))
