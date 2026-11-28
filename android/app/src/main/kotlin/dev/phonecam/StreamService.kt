@@ -108,12 +108,15 @@ class StreamService : Service() {
     }
 
     private val listener = object : ServerListener {
-        override fun onClientAuthed() = post("authed") {
-            fallback.newEpisode()   // a fresh client gets a fresh set of attempts
-            resetCameraForNewClient()
-            startStreaming()
-            mic.newSession()   // every client session starts with the mic on
-            startAudio()
+        override fun onClientAuthed() {
+            // Synchronously, on the reader thread: ordered ahead of any mic command that follows.
+            mic.newSession()
+            post("authed") {
+                fallback.newEpisode()   // a fresh client gets a fresh set of attempts
+                resetCameraForNewClient()
+                startStreaming()
+                startAudio()
+            }
         }
         override fun onKeyframeNeeded() { encoder?.requestKeyframe() }
         override fun onClientGone() = post("gone") {
