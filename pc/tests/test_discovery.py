@@ -43,3 +43,88 @@ def test_finds_registered_service_and_reports_removal():
         browser.stop()
         browser.stop()  # idempotent
         registrar.close()
+
+
+class _Info:
+    def __init__(self, addresses: list[str], port: int = 4747) -> None:
+        self._addresses = addresses
+        self.port = port
+
+    def parsed_addresses(self) -> list[str]:
+        return self._addresses
+
+
+class _FakeZc:
+    """Stands in for Zeroconf; get_service_info replays scripted results."""
+
+    def __init__(self, results, gate: threading.Event | None = None) -> None:
+        self.results = list(results)
+        self.calls = 0
+        self.gate = gate
+
+    def get_service_info(self, type_, name, timeout=3000):
+        self.calls += 1
+        if self.gate is not None:
+            self.gate.wait(5)
+        return self.results.pop(0) if self.results else None
+
+
+NAME = f"Late.{TYPE}"
+
+
+def test_failed_resolve_is_retried_until_address_arrives():
+    seen: list[list[FoundPhone]] = []
+    browser = PhoneBrowser(seen.append)
+    browser.RETRY_DELAY_S = 0.01
+    zc = _FakeZc([None, _Info([]), _Info(["::1", "192.168.1.9"])])
+    browser.add_service(zc, TYPE, NAME)
+    assert zc.calls == 3
+    assert seen == [[FoundPhone("Late", "192.168.1.9", 4747)]]
+
+
+def test_gives_up_after_three_attempts_without_notifying():
+    seen: list[list[FoundPhone]] = []
+    browser = PhoneBrowser(seen.append)
+    browser.RETRY_DELAY_S = 0.01
+    zc = _FakeZc([])
+    browser.add_service(zc, TYPE, NAME)
+    assert zc.calls == 3
+    assert seen == []
+
+
+def test_no_on_change_after_stop_even_if_resolve_in_flight():
+    seen: list[list[FoundPhone]] = []
+    gate = threading.Event()
+    browser = PhoneBrowser(seen.append)
+    zc = _FakeZc([_Info(["192.168.1.9"])], gate=gate)
+    worker = threading.Thread(target=browser.add_service, args=(zc, TYPE, NAME))
+    worker.start()
+    browser.stop()
+    gate.set()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert seen == []
+
+
+def test_stop_is_safe_from_inside_on_change():
+    done = threading.Event()
+    errors: list[BaseException] = []
+    registrar = Zeroconf(interfaces=["127.0.0.1"])
+    info = _service("Reentrant")
+
+    def on_change(phones: list[FoundPhone]) -> None:
+        try:
+            browser.stop()
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+        done.set()
+
+    browser = PhoneBrowser(on_change)
+    try:
+        browser.start()
+        registrar.register_service(info)
+        assert done.wait(5)
+        assert errors == []
+    finally:
+        browser.stop()
+        registrar.close()
