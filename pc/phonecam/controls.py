@@ -1,0 +1,436 @@
+"""Right-hand control panel: camera, stream and output settings.
+
+Emits `command(dict)` with CONTROL payloads and `transform_changed(mirror, flip, rotate)` for
+the local output transform. Camera controls are enabled only when the selected camera's
+HELLO entry advertises the matching capability; stream settings and the mic work whenever
+a phone is connected.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QSlider,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+DEBOUNCE_MS = 150
+RESOLUTIONS = [("720p", 1280, 720), ("1080p", 1920, 1080), ("2160p", 3840, 2160)]
+FPS_CHOICES = [30, 60]
+CODECS = ["h264", "hevc"]
+BITRATE_RANGE = (4, 50)  # Mbit/s
+DEFAULT_STREAM = {"res": "1080p", "fps": 30, "mbps": 16, "codec": "h264"}
+WB_MODES = ["auto", "daylight", "cloudy", "incandescent", "fluorescent", "manual"]
+KELVIN_RANGE = (2000, 10000)
+ROTATIONS = [0, 90, 180, 270]
+SHUTTER_STEPS = 100
+FOCUS_STEPS = 100
+
+
+class Debouncer(QObject):
+    """Calls `fn` once, `ms` after the last `trigger()`."""
+
+    def __init__(self, fn: Callable[[], None], ms: int = DEBOUNCE_MS, parent: QObject | None = None):
+        super().__init__(parent)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(ms)
+        self._timer.timeout.connect(fn)
+
+    def trigger(self) -> None:
+        self._timer.start()
+
+    def cancel(self) -> None:
+        self._timer.stop()
+
+
+class SliderRow(QWidget):
+    """Slider + value label. `changed(value)` fires debounced, only for user changes."""
+
+    changed = Signal(object)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.label = QLabel()
+        self.label.setMinimumWidth(70)
+        self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.slider, 1)
+        row.addWidget(self.label)
+        self._to_value: Callable[[int], object] = lambda i: i
+        self._fmt: Callable[[object], str] = str
+        self._silent = False
+        self._debounce = Debouncer(lambda: self.changed.emit(self.value()), parent=self)
+        self.slider.valueChanged.connect(self._on_moved)
+
+    def configure(self, lo: int, hi: int, pos: int, to_value: Callable[[int], object],
+                  fmt: Callable[[object], str]) -> None:
+        self._to_value, self._fmt = to_value, fmt
+        self._silent = True
+        try:
+            self.slider.setRange(lo, hi)
+            self.slider.setValue(pos)
+        finally:
+            self._silent = False
+        self.label.setText(fmt(self.value()))
+
+    def value(self) -> object:
+        return self._to_value(self.slider.value())
+
+    def _on_moved(self, _pos: int) -> None:
+        self.label.setText(self._fmt(self.value()))
+        if not self._silent:
+            self._debounce.trigger()
+
+
+def _range(cam: dict, key: str) -> tuple[float, float] | None:
+    v = cam.get(key)
+    if isinstance(v, (list, tuple)) and len(v) == 2 and all(isinstance(x, (int, float)) for x in v) and v[1] > v[0]:
+        return float(v[0]), float(v[1])
+    return None
+
+
+def _fmt_shutter(ns: object) -> str:
+    ns = float(ns)
+    return f"{ns / 1e9:.1f} s" if ns >= 0.5e9 else f"1/{round(1e9 / ns)} s"
+
+
+def _set_items_enabled(combo: QComboBox, enabled: Callable[[int], bool]) -> None:
+    model = combo.model()
+    for i in range(combo.count()):
+        model.item(i).setEnabled(enabled(i))
+    if not model.item(combo.currentIndex()).isEnabled():
+        first = next((i for i in range(combo.count()) if model.item(i).isEnabled()), 0)
+        combo.setCurrentIndex(first)
+
+
+class ControlPanel(QWidget):
+    command = Signal(dict)
+    transform_changed = Signal(bool, bool, int)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._hello: dict | None = None
+        self._cameras: list[dict] = []
+        self._cam: dict = {}
+        self._loading = False  # True while widgets are repopulated: no commands
+        layout = QVBoxLayout(self)
+        layout.addWidget(self._build_stream())
+        layout.addWidget(self._build_camera())
+        layout.addWidget(self._build_output())
+        layout.addStretch(1)
+        self.set_hello(None)
+
+    # -- construction ---------------------------------------------------
+
+    def _build_stream(self) -> QGroupBox:
+        box = QGroupBox("Stream")
+        form = QFormLayout(box)
+        self.camera_combo = QComboBox()
+        self.camera_combo.currentIndexChanged.connect(self._on_camera_selected)
+        form.addRow("Camera", self.camera_combo)
+        self.res_combo = QComboBox()
+        for name, w, h in RESOLUTIONS:
+            self.res_combo.addItem(f"{name} ({w}x{h})", (w, h))
+        self.fps_combo = QComboBox()
+        for fps in FPS_CHOICES:
+            self.fps_combo.addItem(f"{fps} fps", fps)
+        self.bitrate_spin = QSpinBox()
+        self.bitrate_spin.setRange(*BITRATE_RANGE)
+        self.bitrate_spin.setSuffix(" Mbit/s")
+        self.codec_combo = QComboBox()
+        for codec in CODECS:
+            self.codec_combo.addItem(codec.upper().replace("H264", "H.264"), codec)
+        self._stream_debounce = Debouncer(self._send_stream, parent=self)
+        self.res_combo.currentIndexChanged.connect(self._on_res_changed)
+        for signal in (self.fps_combo.currentIndexChanged, self.bitrate_spin.valueChanged,
+                       self.codec_combo.currentIndexChanged):
+            signal.connect(self._stream_changed)
+        form.addRow("Resolution", self.res_combo)
+        form.addRow("Frame rate", self.fps_combo)
+        form.addRow("Bitrate", self.bitrate_spin)
+        form.addRow("Codec", self.codec_combo)
+        self.mic_check = QCheckBox("Phone microphone")
+        self.mic_check.toggled.connect(lambda on: self._send({"cmd": "mic", "on": on}))
+        form.addRow(self.mic_check)
+        return box
+
+    def _build_camera(self) -> QGroupBox:
+        box = QGroupBox("Camera")
+        form = QFormLayout(box)
+        self.zoom = SliderRow()
+        self.zoom.changed.connect(lambda r: self._send({"cmd": "zoom", "ratio": r}))
+        form.addRow("Zoom", self.zoom)
+
+        self.torch_check = QCheckBox("Torch")
+        self.torch_check.toggled.connect(lambda on: self._send({"cmd": "torch", "on": on}))
+        self.af_lock_check = QCheckBox("AF lock")
+        self.af_lock_check.toggled.connect(lambda on: self._send({"cmd": "af_lock", "on": on}))
+        self.ae_lock_check = QCheckBox("AE lock")
+        self.ae_lock_check.toggled.connect(lambda on: self._send({"cmd": "ae_lock", "on": on}))
+        locks = QHBoxLayout()
+        for w in (self.torch_check, self.af_lock_check, self.ae_lock_check):
+            locks.addWidget(w)
+        form.addRow(locks)
+
+        self.exposure = SliderRow()
+        self.exposure.changed.connect(lambda i: self._send({"cmd": "exposure_comp", "index": i}))
+        form.addRow("Exposure", self.exposure)
+
+        self.wb_combo = QComboBox()
+        self.wb_combo.currentIndexChanged.connect(self._on_wb_changed)
+        form.addRow("White balance", self.wb_combo)
+        self.kelvin = SliderRow()
+        self.kelvin.changed.connect(lambda _k: self._send_wb())
+        form.addRow("Kelvin", self.kelvin)
+
+        self.iso_auto, self.iso = QCheckBox("Auto"), SliderRow()
+        self.iso_auto.toggled.connect(lambda _on: self._send_iso())
+        self.iso.changed.connect(lambda _v: self._send_iso())
+        form.addRow("ISO", self._with_auto(self.iso_auto, self.iso))
+
+        self.shutter_auto, self.shutter = QCheckBox("Auto"), SliderRow()
+        self.shutter_auto.toggled.connect(lambda _on: self._send_shutter())
+        self.shutter.changed.connect(lambda _v: self._send_shutter())
+        form.addRow("Shutter", self._with_auto(self.shutter_auto, self.shutter))
+
+        self.focus_auto, self.focus = QCheckBox("Auto"), SliderRow()
+        self.focus_auto.toggled.connect(lambda _on: self._send_focus())
+        self.focus.changed.connect(lambda _v: self._send_focus())
+        form.addRow("Focus", self._with_auto(self.focus_auto, self.focus))
+
+        self.stab_check = QCheckBox("Stabilization")
+        self.stab_check.toggled.connect(lambda on: self._send({"cmd": "stabilization", "on": on}))
+        form.addRow(self.stab_check)
+        return box
+
+    def _build_output(self) -> QGroupBox:
+        box = QGroupBox("Output")
+        form = QFormLayout(box)
+        self.mirror_check = QCheckBox("Mirror")
+        self.flip_check = QCheckBox("Flip")
+        row = QHBoxLayout()
+        row.addWidget(self.mirror_check)
+        row.addWidget(self.flip_check)
+        form.addRow(row)
+        self.rotate_combo = QComboBox()
+        for deg in ROTATIONS:
+            self.rotate_combo.addItem(f"{deg} deg", deg)
+        form.addRow("Rotate", self.rotate_combo)
+        self.mirror_check.toggled.connect(self._emit_transform)
+        self.flip_check.toggled.connect(self._emit_transform)
+        self.rotate_combo.currentIndexChanged.connect(self._emit_transform)
+        return box
+
+    @staticmethod
+    def _with_auto(auto: QCheckBox, row: SliderRow) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(auto)
+        lay.addWidget(row, 1)
+        auto.toggled.connect(lambda on: row.setEnabled(auto.isEnabled() and not on))
+        return w
+
+    # -- public -----------------------------------------------------------
+
+    def transform(self) -> tuple[bool, bool, int]:
+        return self.mirror_check.isChecked(), self.flip_check.isChecked(), self.rotate_combo.currentData()
+
+    def focus_point_enabled(self) -> bool:
+        """Tap-to-focus/meter needs a camera with focus or exposure control."""
+        return self._hello is not None and (self._has_focus() or _range(self._cam, "ev") is not None)
+
+    def set_hello(self, hello: dict | None) -> None:
+        """Repopulate from a HELLO (None = disconnected: everything phone-side disabled)."""
+        self._hello = hello
+        self._stream_debounce.cancel()
+        self._loading = True
+        try:
+            self.camera_combo.clear()
+            cameras = (hello or {}).get("cameras")
+            self._cameras = [c for c in cameras if isinstance(c, dict)] if isinstance(cameras, list) else []
+            for cam in self._cameras:
+                facing = cam.get("facing")
+                self.camera_combo.addItem(f"{cam.get('id')} ({facing})" if facing else str(cam.get("id")))
+            self._reset_stream_widgets()
+        finally:
+            self._loading = False
+        connected = hello is not None
+        self.camera_combo.setEnabled(connected and self.camera_combo.count() > 0)
+        for w in (self.res_combo, self.fps_combo, self.bitrate_spin, self.codec_combo, self.mic_check):
+            w.setEnabled(connected)
+        self._apply_camera(self._selected_camera())
+
+    def _selected_camera(self) -> dict:
+        i = self.camera_combo.currentIndex()
+        return self._cameras[i] if 0 <= i < len(self._cameras) else {}
+
+    def _resolution(self, index: int | None = None) -> tuple[int, int]:
+        data = self.res_combo.itemData(self.res_combo.currentIndex() if index is None else index)
+        return int(data[0]), int(data[1])
+
+    # -- capability gating --------------------------------------------------
+
+    def _has_focus(self) -> bool:
+        return (self._cam.get("focus_min_diopters") or 0) > 0
+
+    def _apply_camera(self, cam: dict) -> None:
+        self._cam = cam if self._hello is not None else {}
+        cam = self._cam
+        self._loading = True
+        try:
+            self._gate_stream_choices()
+            zoom = _range(cam, "zoom")
+            if zoom:
+                lo, hi = round(zoom[0] * 100), round(zoom[1] * 100)
+                self.zoom.configure(lo, hi, max(lo, min(100, hi)), lambda i: i / 100, lambda r: f"{r:.2f}x")
+            self.zoom.setEnabled(zoom is not None)
+
+            self.torch_check.setChecked(False)
+            self.torch_check.setEnabled(cam.get("torch") is True)
+            self.af_lock_check.setChecked(False)
+            self.af_lock_check.setEnabled(self._has_focus())
+
+            ev = _range(cam, "ev")
+            step = float(cam.get("ev_step") or 0) or 1.0
+            if ev:
+                self.exposure.configure(int(ev[0]), int(ev[1]), 0, int, lambda i: f"{i * step:+.1f} EV")
+            self.exposure.setEnabled(ev is not None)
+            self.ae_lock_check.setChecked(False)
+            self.ae_lock_check.setEnabled(ev is not None)
+
+            self.wb_combo.clear()
+            manual_wb = cam.get("manual_wb") is True
+            for mode in WB_MODES:
+                if mode != "manual" or manual_wb:
+                    self.wb_combo.addItem(mode.capitalize(), mode)
+            self.wb_combo.setEnabled("manual_wb" in cam)
+            lo, hi = KELVIN_RANGE
+            self.kelvin.configure(lo // 100, hi // 100, 55, lambda i: i * 100, lambda k: f"{k} K")
+            self.kelvin.setEnabled(False)
+
+            iso = _range(cam, "iso")
+            if iso:
+                self.iso.configure(int(iso[0]), int(iso[1]), int(iso[0]), int, str)
+            self._gate_auto(self.iso_auto, self.iso, iso is not None)
+
+            shutter = _range(cam, "shutter_ns")
+            if shutter:
+                s_lo, s_hi = shutter
+                self.shutter.configure(0, SHUTTER_STEPS, SHUTTER_STEPS // 2,
+                                       lambda i: round(s_lo * (s_hi / s_lo) ** (i / SHUTTER_STEPS)), _fmt_shutter)
+            self._gate_auto(self.shutter_auto, self.shutter, shutter is not None)
+
+            fmin = float(cam.get("focus_min_diopters") or 0)
+            if fmin > 0:
+                self.focus.configure(0, FOCUS_STEPS, 0, lambda i: round(fmin * i / FOCUS_STEPS, 3),
+                                     lambda d: "infinity" if d == 0 else f"{100 / d:.0f} cm")
+            self._gate_auto(self.focus_auto, self.focus, fmin > 0)
+
+            self.stab_check.setChecked(False)
+            self.stab_check.setEnabled(bool(cam.get("ois") or cam.get("eis")))
+        finally:
+            self._loading = False
+
+    @staticmethod
+    def _gate_auto(auto: QCheckBox, row: SliderRow, available: bool) -> None:
+        auto.setChecked(True)
+        auto.setEnabled(available)
+        row.setEnabled(False)
+
+    def _gate_stream_choices(self) -> None:
+        """Limit resolution/fps/codec to what HELLO advertises (everything when not listed)."""
+        sizes = self._cam.get("sizes")
+        sizes = [s for s in sizes if isinstance(s, (list, tuple)) and len(s) == 3] if isinstance(sizes, list) else None
+        if sizes:
+            _set_items_enabled(self.res_combo, lambda i: any(
+                (w, h) == self._resolution(i) for w, h, _ in sizes))
+            res = self._resolution()
+            max_fps = max((f for w, h, f in sizes if (w, h) == res), default=30)
+            _set_items_enabled(self.fps_combo, lambda i: self.fps_combo.itemData(i) <= max_fps)
+        else:
+            _set_items_enabled(self.res_combo, lambda i: True)
+            _set_items_enabled(self.fps_combo, lambda i: True)
+        codecs = (self._hello or {}).get("codecs")
+        if isinstance(codecs, list) and codecs:
+            _set_items_enabled(self.codec_combo, lambda i: self.codec_combo.itemData(i) in codecs)
+        else:
+            _set_items_enabled(self.codec_combo, lambda i: True)
+
+    def _reset_stream_widgets(self) -> None:
+        self.res_combo.setCurrentIndex(self.res_combo.findText(DEFAULT_STREAM["res"], Qt.MatchFlag.MatchStartsWith))
+        self.fps_combo.setCurrentIndex(self.fps_combo.findData(DEFAULT_STREAM["fps"]))
+        self.bitrate_spin.setValue(DEFAULT_STREAM["mbps"])
+        self.codec_combo.setCurrentIndex(self.codec_combo.findData(DEFAULT_STREAM["codec"]))
+        self.mic_check.setChecked(True)
+
+    # -- user changes -> commands -------------------------------------------
+
+    def _send(self, cmd: dict) -> None:
+        if not self._loading and self._hello is not None:
+            self.command.emit(cmd)
+
+    def _on_camera_selected(self, _index: int) -> None:
+        if self._loading:
+            return
+        cam = self._selected_camera()
+        self._send({"cmd": "switch_camera", "id": cam.get("id")})
+        self._apply_camera(cam)
+
+    def _on_res_changed(self, _index: int) -> None:
+        if self._loading:
+            return
+        self._loading = True
+        try:
+            self._gate_stream_choices()
+        finally:
+            self._loading = False
+        self._stream_changed()
+
+    def _stream_changed(self, *_args) -> None:
+        if not self._loading:
+            self._stream_debounce.trigger()
+
+    def _send_stream(self) -> None:
+        w, h = self._resolution()
+        self._send({"cmd": "stream", "width": w, "height": h, "fps": self.fps_combo.currentData(),
+                    "bitrate_kbps": self.bitrate_spin.value() * 1000, "codec": self.codec_combo.currentData()})
+
+    def _on_wb_changed(self, _index: int) -> None:
+        manual = self.wb_combo.currentData() == "manual"
+        self.kelvin.setEnabled(manual and self.wb_combo.isEnabled())
+        self._send_wb()
+
+    def _send_wb(self) -> None:
+        mode = self.wb_combo.currentData()
+        if mode is None:
+            return
+        cmd = {"cmd": "wb", "mode": mode}
+        if mode == "manual":
+            cmd["kelvin"] = self.kelvin.value()
+        self._send(cmd)
+
+    def _send_iso(self) -> None:
+        self._send({"cmd": "iso", "value": None if self.iso_auto.isChecked() else self.iso.value()})
+
+    def _send_shutter(self) -> None:
+        self._send({"cmd": "shutter", "ns": None if self.shutter_auto.isChecked() else self.shutter.value()})
+
+    def _send_focus(self) -> None:
+        self._send({"cmd": "focus_distance",
+                    "diopters": None if self.focus_auto.isChecked() else self.focus.value()})
+
+    def _emit_transform(self, *_args) -> None:
+        self.transform_changed.emit(*self.transform())

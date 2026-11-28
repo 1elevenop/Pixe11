@@ -1,0 +1,337 @@
+"""PhoneCam desktop window: phone list and connection (left), preview (centre),
+camera controls (right, see controls.py) and a status bar.
+
+Pipeline and discovery callbacks arrive on worker threads; `_Bridge` re-emits them as Qt
+signals so every widget update happens on the GUI thread.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+
+import numpy as np
+from PySide6.QtCore import QObject, QPointF, QRectF, QSettings, Qt, Signal
+from PySide6.QtGui import QCloseEvent, QColor, QImage, QMouseEvent, QPainter, QPaintEvent, QRegularExpressionValidator
+from PySide6.QtWidgets import (
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .controls import ControlPanel
+from .discovery import FoundPhone, PhoneBrowser
+from .pipeline import Pipeline, preview_to_stream
+
+log = logging.getLogger("phonecam.ui")
+
+DEFAULT_PORT = 4747
+STATE_TEXT = {
+    "connecting": "Connecting...",
+    "streaming": "Streaming",
+    "reconnecting": "Connection lost - reconnecting...",
+    "auth_failed": "Wrong code - check the code shown on the phone",
+    "stopped": "Disconnected",
+}
+
+
+def parse_address(text: str) -> tuple[str, int] | None:
+    """'host' or 'host:port' -> (host, port); port defaults to 4747."""
+    text = text.strip()
+    if not text:
+        return None
+    host, sep, port = text.rpartition(":")
+    if not sep or ":" in host:  # no port given (or a bare IPv6 address)
+        return text, DEFAULT_PORT
+    if not port.isdigit() or not 0 < int(port) < 65536 or not host:
+        return None
+    return host, int(port)
+
+
+class _Bridge(QObject):
+    """Thread-safe hand-off of worker-thread callbacks to the GUI thread."""
+
+    preview = Signal()
+    stats = Signal(object)
+    message = Signal(str)
+    hello = Signal(object)
+    state = Signal(str)
+    phones = Signal(object)
+
+    def __init__(self, parent: QObject | None = None):
+        super().__init__(parent)
+        self._lock = threading.Lock()
+        self._frame: np.ndarray | None = None
+
+    def post_preview(self, img: np.ndarray) -> None:
+        """Keep only the newest frame; signal only when the GUI has taken the previous one,
+        so a busy GUI thread never builds a backlog of frames."""
+        with self._lock:
+            pending = self._frame is not None
+            self._frame = img
+        if not pending:
+            self.preview.emit()
+
+    def take_preview(self) -> np.ndarray | None:
+        with self._lock:
+            img, self._frame = self._frame, None
+        return img
+
+
+class PreviewWidget(QWidget):
+    """Draws the latest RGB frame, aspect kept; a click emits normalized image coords."""
+
+    clicked = Signal(float, float)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._img: QImage | None = None
+        self._buf: np.ndarray | None = None  # keeps the QImage's memory alive
+        self.setMinimumSize(320, 180)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+
+    def has_frame(self) -> bool:
+        return self._img is not None
+
+    def set_frame(self, img: np.ndarray) -> None:
+        buf = np.ascontiguousarray(img)
+        h, w, _ = buf.shape
+        self._buf = buf
+        self._img = QImage(buf.data, w, h, buf.strides[0], QImage.Format.Format_RGB888)
+        self.update()
+
+    def clear(self) -> None:
+        self._img = self._buf = None
+        self.update()
+
+    def _image_rect(self) -> QRectF | None:
+        if self._img is None:
+            return None
+        iw, ih = self._img.width(), self._img.height()
+        scale = min(self.width() / iw, self.height() / ih)
+        w, h = iw * scale, ih * scale
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(16, 16, 16))
+        rect = self._image_rect()
+        if rect is None:
+            p.setPen(QColor(150, 150, 150))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No video")
+        else:
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawImage(rect, self._img)
+        p.end()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        rect = self._image_rect()
+        pos: QPointF = event.position()
+        if rect is not None and rect.contains(pos) and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit((pos.x() - rect.x()) / rect.width(), (pos.y() - rect.y()) / rect.height())
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, pipeline: Pipeline | None = None, browser_factory=PhoneBrowser,
+                 settings: QSettings | None = None):
+        super().__init__()
+        self.setWindowTitle("PhoneCam")
+        self.resize(1500, 820)
+        self._pipeline = pipeline if pipeline is not None else Pipeline()
+        self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
+        self._connected = False
+        self._last_state = "stopped"
+
+        self._bridge = _Bridge(self)
+        self._bridge.preview.connect(self._on_preview)
+        self._bridge.stats.connect(self._on_stats)
+        self._bridge.message.connect(self._on_message)
+        self._bridge.hello.connect(self._on_hello)
+        self._bridge.state.connect(self._on_state)
+        self._bridge.phones.connect(self._on_phones)
+        self._pipeline.on_preview = self._bridge.post_preview
+        self._pipeline.on_stats = self._bridge.stats.emit
+        self._pipeline.on_message = self._bridge.message.emit
+        self._pipeline.on_hello = self._bridge.hello.emit
+        self._pipeline.on_state = self._bridge.state.emit
+
+        central = QWidget()
+        layout = QHBoxLayout(central)
+        layout.addWidget(self._build_left())
+        self.preview = PreviewWidget()
+        self.preview.clicked.connect(self._on_preview_clicked)
+        layout.addWidget(self.preview, 1)
+        self.controls = ControlPanel()
+        self.controls.command.connect(self._send_control)
+        self.controls.transform_changed.connect(self._pipeline.set_transform)
+        scroll = QScrollArea()
+        scroll.setWidget(self.controls)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFixedWidth(self.controls.sizeHint().width() + scroll.verticalScrollBar().sizeHint().width()
+                             + 2 * scroll.frameWidth())
+        layout.addWidget(scroll)
+        self.setCentralWidget(central)
+        self._build_status_bar()
+        self._update_buttons()
+
+        self._browser = browser_factory(self._bridge.phones.emit)
+        self._browser.start()
+
+    # -- construction ---------------------------------------------------
+
+    def _build_left(self) -> QWidget:
+        box = QGroupBox("Phone")
+        box.setFixedWidth(260)
+        lay = QVBoxLayout(box)
+        lay.addWidget(QLabel("Found on this network:"))
+        self.phone_list = QListWidget()
+        self.phone_list.itemClicked.connect(self._on_phone_clicked)
+        self.phone_list.itemDoubleClicked.connect(lambda item: (self._on_phone_clicked(item), self._connect()))
+        lay.addWidget(self.phone_list, 1)
+        form = QFormLayout()
+        self.address_edit = QLineEdit(self._settings.value("host", "", type=str))
+        self.address_edit.setPlaceholderText(f"IP or IP:port (port {DEFAULT_PORT})")
+        self.code_edit = QLineEdit(self._settings.value("code", "", type=str))
+        self.code_edit.setPlaceholderText("4-digit code")
+        self.code_edit.setMaxLength(4)
+        self.code_edit.setValidator(QRegularExpressionValidator(r"\d{0,4}", self.code_edit))
+        self.code_edit.returnPressed.connect(self._connect)
+        form.addRow("Address", self.address_edit)
+        form.addRow("Code", self.code_edit)
+        lay.addLayout(form)
+        buttons = QHBoxLayout()
+        self.connect_button = QPushButton("Connect")
+        self.connect_button.clicked.connect(self._connect)
+        self.disconnect_button = QPushButton("Disconnect")
+        self.disconnect_button.clicked.connect(self._disconnect)
+        buttons.addWidget(self.connect_button)
+        buttons.addWidget(self.disconnect_button)
+        lay.addLayout(buttons)
+        self.state_label = QLabel(STATE_TEXT["stopped"])
+        self.state_label.setWordWrap(True)
+        self.message_label = QLabel()
+        self.message_label.setWordWrap(True)
+        self.message_label.setStyleSheet("color: #c0392b;")
+        lay.addWidget(self.state_label)
+        lay.addWidget(self.message_label)
+        return box
+
+    def _build_status_bar(self) -> None:
+        bar = self.statusBar()
+        self.fps_label, self.mbps_label, self.decode_label = QLabel(), QLabel(), QLabel()
+        self.battery_label, self.temp_label = QLabel(), QLabel()
+        self.vcam_label, self.audio_label = QLabel(), QLabel()
+        for w in (self.fps_label, self.mbps_label, self.decode_label, self.battery_label,
+                  self.temp_label, self.vcam_label, self.audio_label):
+            bar.addWidget(w)
+        self._reset_stats()
+
+    def _reset_stats(self) -> None:
+        self.fps_label.setText("-- fps")
+        self.mbps_label.setText("-- Mbit/s")
+        self.decode_label.setText("")
+        self.battery_label.setText("Battery --")
+        self.temp_label.setText("-- C")
+        self.vcam_label.setText("Virtual camera: --")
+        self.audio_label.setText("Mic: --")
+
+    # -- connection -------------------------------------------------------
+
+    def _connect(self) -> None:
+        addr = parse_address(self.address_edit.text())
+        code = self.code_edit.text().strip()
+        if addr is None:
+            self.message_label.setText("Enter the phone's IP address (and optionally :port).")
+            return
+        if len(code) != 4:
+            self.message_label.setText("Enter the 4-digit code shown on the phone.")
+            return
+        host, port = addr
+        self._settings.setValue("host", self.address_edit.text().strip())
+        self._settings.setValue("code", code)
+        self.message_label.clear()
+        self._connected = True
+        self._update_buttons()
+        log.info("connecting to %s:%d", host, port)
+        self._pipeline.connect(host, port, code)
+
+    def _disconnect(self) -> None:
+        self._connected = False
+        self._pipeline.disconnect()
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        self.connect_button.setEnabled(not self._connected)
+        self.disconnect_button.setEnabled(self._connected)
+
+    def _send_control(self, cmd: dict) -> None:
+        if not self._pipeline.send_control(cmd):
+            log.info("control not sent (not streaming): %s", cmd)
+
+    # -- slots (GUI thread) -------------------------------------------------
+
+    def _on_preview(self) -> None:
+        img = self._bridge.take_preview()
+        if img is not None and self._connected:
+            self.preview.set_frame(img)
+
+    def _on_stats(self, s: dict) -> None:
+        self.fps_label.setText(f"{s.get('fps', 0):.1f} fps")
+        self.mbps_label.setText(f"{s.get('mbps', 0):.1f} Mbit/s")
+        self.decode_label.setText("HW decode" if s.get("hw") else "SW decode")
+        if "battery" in s:
+            self.battery_label.setText(f"Battery {s['battery']}%" + (" (charging)" if s.get("charging") else ""))
+        if "temp_c" in s:
+            self.temp_label.setText(f"{float(s['temp_c']):.1f} C")
+        self.vcam_label.setText(f"Virtual camera: {s.get('vcam', '--')}")
+        self.audio_label.setText(f"Mic: {s.get('audio', '--')}")
+
+    def _on_message(self, text: str) -> None:
+        self.message_label.setText(text)
+
+    def _on_hello(self, hello: dict) -> None:
+        self.controls.set_hello(hello)
+
+    def _on_state(self, state: str) -> None:
+        if not (state == "stopped" and self._last_state == "auth_failed"):
+            self.state_label.setText(STATE_TEXT.get(state, state))
+        self._last_state = state
+        if state == "auth_failed":
+            self._disconnect()  # the client gave up; free the decode thread and devices
+        if state in ("stopped", "auth_failed"):
+            self.controls.set_hello(None)
+            self.preview.clear()
+            self._reset_stats()
+
+    def _on_phones(self, phones: list[FoundPhone]) -> None:
+        self.phone_list.clear()
+        for phone in phones:
+            item = QListWidgetItem(f"{phone.name}\n{phone.host}:{phone.port}")
+            item.setData(Qt.ItemDataRole.UserRole, f"{phone.host}:{phone.port}")
+            self.phone_list.addItem(item)
+
+    def _on_phone_clicked(self, item: QListWidgetItem) -> None:
+        self.address_edit.setText(item.data(Qt.ItemDataRole.UserRole))
+
+    def _on_preview_clicked(self, x: float, y: float) -> None:
+        if not self.controls.focus_point_enabled():
+            return
+        sx, sy = preview_to_stream(x, y, *self.controls.transform())
+        self._send_control({"cmd": "focus_point", "x": round(sx, 4), "y": round(sy, 4)})
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._browser.stop()
+        self._disconnect()
+        self._settings.sync()
+        super().closeEvent(event)

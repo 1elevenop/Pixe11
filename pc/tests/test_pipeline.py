@@ -1,0 +1,392 @@
+import os
+import threading
+import time
+
+import numpy as np
+import pytest
+
+import phonecam.pipeline as pipeline_mod
+from phonecam.pipeline import Pipeline, preview_to_stream
+from phonecam.protocol import VideoPacket
+from phonecam.transform import nv12_transform
+from phonecam.vcam import VirtualCamOutput
+from tools.fake_phone import FakePhone
+
+
+# -- fakes -----------------------------------------------------------------
+
+class FakeCam:
+    def __init__(self, width, height, fps, **kw):
+        self.size = (width, height)
+        self.fps = fps
+        self.device = "Fake Cam"
+        self.frames: list[np.ndarray] = []
+
+    def send(self, frame):
+        self.frames.append(frame)
+
+    def close(self):
+        pass
+
+
+class Opener:
+    def __init__(self):
+        self.cams: list[FakeCam] = []
+
+    def __call__(self, **kw):
+        cam = FakeCam(**kw)
+        self.cams.append(cam)
+        return cam
+
+    def frame_count(self):
+        return sum(len(c.frames) for c in self.cams)
+
+
+class FakeAudio:
+    def __init__(self, ok=True, error=""):
+        self.ok, self.error = ok, ""
+        self._fail_error = error
+        self.pushed = 0
+        self.started = self.stopped = 0
+
+    def start(self):
+        self.started += 1
+        if not self.ok:
+            self.error = self._fail_error
+        return self.ok
+
+    def push(self, pcm):
+        self.pushed += len(pcm)
+
+    def stop(self):
+        self.stopped += 1
+
+
+class Recorder:
+    """Collects pipeline callbacks (called from worker threads)."""
+
+    def __init__(self, p: Pipeline):
+        self.previews: list[np.ndarray] = []
+        self.preview_times: list[float] = []
+        self.stats: list[dict] = []
+        self.messages: list[str] = []
+        self.hellos: list[dict] = []
+        self.states: list[str] = []
+        p.on_preview = self._preview
+        p.on_stats = self.stats.append
+        p.on_message = self.messages.append
+        p.on_hello = self.hellos.append
+        p.on_state = self.states.append
+
+    def _preview(self, img):
+        self.previews.append(img)
+        self.preview_times.append(time.monotonic())
+
+
+def wait_for(cond, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
+
+
+@pytest.fixture
+def make_pipeline():
+    made: list[Pipeline] = []
+
+    def make(**kw):
+        p = Pipeline(**kw)
+        made.append(p)
+        return p
+
+    yield make
+    for p in made:
+        p.disconnect()
+
+
+# -- end to end against the fake phone -------------------------------------
+
+def test_pipeline_end_to_end(fake_phone, make_pipeline):
+    opener = Opener()
+    audio = FakeAudio()
+    p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=audio)
+    rec = Recorder(p)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+
+    assert wait_for(lambda: opener.frame_count() >= 30, 3.0), opener.frame_count()
+    assert opener.cams[0].size == (1280, 720)
+    assert opener.cams[0].frames[0].shape == (720 * 3 // 2, 1280)
+    assert wait_for(lambda: any(s["fps"] >= 20 for s in rec.stats), 3.0), rec.stats
+    assert wait_for(lambda: "battery" in rec.stats[-1], 3.0)  # first STATUS comes after ~1 s
+    s = rec.stats[-1]
+    assert s["mbps"] > 0
+    assert isinstance(s["hw"], bool)
+    assert s["vcam"] == "Fake Cam"
+    assert s["audio"] == "CABLE Input"
+    assert s["battery"] == 80 and s["charging"] is True and s["temp_c"] == 30.0
+    assert rec.hellos and rec.hellos[0]["cameras"][0]["id"] == "0"
+    assert "streaming" in rec.states
+    assert audio.started == 1 and audio.pushed > 0
+
+    assert p.send_control({"cmd": "stream", "width": 1920, "height": 1080, "fps": 30,
+                           "bitrate_kbps": 8000, "codec": "h264"})
+    assert wait_for(lambda: any(c.size == (1920, 1080) and c.frames for c in opener.cams), 5.0)
+    big = next(c for c in opener.cams if c.size == (1920, 1080))
+    assert big.frames[0].shape == (1080 * 3 // 2, 1920)
+
+    p.disconnect()
+    assert audio.stopped == 1
+    assert rec.states[-1] == "stopped"
+
+
+def test_preview_is_rgb_scaled_to_960_wide(fake_phone, make_pipeline):
+    p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    rec = Recorder(p)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: len(rec.previews) >= 3, 3.0)
+    img = rec.previews[-1]
+    assert img.dtype == np.uint8
+    assert img.shape == (540, 960, 3)
+    assert img.std() > 0  # the test pattern, not a blank frame
+
+
+def test_preview_rate_is_capped_at_30fps(make_pipeline):
+    phone = FakePhone(width=640, height=360, fps=60)
+    phone.start()
+    try:
+        opener = Opener()
+        p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+        rec = Recorder(p)
+        p.connect("127.0.0.1", phone.port, phone.code)
+        assert wait_for(lambda: len(rec.previews) >= 5, 3.0)
+        start_frames, start_previews = opener.frame_count(), len(rec.previews)
+        time.sleep(2.0)
+        frames = opener.frame_count() - start_frames
+        previews = len(rec.previews) - start_previews
+        assert frames > 90  # the vcam gets the full rate
+        assert previews <= 63  # 2 s at <= 30 fps, plus scheduling slack
+        assert previews >= 40
+        assert rec.previews[-1].shape == (360, 640, 3)  # narrower than 960: not scaled
+    finally:
+        phone.stop()
+
+
+def test_transform_applies_to_vcam_output(fake_phone, make_pipeline):
+    opener = Opener()
+    p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    rec = Recorder(p)
+    p.set_transform(mirror=True, flip=False, rotate=90)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: opener.frame_count() >= 3, 3.0)
+    assert opener.cams[0].size == (720, 1280)
+    assert opener.cams[0].frames[0].shape == (1280 * 3 // 2, 720)
+    assert wait_for(lambda: rec.previews, 2.0)
+    assert rec.previews[-1].shape == (1280, 720, 3)
+
+
+def test_set_transform_rejects_bad_rotation():
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    with pytest.raises(ValueError):
+        p.set_transform(False, False, 45)
+
+
+def test_vcam_unavailable_reported_once_and_preview_continues(fake_phone, make_pipeline):
+    calls = []
+
+    def opener(**kw):
+        calls.append(kw)
+        raise RuntimeError("camera in use")
+
+    audio = FakeAudio()
+    p = make_pipeline(vcam=VirtualCamOutput(opener=opener, retry_interval_s=0.0), audio=audio)
+    rec = Recorder(p)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: len(rec.previews) >= 10, 3.0)
+    assert len(calls) >= 10  # retried every frame (interval 0) ...
+    assert rec.messages.count(next(m for m in rec.messages if "camera in use" in m)) == 1  # ... reported once
+    assert wait_for(lambda: rec.stats, 2.0)
+    assert rec.stats[-1]["vcam"] == "unavailable: camera in use"
+    assert audio.pushed > 0
+
+
+def test_audio_failure_reported_and_video_continues(fake_phone, make_pipeline):
+    opener = Opener()
+    audio = FakeAudio(ok=False, error="VB-Cable not found")
+    p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=audio)
+    rec = Recorder(p)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: opener.frame_count() >= 5, 3.0)
+    assert "VB-Cable not found" in rec.messages
+    assert audio.pushed == 0
+    assert wait_for(lambda: rec.stats, 2.0)
+    assert rec.stats[-1]["audio"] == "VB-Cable not found"
+
+
+def test_disconnect_is_idempotent_and_stops_threads(fake_phone, make_pipeline):
+    audio = FakeAudio()
+    p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=audio)
+    p.disconnect()  # never connected: no-op
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: any(t.name == "phonecam-decode" for t in threading.enumerate()), 1.0)
+    p.disconnect()
+    p.disconnect()
+    names = [t.name for t in threading.enumerate()]
+    assert "phonecam-decode" not in names and "phonecam-client" not in names
+    assert audio.stopped == 1
+    assert p.send_control({"cmd": "keyframe"}) is False
+
+
+# -- queue overflow, with a stub client and a decoder we can hold ----------
+
+class StubClient:
+    instances: list["StubClient"] = []
+
+    def __init__(self, host, port, code, listener):
+        self.listener = listener
+        self.sent: list[dict] = []
+        self.state = "stopped"
+        StubClient.instances.append(self)
+
+    def start(self):
+        self.state = "streaming"
+
+    def stop(self):
+        self.state = "stopped"
+
+    def send_control(self, cmd):
+        self.sent.append(cmd)
+        return True
+
+
+class GatedDecoder:
+    """Blocks inside decode() of the packets whose pts is in `hold` until released;
+    records everything it is given."""
+
+    def __init__(self, hold=(0,)):
+        self.hold = {pts: threading.Event() for pts in hold}
+        self.entered = {pts: threading.Event() for pts in hold}
+        self.events: list[tuple] = []
+        self.hw = False
+
+    def configure(self, codec, width, height):
+        self.events.append(("cfg", width, height))
+
+    def decode(self, pkt):
+        self.events.append(("pkt", pkt.pts_us, pkt.keyframe))
+        if pkt.pts_us in self.hold:
+            self.entered[pkt.pts_us].set()
+            self.hold[pkt.pts_us].wait(5.0)
+        return []
+
+    def release_all(self):
+        for ev in self.hold.values():
+            ev.set()
+
+
+def pkt(pts, key=False):
+    return VideoPacket(key, pts, b"\x00\x00\x00\x01")
+
+
+@pytest.fixture
+def stub_client(monkeypatch):
+    monkeypatch.setattr(pipeline_mod, "PhoneClient", StubClient)
+    StubClient.instances.clear()
+    return StubClient.instances
+
+
+CFG_360 = {"codec": "h264", "width": 640, "height": 360, "fps": 30, "bitrate_kbps": 4000}
+CFG_720 = {"codec": "h264", "width": 1280, "height": 720, "fps": 30, "bitrate_kbps": 4000}
+
+
+def test_full_queue_drops_until_keyframe_and_requests_one(stub_client, make_pipeline):
+    dec = GatedDecoder(hold=(0, 9))
+    p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio(),
+                      decoder_factory=lambda: dec)
+    try:
+        p.connect("h", 1, "1234")
+        client = stub_client[-1]
+
+        p.on_config(CFG_360)
+        p.on_video(pkt(0, key=True))
+        assert dec.entered[0].wait(2.0)  # decode thread is now stuck on packet 0
+        for i in range(1, 5):
+            p.on_video(pkt(i))  # queue: 1 2 3 4 (full)
+        p.on_config(CFG_720)
+        p.on_video(pkt(5))  # overflow: 1-4 dropped, 5 discarded, one keyframe request
+        p.on_video(pkt(6))  # still waiting for a keyframe: discarded, no new request
+        p.on_video(pkt(7, key=True))  # accepted
+        p.on_video(pkt(8))  # accepted
+        assert client.sent == [{"cmd": "keyframe"}]
+
+        dec.hold[0].set()
+        assert wait_for(lambda: len(dec.events) >= 5, 2.0)
+        assert dec.events == [
+            ("cfg", 640, 360),
+            ("pkt", 0, True),
+            ("cfg", 1280, 720),  # the config marker survives the drop and keeps its place
+            ("pkt", 7, True),
+            ("pkt", 8, False),
+        ]
+
+        # A second overflow is a new drop event and requests another keyframe.
+        p.on_video(pkt(9, key=True))
+        assert dec.entered[9].wait(2.0)
+        for i in range(10, 16):
+            p.on_video(pkt(i))
+        assert client.sent == [{"cmd": "keyframe"}, {"cmd": "keyframe"}]
+    finally:
+        dec.release_all()
+
+
+def test_overflow_on_keyframe_keeps_the_keyframe(stub_client, make_pipeline):
+    dec = GatedDecoder(hold=(0,))
+    p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio(),
+                      decoder_factory=lambda: dec)
+    try:
+        p.connect("h", 1, "1234")
+        client = stub_client[-1]
+        p.on_config(CFG_360)
+        p.on_video(pkt(0, key=True))
+        assert dec.entered[0].wait(2.0)
+        for i in range(1, 5):
+            p.on_video(pkt(i))
+        p.on_video(pkt(5, key=True))  # full, but this one is decodable: keep it, no request needed
+        p.on_video(pkt(6))
+        assert client.sent == []
+        dec.hold[0].set()
+        assert wait_for(lambda: len(dec.events) >= 4, 2.0)
+        assert [e[1] for e in dec.events if e[0] == "pkt"] == [0, 5, 6]
+    finally:
+        dec.release_all()
+
+
+# -- preview click mapping -------------------------------------------------
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("flip", [False, True])
+@pytest.mark.parametrize("rotate", [0, 90, 180, 270])
+def test_preview_to_stream_inverts_the_transform(mirror, flip, rotate):
+    w, h = 8, 4
+    sx, sy = 5, 1  # a marked pixel in the stream frame
+    frame = np.zeros((h * 3 // 2, w), np.uint8)
+    frame[sy, sx] = 255
+    out, ow, oh = nv12_transform(frame, w, h, mirror, flip, rotate)
+    oy, ox = np.argwhere(out[:oh] == 255)[0]
+    # centre of the marked pixel, normalized in the displayed (transformed) frame
+    x, y = preview_to_stream((ox + 0.5) / ow, (oy + 0.5) / oh, mirror, flip, rotate)
+    assert x == pytest.approx((sx + 0.5) / w)
+    assert y == pytest.approx((sy + 0.5) / h)
+
+
+@pytest.mark.vcam
+@pytest.mark.skipif(os.environ.get("PHONECAM_VCAM_TEST") != "1",
+                    reason="set PHONECAM_VCAM_TEST=1 to open the real OBS virtual camera")
+def test_pipeline_feeds_real_obs_vcam(fake_phone, make_pipeline):
+    p = make_pipeline(vcam=VirtualCamOutput(), audio=FakeAudio())
+    rec = Recorder(p)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: rec.stats and rec.stats[-1]["fps"] >= 20, 4.0), rec.stats
+    assert "OBS" in rec.stats[-1]["vcam"]
+    assert rec.messages == []

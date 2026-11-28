@@ -1,0 +1,243 @@
+import os
+import threading
+import time
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+from PySide6.QtCore import QPointF, QSettings, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from phonecam.controls import ControlPanel  # noqa: E402
+from phonecam.pipeline import Pipeline  # noqa: E402
+from phonecam.ui import MainWindow, parse_address  # noqa: E402
+from phonecam.vcam import VirtualCamOutput  # noqa: E402
+from test_pipeline import FakeAudio, Opener  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+class FakeBrowser:
+    def __init__(self, on_change):
+        self.on_change = on_change
+        self.started = self.stopped = 0
+
+    def start(self):
+        self.started += 1
+
+    def stop(self):
+        self.stopped += 1
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return QSettings(str(tmp_path / "phonecam.ini"), QSettings.Format.IniFormat)
+
+
+def pump(app, cond, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.01)
+    app.processEvents()
+    return cond()
+
+
+def make_window(settings, opener=None):
+    browsers = []
+
+    def factory(cb):
+        browsers.append(FakeBrowser(cb))
+        return browsers[-1]
+
+    pipeline = Pipeline(vcam=VirtualCamOutput(opener=opener or Opener()), audio=FakeAudio())
+    win = MainWindow(pipeline=pipeline, browser_factory=factory, settings=settings)
+    return win, browsers[0]
+
+
+def test_main_window_constructs_and_closes(qapp, settings):
+    win, browser = make_window(settings)
+    win.show()
+    qapp.processEvents()
+    assert browser.started == 1
+    assert win.connect_button.isEnabled() and not win.disconnect_button.isEnabled()
+    assert not win.controls.res_combo.isEnabled()  # nothing connected yet
+    assert win.controls.mirror_check.isEnabled()  # local transform always available
+    win.close()
+    assert browser.stopped == 1
+
+
+def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
+    opener = Opener()
+    win, browser = make_window(settings, opener)
+    win.show()
+    browser.on_change([])  # discovery callback path (from a worker thread in real life)
+    win.address_edit.setText(f"127.0.0.1:{fake_phone.port}")
+    win.code_edit.setText(fake_phone.code)
+    QTest.mouseClick(win.connect_button, Qt.MouseButton.LeftButton)
+    try:
+        assert pump(qapp, win.preview.has_frame, 5.0)
+        assert pump(qapp, lambda: "fps" in win.fps_label.text() and "--" not in win.fps_label.text(), 3.0)
+        assert win.state_label.text() == "Streaming"
+        assert win.vcam_label.text() == "Virtual camera: Fake Cam"
+        c = win.controls
+        # fake phone's HELLO: one camera, no capabilities beyond that
+        assert c.camera_combo.isEnabled() and c.camera_combo.count() == 1
+        assert c.res_combo.isEnabled() and c.codec_combo.isEnabled() and c.mic_check.isEnabled()
+        for w in (c.zoom, c.torch_check, c.af_lock_check, c.ae_lock_check, c.exposure, c.wb_combo,
+                  c.iso_auto, c.shutter_auto, c.focus_auto, c.stab_check):
+            assert not w.isEnabled()
+
+        c.res_combo.setCurrentIndex(0)  # 720p -> one debounced stream command
+        c.bitrate_spin.setValue(10)
+        assert pump(qapp, lambda: any(m.get("cmd") == "stream" for m in fake_phone.controls), 2.0)
+        streams = [m for m in fake_phone.controls if m.get("cmd") == "stream"]
+        assert streams == [{"cmd": "stream", "width": 1280, "height": 720, "fps": 30,
+                            "bitrate_kbps": 10000, "codec": "h264"}]
+
+        c.rotate_combo.setCurrentIndex(1)  # 90 deg: output becomes portrait
+        assert pump(qapp, lambda: any(cam.size == (720, 1280) for cam in opener.cams), 3.0)
+
+        # tap on the preview: no focus/exposure capability -> nothing sent
+        QTest.mouseClick(win.preview, Qt.MouseButton.LeftButton, pos=win.preview.rect().center())
+        qapp.processEvents()
+        assert not any(m.get("cmd") == "focus_point" for m in fake_phone.controls)
+    finally:
+        win.close()
+    assert browser.stopped == 1
+    names = [t.name for t in threading.enumerate()]
+    assert "phonecam-decode" not in names and "phonecam-client" not in names
+    assert settings.value("host") == f"127.0.0.1:{fake_phone.port}"
+    assert settings.value("code") == fake_phone.code
+
+
+def test_settings_restore_last_host_and_code(qapp, settings):
+    settings.setValue("host", "192.168.1.50")
+    settings.setValue("code", "4321")
+    win, _ = make_window(settings)
+    try:
+        assert win.address_edit.text() == "192.168.1.50"
+        assert win.code_edit.text() == "4321"
+    finally:
+        win.close()
+
+
+def test_wrong_code_shows_message_and_frees_connect(qapp, settings, fake_phone):
+    win, _ = make_window(settings)
+    win.address_edit.setText(f"127.0.0.1:{fake_phone.port}")
+    win.code_edit.setText("9999")
+    try:
+        win.connect_button.click()
+        assert pump(qapp, lambda: "Wrong code" in win.state_label.text(), 5.0)
+        assert pump(qapp, win.connect_button.isEnabled, 1.0)
+        assert "Wrong code" in win.state_label.text()
+    finally:
+        win.close()
+
+
+FULL_HELLO = {
+    "cameras": [
+        {"id": "0", "facing": "back", "sizes": [[1280, 720, 60], [1920, 1080, 60], [3840, 2160, 30]],
+         "zoom": [1.0, 8.0], "torch": True, "ois": True, "eis": False, "iso": [100, 3200],
+         "shutter_ns": [100000, 500000000], "focus_min_diopters": 10.0, "ev": [-12, 12],
+         "ev_step": 0.1666, "manual_wb": True},
+        {"id": "1", "facing": "front", "sizes": [[1280, 720, 30]], "zoom": [1.0, 1.0], "torch": False,
+         "ois": False, "eis": False, "iso": None, "shutter_ns": None, "focus_min_diopters": None,
+         "ev": [-12, 12], "ev_step": 0.1666, "manual_wb": False},
+    ],
+    "codecs": ["h264", "hevc"],
+}
+
+
+def test_control_panel_gates_and_sends_commands(qapp):
+    panel = ControlPanel()
+    sent = []
+    panel.command.connect(sent.append)
+    panel.set_hello(FULL_HELLO)
+    for w in (panel.zoom, panel.torch_check, panel.af_lock_check, panel.ae_lock_check, panel.exposure,
+              panel.wb_combo, panel.iso_auto, panel.shutter_auto, panel.focus_auto, panel.stab_check):
+        assert w.isEnabled(), w
+    assert not panel.iso.isEnabled()  # Auto is checked
+    assert sent == []  # populating sends nothing
+
+    panel.torch_check.setChecked(True)
+    panel.iso_auto.setChecked(False)
+    assert panel.iso.isEnabled()
+    panel.wb_combo.setCurrentIndex(panel.wb_combo.findData("manual"))
+    assert panel.kelvin.isEnabled()
+    panel.focus_auto.setChecked(False)
+    panel.focus_auto.setChecked(True)
+    assert {"cmd": "torch", "on": True} in sent
+    assert {"cmd": "iso", "value": 100} in sent
+    assert {"cmd": "wb", "mode": "manual", "kelvin": 5500} in sent
+    assert {"cmd": "focus_distance", "diopters": 0.0} in sent
+    assert sent[-1] == {"cmd": "focus_distance", "diopters": None}
+
+    # slider: debounced, one command after the moves stop
+    sent.clear()
+    for pos in (150, 200, 250):
+        panel.zoom.slider.setValue(pos)
+    assert sent == []
+    assert pump(qapp, lambda: sent, 1.0)
+    QTest.qWait(300)
+    assert sent == [{"cmd": "zoom", "ratio": 2.5}]
+
+    # 2160p supports 30 fps only on this camera
+    panel.res_combo.setCurrentIndex(2)
+    assert not panel.fps_combo.model().item(1).isEnabled()
+
+    # front camera: fewer capabilities
+    sent.clear()
+    panel.camera_combo.setCurrentIndex(1)
+    assert sent[0] == {"cmd": "switch_camera", "id": "1"}
+    assert not panel.zoom.isEnabled() and not panel.torch_check.isEnabled()
+    assert not panel.iso_auto.isEnabled() and not panel.focus_auto.isEnabled()
+    assert panel.exposure.isEnabled() and panel.focus_point_enabled()
+    assert panel.wb_combo.findData("manual") == -1
+    assert not panel.res_combo.model().item(1).isEnabled()  # 1080p not offered
+
+    panel.set_hello(None)
+    assert not panel.res_combo.isEnabled() and not panel.camera_combo.isEnabled()
+    assert not panel.focus_point_enabled()
+
+
+def test_preview_click_sends_focus_point_in_stream_coordinates(qapp, settings):
+    win, _ = make_window(settings)
+    sent = []
+    win._pipeline.send_control = lambda cmd: sent.append(cmd) or True
+    try:
+        win.resize(1200, 700)
+        win.show()
+        win.controls.set_hello(FULL_HELLO)
+        win._connected = True
+        win.preview.set_frame(np.zeros((540, 960, 3), np.uint8))
+        win.controls.mirror_check.setChecked(True)
+        qapp.processEvents()
+        rect = win.preview._image_rect()
+        pos = QPointF(rect.x() + rect.width() * 0.25, rect.y() + rect.height() * 0.5).toPoint()
+        QTest.mouseClick(win.preview, Qt.MouseButton.LeftButton, pos=pos)
+        assert len(sent) == 1 and sent[0]["cmd"] == "focus_point"
+        assert sent[0]["x"] == pytest.approx(0.75, abs=0.01)  # mirrored back to stream coords
+        assert sent[0]["y"] == pytest.approx(0.5, abs=0.01)
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("192.168.1.5", ("192.168.1.5", 4747)),
+    (" 10.0.0.2:5000 ", ("10.0.0.2", 5000)),
+    ("phone.local:4747", ("phone.local", 4747)),
+    ("", None),
+    ("1.2.3.4:abc", None),
+    ("1.2.3.4:70000", None),
+])
+def test_parse_address(text, expected):
+    assert parse_address(text) == expected

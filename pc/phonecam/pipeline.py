@@ -1,0 +1,295 @@
+"""Pipeline: phone stream -> decoder -> transform -> virtual camera, plus preview, audio and stats.
+
+Threads:
+- the PhoneClient reader thread calls the ClientListener methods below. It only enqueues
+  video packets / CONFIG markers into a bounded queue and pushes audio straight to AudioOut.
+- one decode thread: decode -> nv12_transform -> vcam.send -> preview, and emits stats
+  once per second.
+
+The `on_*` callbacks are plain attributes, called from those worker threads; a UI must
+marshal them to its own thread. No Qt dependency here.
+"""
+from __future__ import annotations
+
+import collections
+import logging
+import threading
+import time
+from collections.abc import Callable
+
+import av
+import numpy as np
+
+from .audio import AudioOut
+from .decoder import Decoder
+from .net import PhoneClient
+from .protocol import AudioPacket, VideoPacket
+from .transform import nv12_transform
+from .vcam import VirtualCamOutput, VirtualCamUnavailable
+
+log = logging.getLogger("phonecam.pipeline")
+
+QUEUE_MAX = 4  # video packets (CONFIG markers are not counted and never dropped)
+PREVIEW_FPS = 30
+PREVIEW_MAX_W = 960
+STATS_PERIOD = 1.0
+AUDIO_DEVICE = "CABLE Input"
+_POLL = 0.1  # decode thread wake-up when idle, for stats and stop
+
+
+def _noop(*_args) -> None:
+    pass
+
+
+def preview_to_stream(x: float, y: float, mirror: bool, flip: bool, rotate: int) -> tuple[float, float]:
+    """Map a normalized point in the displayed (transformed) frame back to the phone's
+    stream frame, inverting nv12_transform's mirror -> flip -> clockwise rotate."""
+    if rotate == 90:
+        x, y = y, 1.0 - x
+    elif rotate == 180:
+        x, y = 1.0 - x, 1.0 - y
+    elif rotate == 270:
+        x, y = 1.0 - y, x
+    if flip:
+        y = 1.0 - y
+    if mirror:
+        x = 1.0 - x
+    return x, y
+
+
+class Pipeline:
+    def __init__(
+        self,
+        vcam: VirtualCamOutput | None = None,
+        audio: AudioOut | None = None,
+        decoder_factory: Callable[[], Decoder] = Decoder,
+    ) -> None:
+        self._vcam = vcam if vcam is not None else VirtualCamOutput()
+        self._audio = audio if audio is not None else AudioOut(AUDIO_DEVICE)
+        self._decoder_factory = decoder_factory
+
+        self.on_preview: Callable[[np.ndarray], None] = _noop
+        self.on_stats: Callable[[dict], None] = _noop
+        self.on_message: Callable[[str], None] = _noop
+        self.on_hello: Callable[[dict], None] = _noop
+        self.on_state: Callable[[str], None] = _noop
+
+        self._client: PhoneClient | None = None
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._transform: tuple[bool, bool, int] = (False, False, 0)
+
+        # queue shared by the reader thread (producer) and the decode thread (consumer)
+        self._cond = threading.Condition()
+        self._queue: collections.deque[tuple[str, object]] = collections.deque()
+        self._queued_packets = 0
+        self._waiting_key = False
+
+        self._audio_ok = False
+        self._audio_error = ""
+        self._rx_bytes = 0  # guarded by _cond: added to by the reader, reset by the decode thread
+        self._status: dict = {}
+
+    # -- public API (call from one controlling thread, e.g. the UI) ------
+
+    def connect(self, host: str, port: int, code: str) -> None:
+        self.disconnect()
+        self._audio_ok = self._audio.start()
+        self._audio_error = "" if self._audio_ok else (self._audio.error or "audio output unavailable")
+        if not self._audio_ok:
+            self._message(self._audio_error)
+        with self._cond:
+            self._queue.clear()
+            self._queued_packets = 0
+            self._waiting_key = False
+            self._rx_bytes = 0
+        self._status = {}
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._decode_loop, name="phonecam-decode", daemon=True)
+        self._thread.start()
+        self._client = PhoneClient(host, port, code, self)
+        self._client.start()
+
+    def disconnect(self) -> None:
+        """Stop the client, the decode thread and audio, and close the virtual camera.
+        Idempotent."""
+        client, self._client = self._client, None
+        if client is not None:
+            client.stop()
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            self._stop.set()
+            with self._cond:
+                self._cond.notify_all()
+            thread.join(timeout=5.0)
+            if thread.is_alive():
+                log.warning("decode thread did not stop within 5 s")
+            self._audio.stop()
+            self._audio_ok = False
+            self._vcam.close()
+
+    def send_control(self, cmd: dict) -> bool:
+        client = self._client
+        return client.send_control(cmd) if client is not None else False
+
+    def set_transform(self, mirror: bool, flip: bool, rotate: int) -> None:
+        if rotate not in (0, 90, 180, 270):
+            raise ValueError(f"rotate must be 0, 90, 180 or 270, got {rotate}")
+        self._transform = (bool(mirror), bool(flip), int(rotate))
+
+    # -- ClientListener (reader thread) ----------------------------------
+    # on_state and on_hello are the passthrough attributes set in __init__.
+
+    def on_config(self, msg: dict) -> None:
+        with self._cond:
+            self._queue.append(("cfg", msg))
+            self._cond.notify()
+
+    def on_video(self, pkt: VideoPacket) -> None:
+        request_key = False
+        with self._cond:
+            self._rx_bytes += len(pkt.data)
+            if self._waiting_key:
+                if not pkt.keyframe:
+                    return
+                self._waiting_key = False
+            if self._queued_packets >= QUEUE_MAX:
+                kept = [item for item in self._queue if item[0] != "pkt"]
+                log.info("decoder behind: dropped %d queued packets", self._queued_packets)
+                self._queue = collections.deque(kept)
+                self._queued_packets = 0
+                if not pkt.keyframe:
+                    self._waiting_key = True
+                    request_key = True
+            if not self._waiting_key:
+                self._queue.append(("pkt", pkt))
+                self._queued_packets += 1
+                self._cond.notify()
+        if request_key:
+            self.send_control({"cmd": "keyframe"})
+
+    def on_audio(self, pkt: AudioPacket) -> None:
+        if self._audio_ok:
+            self._audio.push(pkt.pcm)
+
+    def on_status(self, msg: dict) -> None:
+        self._status = msg
+
+    # -- decode thread ----------------------------------------------------
+
+    def _decode_loop(self) -> None:
+        decoder = self._decoder_factory()
+        fps = 30
+        frames = 0
+        window_start = time.monotonic()
+        next_preview = 0.0
+        last_vcam_error = ""
+        while not self._stop.is_set():
+            item = self._next_item()
+            now = time.monotonic()
+            if item is not None:
+                kind, payload = item
+                try:
+                    if kind == "cfg":
+                        fps = self._configure(decoder, payload)
+                    else:
+                        for frame in decoder.decode(payload):
+                            out = self._transformed(frame)
+                            last_vcam_error = self._send_vcam(out, fps, last_vcam_error)
+                            frames += 1
+                            now = time.monotonic()
+                            if now >= next_preview:
+                                # <= PREVIEW_FPS on average; a little credit absorbs arrival jitter
+                                next_preview = max(next_preview + 1.0 / PREVIEW_FPS, now - 0.5 / PREVIEW_FPS)
+                                self._preview(frame, out)
+                except Exception:
+                    log.exception("error processing %s", kind)
+            elapsed = now - window_start
+            if elapsed >= STATS_PERIOD:
+                with self._cond:
+                    rx, self._rx_bytes = self._rx_bytes, 0
+                self._emit_stats(frames / elapsed, rx * 8 / elapsed / 1e6, decoder.hw, last_vcam_error)
+                frames, window_start = 0, now
+
+    def _next_item(self) -> tuple[str, object] | None:
+        with self._cond:
+            if not self._queue and not self._stop.is_set():
+                self._cond.wait(_POLL)
+            if not self._queue:
+                return None
+            item = self._queue.popleft()
+            if item[0] == "pkt":
+                self._queued_packets -= 1
+            return item
+
+    def _configure(self, decoder: Decoder, cfg: dict) -> int:
+        codec = cfg.get("codec", "h264")
+        width, height = int(cfg.get("width", 0)), int(cfg.get("height", 0))
+        try:
+            decoder.configure(codec, width, height)
+        except ValueError as e:
+            self._message(f"cannot decode stream: {e}")
+        return int(cfg.get("fps", 30)) or 30
+
+    def _transformed(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
+        """(nv12 buffer, width, height, transformed?) after mirror/flip/rotate."""
+        mirror, flip, rotate = self._transform
+        buf, w, h = nv12_transform(frame.to_ndarray(), frame.width, frame.height, mirror, flip, rotate)
+        return buf, w, h, bool(mirror or flip or rotate)
+
+    def _send_vcam(self, out: tuple[np.ndarray, int, int, bool], fps: int, last_error: str) -> str:
+        """Send to the virtual camera; returns the current error text ("" when fine).
+        A message is posted only when the error text changes, so a missing driver is
+        reported once rather than every frame."""
+        buf, w, h, _ = out
+        try:
+            self._vcam.send(buf, w, h, fps)
+        except VirtualCamUnavailable as e:
+            text = str(e) or "virtual camera unavailable"
+            if text != last_error:
+                self._message(f"Virtual camera unavailable: {text}")
+            return text
+        return ""
+
+    def _preview(self, frame: av.VideoFrame, out: tuple[np.ndarray, int, int, bool]) -> None:
+        """RGB preview of what the virtual camera gets, scaled down to <= PREVIEW_MAX_W wide.
+        Converted from the transformed NV12 buffer with swscale (the vcam buffer itself is
+        never scaled)."""
+        buf, w, h, transformed = out
+        src = av.VideoFrame.from_ndarray(buf, format="nv12") if transformed else frame
+        pw, ph = w, h
+        if w > PREVIEW_MAX_W:
+            pw, ph = PREVIEW_MAX_W, max(2, round(h * PREVIEW_MAX_W / w / 2) * 2)
+        img = src.reformat(width=pw, height=ph, format="rgb24").to_ndarray()
+        self._call(self.on_preview, img)
+
+    def _emit_stats(self, fps: float, mbps: float, hw: bool, vcam_error: str) -> None:
+        if self._vcam.device:
+            vcam = self._vcam.device
+        else:
+            vcam = f"unavailable: {vcam_error or 'waiting for video'}"
+        stats = {
+            "fps": round(fps, 1),
+            "mbps": round(mbps, 2),
+            "hw": bool(hw),
+            "vcam": vcam,
+            "audio": AUDIO_DEVICE if self._audio_ok else self._audio_error,
+        }
+        status = self._status
+        for key in ("battery", "charging", "temp_c"):
+            if key in status:
+                stats[key] = status[key]
+        self._call(self.on_stats, stats)
+
+    # -- helpers ----------------------------------------------------------
+
+    def _message(self, text: str) -> None:
+        log.warning("%s", text)
+        self._call(self.on_message, text)
+
+    @staticmethod
+    def _call(fn: Callable, *args) -> None:
+        try:
+            fn(*args)
+        except Exception:
+            log.exception("pipeline callback raised")
