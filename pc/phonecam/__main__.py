@@ -16,6 +16,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
+from . import theme
 from .ui import MainWindow
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -55,6 +56,7 @@ def main() -> int:
     app = QApplication([sys.argv[0], *qt_argv])
     app.setOrganizationName("PhoneCam")
     app.setApplicationName("PhoneCam")
+    theme.apply(app)
     settings = QSettings(args.settings, QSettings.Format.IniFormat) if args.settings else None
     window = MainWindow(settings=settings)
     window.show()

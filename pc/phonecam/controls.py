@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -25,6 +24,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from .theme import mono
+from .widgets import Card, Segmented
 
 DEBOUNCE_MS = 150
 RESOLUTIONS = [("720p", 1280, 720), ("1080p", 1920, 1080), ("2160p", 3840, 2160)]
@@ -68,7 +70,7 @@ class SliderRow(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.label = QLabel()
+        self.label = mono(QLabel())
         self.label.setMinimumWidth(70)
         self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row = QHBoxLayout(self)
@@ -113,7 +115,17 @@ def _fmt_shutter(ns: object) -> str:
     return f"{ns / 1e9:.1f} s" if ns >= 0.5e9 else f"1/{round(1e9 / ns)} s"
 
 
-def _set_items_enabled(combo: QComboBox, enabled: Callable[[int], bool]) -> None:
+def _form(card: Card) -> QFormLayout:
+    form = QFormLayout()
+    form.setContentsMargins(0, 0, 0, 0)
+    form.setHorizontalSpacing(12)
+    form.setVerticalSpacing(8)
+    form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    card.add(form)
+    return form
+
+
+def _set_items_enabled(combo: QComboBox | Segmented, enabled: Callable[[int], bool]) -> None:
     model = combo.model()
     for i in range(combo.count()):
         model.item(i).setEnabled(enabled(i))
@@ -137,6 +149,8 @@ class ControlPanel(QWidget):
         self._cam: dict = {}
         self._loading = False  # True while widgets are repopulated: no commands
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 8, 8, 8)
+        layout.setSpacing(16)
         layout.addWidget(self._build_stream())
         layout.addWidget(self._build_camera())
         layout.addWidget(self._build_output())
@@ -146,22 +160,23 @@ class ControlPanel(QWidget):
 
     # -- construction ---------------------------------------------------
 
-    def _build_stream(self) -> QGroupBox:
-        box = QGroupBox("Stream")
-        form = QFormLayout(box)
+    def _build_stream(self) -> Card:
+        box = Card(2, "Stream")
+        form = _form(box)
         self.camera_combo = QComboBox()
         self.camera_combo.currentIndexChanged.connect(self._on_camera_selected)
         form.addRow("Camera", self.camera_combo)
-        self.res_combo = QComboBox()
+        self.res_combo = Segmented()
         for name, w, h in RESOLUTIONS:
-            self.res_combo.addItem(f"{name} ({w}x{h})", (w, h))
-        self.fps_combo = QComboBox()
+            self.res_combo.addItem(name, (w, h))
+            self.res_combo.item(self.res_combo.count() - 1)._button.setToolTip(f"{w}x{h}")
+        self.fps_combo = Segmented()
         for fps in FPS_CHOICES:
             self.fps_combo.addItem(f"{fps} fps", fps)
-        self.bitrate_spin = QSpinBox()
+        self.bitrate_spin = mono(QSpinBox())
         self.bitrate_spin.setRange(*BITRATE_RANGE)
         self.bitrate_spin.setSuffix(" Mbit/s")
-        self.codec_combo = QComboBox()
+        self.codec_combo = Segmented()
         for codec in CODECS:
             self.codec_combo.addItem(codec.upper().replace("H264", "H.264"), codec)
         self._stream_debounce = Debouncer(self._send_stream, parent=self)
@@ -178,9 +193,9 @@ class ControlPanel(QWidget):
         form.addRow(self.mic_check)
         return box
 
-    def _build_camera(self) -> QGroupBox:
-        box = QGroupBox("Camera")
-        form = QFormLayout(box)
+    def _build_camera(self) -> Card:
+        box = Card(3, "Camera")
+        form = _form(box)
         self.zoom = SliderRow()
         self.zoom.changed.connect(lambda r: self._send({"cmd": "zoom", "ratio": r}))
         form.addRow("Zoom", self.zoom)
@@ -227,18 +242,18 @@ class ControlPanel(QWidget):
         form.addRow(self.stab_check)
         return box
 
-    def _build_output(self) -> QGroupBox:
-        box = QGroupBox("Output")
-        form = QFormLayout(box)
+    def _build_output(self) -> Card:
+        box = Card(4, "Output")
+        form = _form(box)
         self.mirror_check = QCheckBox("Mirror")
         self.flip_check = QCheckBox("Flip")
         row = QHBoxLayout()
         row.addWidget(self.mirror_check)
         row.addWidget(self.flip_check)
         form.addRow(row)
-        self.rotate_combo = QComboBox()
+        self.rotate_combo = Segmented()
         for deg in ROTATIONS:
-            self.rotate_combo.addItem(f"{deg} deg", deg)
+            self.rotate_combo.addItem(f"{deg}°", deg)
         form.addRow("Rotate", self.rotate_combo)
         # The phone reports how it is held; on, that rotation is added to the one above.
         self.auto_rotate_check = QCheckBox("Auto-rotate")
@@ -250,9 +265,9 @@ class ControlPanel(QWidget):
         self.rotate_combo.currentIndexChanged.connect(self._emit_transform)
         return box
 
-    def _build_lut(self) -> QGroupBox:
-        box = QGroupBox("LUT")
-        form = QFormLayout(box)
+    def _build_lut(self) -> Card:
+        box = Card(5, "LUT")
+        form = _form(box)
         self.lut_name_label = QLabel()
         self.lut_name_label.setWordWrap(True)
         form.addRow(self.lut_name_label)

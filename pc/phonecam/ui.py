@@ -12,11 +12,10 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, QSettings, Qt, Signal
-from PySide6.QtGui import QCloseEvent, QColor, QImage, QMouseEvent, QPainter, QPaintEvent, QRegularExpressionValidator
+from PySide6.QtGui import QCloseEvent, QImage, QMouseEvent, QPainter, QPaintEvent, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -34,6 +33,8 @@ from .controls import ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
 from .lut import CubeError, Nv12Lut, load_cube
 from .pipeline import Pipeline, preview_to_stream
+from .theme import mono, qcolor, set_props
+from .widgets import Card
 
 log = logging.getLogger("phonecam.ui")
 
@@ -131,10 +132,10 @@ class PreviewWidget(QWidget):
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor(16, 16, 16))
+        p.fillRect(self.rect(), qcolor("surface"))
         rect = self._image_rect()
         if rect is None:
-            p.setPen(QColor(150, 150, 150))
+            p.setPen(qcolor("text_3"))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No video")
         else:
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -175,7 +176,10 @@ class MainWindow(QMainWindow):
         self._pipeline.on_state = self._bridge.state.emit
 
         central = QWidget()
+        central.setObjectName("central")
         layout = QHBoxLayout(central)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(16)
         layout.addWidget(self._build_left())
         self.preview = PreviewWidget()
         self.preview.clicked.connect(self._on_preview_clicked)
@@ -215,18 +219,18 @@ class MainWindow(QMainWindow):
     # -- construction ---------------------------------------------------
 
     def _build_left(self) -> QWidget:
-        box = QGroupBox("Phone")
-        box.setFixedWidth(260)
-        lay = QVBoxLayout(box)
-        lay.addWidget(QLabel("Found on this network:"))
-        self.phone_list = QListWidget()
+        box = Card(1, "Connection")
+        box.setFixedWidth(280)
+        lay = box.body
+        lay.addWidget(set_props(QLabel("Found on this network"), role="secondary"))
+        self.phone_list = mono(QListWidget())
         self.phone_list.itemClicked.connect(self._on_phone_clicked)
         self.phone_list.itemDoubleClicked.connect(lambda item: (self._on_phone_clicked(item), self._connect()))
         lay.addWidget(self.phone_list, 1)
         form = QFormLayout()
-        self.address_edit = QLineEdit(self._settings.value("host", "", type=str))
+        self.address_edit = mono(QLineEdit(self._settings.value("host", "", type=str)))
         self.address_edit.setPlaceholderText(f"IP or IP:port (port {DEFAULT_PORT})")
-        self.code_edit = QLineEdit(self._settings.value("code", "", type=str))
+        self.code_edit = mono(QLineEdit(self._settings.value("code", "", type=str)))
         self.code_edit.setPlaceholderText("4-digit code")
         self.code_edit.setMaxLength(4)
         self.code_edit.setValidator(QRegularExpressionValidator(r"\d{0,4}", self.code_edit))
@@ -235,21 +239,26 @@ class MainWindow(QMainWindow):
         form.addRow("Code", self.code_edit)
         lay.addLayout(form)
         buttons = QHBoxLayout()
-        self.connect_button = QPushButton("Connect")
+        self.connect_button = set_props(QPushButton("Connect"), role="primary")
         self.connect_button.clicked.connect(self._connect)
         self.disconnect_button = QPushButton("Disconnect")
         self.disconnect_button.clicked.connect(self._disconnect)
         buttons.addWidget(self.connect_button)
         buttons.addWidget(self.disconnect_button)
         lay.addLayout(buttons)
-        self.state_label = QLabel(STATE_TEXT["stopped"])
+        self.state_label = set_props(QLabel(STATE_TEXT["stopped"]), role="secondary")
         self.state_label.setWordWrap(True)
-        self.message_label = QLabel()
+        self.message_label = set_props(QLabel(), role="error")
         self.message_label.setWordWrap(True)
-        self.message_label.setStyleSheet("color: #c0392b;")
         lay.addWidget(self.state_label)
         lay.addWidget(self.message_label)
-        return box
+        lay.addStretch(0)
+        wrap = QWidget()
+        outer = QVBoxLayout(wrap)
+        outer.setContentsMargins(0, 8, 0, 0)
+        outer.addWidget(box)
+        outer.addStretch(1)
+        return wrap
 
     def _build_status_bar(self) -> None:
         bar = self.statusBar()
@@ -282,10 +291,10 @@ class MainWindow(QMainWindow):
         addr = parse_address(self.address_edit.text())
         code = self.code_edit.text().strip()
         if addr is None:
-            self.message_label.setText("Enter the phone's IP address (and optionally :port).")
+            self._on_message("Enter the phone's IP address (and optionally :port).")
             return
         if len(code) != 4:
-            self.message_label.setText("Enter the 4-digit code shown on the phone.")
+            self._on_message("Enter the 4-digit code shown on the phone.")
             return
         host, port = addr
         self._settings.setValue("host", self.address_edit.text().strip())
@@ -327,7 +336,9 @@ class MainWindow(QMainWindow):
         self.vcam_label.setText(f"Virtual camera: {s.get('vcam', '--')}")
         self.audio_label.setText(f"Mic: {s.get('audio', '--')}")
 
-    def _on_message(self, text: str) -> None:
+    def _on_message(self, text: str, error: bool = True) -> None:
+        """Status message under Connect: problems in the danger colour, information in text-2."""
+        set_props(self.message_label, role="error" if error else "secondary")
         self.message_label.setText(text)
 
     def _on_hello(self, hello: dict) -> None:
@@ -391,7 +402,7 @@ class MainWindow(QMainWindow):
         self._settings.setValue("output/lut_path", str(path))
         self.controls.set_lut_name(lut.name)
         self._apply_lut()
-        self._on_message(f"LUT loaded: {lut.name}")
+        self._on_message(f"LUT loaded: {lut.name}", error=False)
         return True
 
     def _clear_lut(self) -> None:

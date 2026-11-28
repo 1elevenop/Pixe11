@@ -10,7 +10,7 @@ hiddenimports = (
     + collect_submodules("pyvirtualcam")  # _native_windows_obs is imported inside a function
 )
 binaries = collect_dynamic_libs("pyvirtualcam")
-datas = collect_data_files("pyvirtualcam")
+datas = collect_data_files("pyvirtualcam") + [("phonecam/fonts", "phonecam/fonts")]  # Geist TTFs + OFL licence
 
 a = Analysis(
     ["phonecam_launcher.py"],

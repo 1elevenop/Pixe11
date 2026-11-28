@@ -1,0 +1,51 @@
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontDatabase
+from PySide6.QtWidgets import QApplication
+
+from phonecam import theme
+from phonecam.widgets import Segmented
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+def test_fonts_load_and_stylesheet_uses_tokens(qapp):
+    assert theme.load_fonts()
+    families = set(QFontDatabase.families())
+    assert theme.SANS in families and theme.MONO in families
+    qss = theme.stylesheet()
+    assert theme.COLORS["accent"] in qss and theme.COLORS["surface"] in qss
+    assert "{" in qss and "{{" not in qss  # format braces resolved
+
+
+def test_segmented_behaves_like_the_combo_api(qapp):
+    seg = Segmented()
+    seen = []
+    seg.currentIndexChanged.connect(seen.append)
+    assert seg.currentIndex() == -1 and seg.currentData() is None
+    seg.addItem("720p", (1280, 720))
+    seg.addItem("1080p", (1920, 1080))
+    seg.addItem("2160p", (3840, 2160))
+    assert seg.count() == 3 and seg.currentIndex() == 0 and seen == [0]
+    assert seg.findData((1920, 1080)) == 1 and seg.findData("x") == -1
+    assert seg.findText("2160", Qt.MatchFlag.MatchStartsWith) == 2 and seg.findText("2160") == -1
+    seg.setCurrentIndex(2)
+    assert seg.currentData() == (3840, 2160) and seg.currentText() == "2160p" and seen == [0, 2]
+    seg.setCurrentIndex(2)
+    assert seen == [0, 2]  # no signal without a change
+    seg.blockSignals(True)
+    seg.setCurrentIndex(1)
+    seg.blockSignals(False)
+    assert seen == [0, 2] and seg.currentIndex() == 1
+
+    # per-item enabled is its own flag, not affected by disabling the whole control
+    seg.model().item(2).setEnabled(False)
+    seg.setEnabled(False)
+    assert seg.model().item(1).isEnabled() and not seg.model().item(2).isEnabled()
+    seg.setEnabled(True)
+
+    seg._group.button(0).click()  # a user click selects and emits
+    assert seg.currentIndex() == 0 and seen[-1] == 0
