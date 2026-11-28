@@ -27,10 +27,19 @@ import java.util.concurrent.TimeUnit
  * after they return the caller may release such surfaces (encoder input, destroyed preview). Opening
  * the device and configuring the new session then continue asynchronously.
  *
+ * Failures of the current request (session configure failure, createCaptureSession or
+ * setRepeatingRequest throwing, device error) are reported through [onFailure]; a disconnect by
+ * another app is only logged.
+ *
  * Repeating request: TEMPLATE_RECORD to every target, AE target fps range [fps,fps] when offered
  * (else [chooseAeRange]), also passed as session parameters so the HAL can pick a sensor mode.
  */
-class CameraController(ctx: Context, private val log: (String) -> Unit = {}) {
+class CameraController(
+    ctx: Context,
+    private val log: (String) -> Unit = {},
+    /** The current session could not be set up (or the device failed). Runs on the camera thread. */
+    private val onFailure: (String) -> Unit = {},
+) {
     private val manager = ctx.getSystemService(CameraManager::class.java)
     private val thread = HandlerThread("phonecam-camera").apply { start() }
     private val handler = Handler(thread.looper)
@@ -126,8 +135,14 @@ class CameraController(ctx: Context, private val log: (String) -> Unit = {}) {
 
         override fun onError(dev: CameraDevice, error: Int) {
             log("camera ${dev.id} error $error")
+            val wasCurrent = device === dev
             lost(dev)
+            if (wasCurrent) fail("camera ${dev.id} error $error")
         }
+    }
+
+    private fun fail(why: String) {
+        try { onFailure(why) } catch (e: Exception) { log("camera onFailure threw: $e") }
     }
 
     private fun lost(dev: CameraDevice) {
@@ -150,12 +165,16 @@ class CameraController(ctx: Context, private val log: (String) -> Unit = {}) {
                             log("camera ${dev.id} streaming to ${w.targets.size} target(s) at ${w.fps} fps")
                         } catch (e: Exception) {
                             log("setRepeatingRequest failed: $e")
+                            fail("setRepeatingRequest failed: $e")
                         }
                     }
 
                     override fun onConfigureFailed(s: CameraCaptureSession) {
                         log("camera session configure failed for ${w.targets.size} target(s)")
-                        if (gen == sessionGen && device === dev) closeDevice()
+                        if (gen == sessionGen && device === dev) {
+                            closeDevice()
+                            fail("session configure failed (${w.targets.size} targets, ${w.fps} fps)")
+                        }
                     }
                 })
             cfg.sessionParameters = request
@@ -164,6 +183,7 @@ class CameraController(ctx: Context, private val log: (String) -> Unit = {}) {
             // The old session may still own the old surfaces: drop the device so it lets go of them.
             log("createCaptureSession failed: $e")
             if (device === dev) closeDevice()
+            fail("createCaptureSession failed: $e")
         }
     }
 

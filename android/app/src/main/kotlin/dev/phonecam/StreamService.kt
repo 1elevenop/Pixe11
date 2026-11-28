@@ -24,6 +24,7 @@ import dev.phonecam.camera.buildHello
 import dev.phonecam.camera.previewSize
 import dev.phonecam.camera.sizeCaps
 import dev.phonecam.media.CodecConfigAccumulator
+import dev.phonecam.media.ConfigFallback
 import dev.phonecam.media.StreamConfig
 import dev.phonecam.media.VideoEncoder
 import dev.phonecam.net.ServerListener
@@ -69,6 +70,7 @@ class StreamService : Service() {
     private var cameraId = "0"
     private var codecs = listOf("h264")
     private var preview: Surface? = null
+    private val fallback = ConfigFallback()
 
     @Volatile private var encoder: VideoEncoder? = null
     @Volatile private var hello = JSONObject()
@@ -90,7 +92,10 @@ class StreamService : Service() {
     }
 
     private val listener = object : ServerListener {
-        override fun onClientAuthed() = post("authed") { startStreaming() }
+        override fun onClientAuthed() = post("authed") {
+            fallback.newEpisode()   // a fresh client gets a fresh set of attempts
+            startStreaming()
+        }
         override fun onKeyframeNeeded() { encoder?.requestKeyframe() }
         override fun onClientGone() = post("gone") { stopStreaming() }
         override fun helloJson(): JSONObject = hello
@@ -112,7 +117,7 @@ class StreamService : Service() {
         super.onCreate()
         code = pairingCode(this)
         cameraManager = getSystemService(CameraManager::class.java)
-        camera = CameraController(this, ::log)
+        camera = CameraController(this, ::log) { why -> post("camera failure") { onStreamFailed("camera: $why", null) } }
         server = StreamServer(PORT, code, listener, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -198,25 +203,80 @@ class StreamService : Service() {
         main.post { refresh() }
     }
 
+    /**
+     * Starts the encoder + camera for [cfg]. If the encoder cannot be built or started, falls back
+     * per [fallback] (last good config, then defaults) and finally stays stopped. CONFIG is sent with
+     * the config that actually ends up running, before the camera draws the first frame.
+     */
     private fun startStreaming() {
         encoder?.let {   // a replacing client authed: it only needs a fresh keyframe
             it.requestKeyframe()
             return
         }
-        server.setConfig(cfg.toJson())   // CONFIG precedes the first VIDEO for every client
-        val acc = CodecConfigAccumulator()   // touched only on this encoder's output thread
-        val enc = try {
-            VideoEncoder(cfg, { key, pts, data, isConfig ->
-                if (isConfig) server.setCodecConfig(acc.add(data)) else server.sendVideo(key, pts, data)
-            }, ::log).also { it.start() }
-        } catch (e: Exception) {
-            log("encoder start failed for $cfg: $e")
-            return
+        var next: StreamConfig? = cfg
+        while (next != null) {
+            if (startWith(next)) return
+            next = fallback.failed(next)
+            if (next != null) log("reverting to $next")
         }
-        log("encoder ${enc.codecName} started for $cfg")
+        log("no stream config could start; staying stopped until the next client")
+    }
+
+    /** One attempt with [c]. True when the encoder is running and the camera was asked to feed it. */
+    private fun startWith(c: StreamConfig): Boolean {
+        val acc = CodecConfigAccumulator()   // touched only on this encoder's output thread
+        var confirmed = false                // likewise
+        val enc = try {
+            VideoEncoder(c, { key, pts, data, isConfig ->
+                if (isConfig) {
+                    server.setCodecConfig(acc.add(data))
+                } else {
+                    if (!confirmed) {
+                        confirmed = true
+                        post("confirm") { if (encoder?.cfg === c) fallback.succeeded(c) }
+                    }
+                    server.sendVideo(key, pts, data)
+                }
+            }, ::log, { e -> post("encoder fatal") { onStreamFailed("encoder error ${e.diagnosticInfo}", c) } })
+        } catch (e: Exception) {
+            log("encoder create failed for $c: $e")
+            return false
+        }
+        try {
+            enc.start()
+        } catch (e: Exception) {
+            log("encoder start failed for $c: $e")
+            enc.stop()   // release the codec, its surface and its thread
+            return false
+        }
+        log("encoder ${enc.codecName} started for $c")
+        cfg = c
+        // No input has reached the encoder yet (the camera is attached below), so CONFIG still
+        // precedes the first VIDEO, and it describes the config that is really running.
+        server.setConfig(c.toJson())
         encoder = enc
         applyCameraTargets()
         main.post { refresh() }
+        return true
+    }
+
+    /**
+     * Async runtime failure of the running stream (camera session, fatal codec error). [failed] is
+     * the config the failing encoder was started with, or null for "whatever is running now".
+     */
+    private fun onStreamFailed(why: String, failed: StreamConfig?) {
+        val enc = encoder ?: return               // not streaming (e.g. preview-only camera failure)
+        if (failed != null && enc.cfg !== failed) return   // stale report from an earlier encoder
+        log("stream failed for ${enc.cfg}: $why")
+        val next = fallback.failed(enc.cfg)
+        stopStreaming()
+        if (next == null) {
+            log("no fallback config left; staying stopped until the next client")
+            return
+        }
+        log("reverting to $next")
+        cfg = next
+        startStreaming()
     }
 
     private fun stopStreaming() {

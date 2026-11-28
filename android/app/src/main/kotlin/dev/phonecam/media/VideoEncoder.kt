@@ -28,6 +28,8 @@ class VideoEncoder(
     val cfg: StreamConfig,
     private val sink: (keyframe: Boolean, ptsUs: Long, data: ByteArray, isConfig: Boolean) -> Unit,
     private val log: (String) -> Unit = {},
+    /** Fatal (non-recoverable, non-transient) codec error, on the encoder thread. */
+    private val onFatal: (MediaCodec.CodecException) -> Unit = {},
 ) {
     private val thread = HandlerThread("phonecam-encoder").apply { start() }
     private val handler = Handler(thread.looper)
@@ -68,6 +70,9 @@ class VideoEncoder(
 
         override fun onError(mc: MediaCodec, e: MediaCodec.CodecException) {
             log("encoder error: ${e.diagnosticInfo} recoverable=${e.isRecoverable} transient=${e.isTransient}")
+            if (!e.isRecoverable && !e.isTransient) {
+                try { onFatal(e) } catch (t: Exception) { log("encoder onFatal threw: $t") }
+            }
         }
 
         override fun onOutputFormatChanged(mc: MediaCodec, format: MediaFormat) {
