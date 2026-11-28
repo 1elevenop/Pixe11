@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Android / Gradle
+.gradle/
+android/build/
+android/app/build/
+local.properties
+.idea/
+*.iml
+
+# Agent workspace
+.superpowers/

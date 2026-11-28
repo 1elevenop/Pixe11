@@ -1,0 +1,37 @@
+# PhoneCam wire protocol (version 1)
+
+Transport: TCP, port 4747. mDNS service type `_phonecam._tcp`.
+
+## Framing
+
+```
+type:u8 | len:u32 big-endian | payload (len bytes)
+```
+
+Maximum payload is 8 MiB (8388608 bytes). A receiver must treat an unknown type or a larger `len` as a protocol error and close the connection. JSON payloads are UTF-8, compact (`separators=(",", ":")`).
+
+## Message types
+
+| id | name | dir | payload |
+|---|---|---|---|
+| 1 | HELLO | phone to PC | JSON capabilities |
+| 2 | AUTH | PC to phone | JSON `{"code":"1234","client":"phonecam-pc","version":1}` |
+| 3 | AUTH_OK | phone to PC | empty |
+| 4 | AUTH_FAIL | phone to PC | JSON `{"reason":"bad_code"}`, then the phone closes the connection |
+| 5 | VIDEO | phone to PC | `flags:u8` (bit0 = keyframe), `pts_us:i64` BE, then Annex-B data. Keyframes always start with SPS/PPS (and VPS for hevc) |
+| 6 | AUDIO | phone to PC | `pts_us:i64` BE, then PCM (s16le, mono, 48 kHz, 10 ms chunks of 960 bytes) |
+| 7 | CONTROL | PC to phone | JSON `{"cmd":...}` |
+| 8 | STATUS | phone to PC | JSON `{"battery":int,"charging":bool,"temp_c":float,"fps":float,"bitrate_kbps":int}` once per second |
+| 9 | CONFIG | phone to PC | JSON `{"codec":"h264","width":1920,"height":1080,"fps":30,"bitrate_kbps":16000}`, sent before the first VIDEO and on every change |
+
+## Session order
+
+PC sends AUTH; the phone replies AUTH_OK, then HELLO, CONFIG, then VIDEO / AUDIO / STATUS. No media is sent before AUTH_OK. On a bad code the phone sends AUTH_FAIL and closes.
+
+## CONTROL commands
+
+`switch_camera{id}`, `zoom{ratio}`, `torch{on}`, `focus_point{x,y}` (0..1 normalized in the stream frame), `af_lock{on}`, `ae_lock{on}`, `exposure_comp{index}`, `wb{mode,kelvin?}` with mode one of `auto|daylight|cloudy|incandescent|fluorescent|manual`, `iso{value|null}`, `shutter{ns|null}`, `focus_distance{diopters|null}` (null = autofocus), `stabilization{on}`, `stream{width,height,fps,bitrate_kbps,codec}`, `mic{on}`, `keyframe{}`.
+
+## Golden vectors
+
+`protocol/vectors.json` is a list of `{"name","type","payload_hex","frame_hex"}` (lowercase hex, no separators). Both the Python and Kotlin implementations must produce `frame_hex` from `type` + `payload_hex` and parse it back.
