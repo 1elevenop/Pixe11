@@ -15,6 +15,7 @@ dependencies = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["vcam: opens the real OBS virtual camera driver (needs PHONECAM_VCAM_TEST=1)"]
 
 [dependency-groups]
 dev = [
