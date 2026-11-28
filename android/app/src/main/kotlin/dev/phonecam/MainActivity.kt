@@ -6,8 +6,11 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.view.SurfaceHolder
 import android.view.View
@@ -34,6 +37,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var codeView: TextView
     private lateinit var status: TextView
     private lateinit var dimOverlay: View
+    private lateinit var toggle: Button
+    private val main = Handler(Looper.getMainLooper())
+    private var pending = Pending.None
+    private val pendingTimeout = Runnable {   // e.g. a start that failed before the service came up
+        pending = Pending.None
+        render()
+    }
 
     private var service: StreamService? = null
     private var bound = false
@@ -74,11 +84,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         dimOverlay = findViewById(R.id.dimOverlay)
         preview.holder.addCallback(this)
 
-        findViewById<Button>(R.id.start).setOnClickListener { startStreamingService() }
-        findViewById<Button>(R.id.stop).setOnClickListener {
-            detach()
-            stopService(Intent(this, StreamService::class.java))
-        }
+        toggle = findViewById(R.id.toggle)
+        toggle.setOnClickListener { onToggle() }
         findViewById<Button>(R.id.dim).setOnClickListener { setDimmed(true) }
         dimOverlay.setOnClickListener { setDimmed(false) }
 
@@ -90,6 +97,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         super.onStart()
         bind()
         render()
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacks(pendingTimeout)
+        super.onDestroy()
     }
 
     override fun onStop() {
@@ -111,13 +123,38 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         bound = false
     }
 
-    private fun startStreamingService() {
+    /** The service's existence is the truth, not the last tap; [pending] only covers the gap. */
+    private fun onToggle() {
+        if (pending != Pending.None) return
+        if (service != null) {
+            setPending(Pending.Stopping)
+            detach()
+            stopService(Intent(this, StreamService::class.java))
+        } else if (startStreamingService()) {
+            setPending(Pending.Starting)
+        }
+    }
+
+    private fun setPending(p: Pending) {
+        pending = p
+        main.removeCallbacks(pendingTimeout)
+        if (p != Pending.None) main.postDelayed(pendingTimeout, PENDING_MS)
+        render()
+    }
+
+    private fun startStreamingService(): Boolean {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             Toast.makeText(this, "Camera permission is required", Toast.LENGTH_SHORT).show()
             requestMissingPermissions()
-            return
+            return false
         }
-        startForegroundService(Intent(this, StreamService::class.java))
+        return try {
+            startForegroundService(Intent(this, StreamService::class.java))
+            true
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not start: ${e.message}", Toast.LENGTH_SHORT).show()
+            false
+        }
     }
 
     private fun requestMissingPermissions() {
@@ -158,6 +195,21 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         status.text = s?.statusLine() ?: "Press Start to stream"
         codeView.text = s?.code ?: pairingCode(this)   // the service rotates it after many wrong codes
         previewHint.visibility = if (s == null) View.VISIBLE else View.GONE
+
+        val settled = settle(pending, running = s != null)
+        if (settled != pending) {
+            pending = settled
+            main.removeCallbacks(pendingTimeout)
+        }
+        val ui = toggleUi(running = s != null, pending = pending)
+        toggle.text = ui.label
+        toggle.setTextColor(ui.textColor)
+        toggle.backgroundTintList = ColorStateList.valueOf(ui.color)
+        toggle.isEnabled = ui.enabled
+    }
+
+    private companion object {
+        const val PENDING_MS = 4000L
     }
 
     private fun setDimmed(dim: Boolean) {
