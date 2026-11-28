@@ -1,6 +1,6 @@
 import pytest
 
-from tools.probe_phone import parse_stream_spec, timing_stats
+from tools.probe_phone import describe_cameras, parse_stream_spec, resolve_camera, timing_stats
 
 
 def test_parse_stream_spec_full():
@@ -47,3 +47,30 @@ def test_timing_stats_one_late_frame():
 
 def test_timing_stats_too_few_samples():
     assert timing_stats([(0, 0.0)]) is None
+
+
+HELLO = {"cameras": [
+    {"id": "0", "facing": "back", "sizes": [[1920, 1080, 30]],
+     "codec_sizes": {"h264": [[1920, 1080, 30]], "hevc": [[1920, 1080, 60], [3840, 2160, 30]]}},
+    {"id": "1", "facing": "front", "sizes": [[1280, 720, 30]]},
+]}
+
+
+def test_resolve_camera_matches_id_as_text_and_keeps_hello_value():
+    assert resolve_camera(HELLO, "1") == {"cmd": "switch_camera", "id": "1"}
+    assert resolve_camera({"cameras": [{"id": 3}]}, "3") == {"cmd": "switch_camera", "id": 3}
+
+
+def test_resolve_camera_unknown_lists_available():
+    with pytest.raises(ValueError, match="available: 0, 1"):
+        resolve_camera(HELLO, "9")
+    with pytest.raises(ValueError, match="none"):
+        resolve_camera(None, "0")
+
+
+def test_describe_cameras_shows_per_codec_sizes_and_falls_back_to_sizes():
+    lines = describe_cameras(HELLO)
+    assert lines[0] == ("camera id=0 facing=back  h264: 1920x1080@30; "
+                        "hevc: 1920x1080@60, 3840x2160@30")
+    assert lines[1] == "camera id=1 facing=front  any: 1280x720@30"
+    assert describe_cameras(None) == []

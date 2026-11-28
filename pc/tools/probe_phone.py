@@ -13,6 +13,9 @@ sends {"cmd":"mic","on":false} after 2 s and checks everything received afterwar
 measures only once the phone's CONFIG confirms it (FAIL when it is rejected), and restores the default
 1080p30 H.264 16 Mbit/s afterwards (the phone keeps its stream config across clients).
 
+--camera ID switches to that camera (sends switch_camera) before any --stream request; the camera
+ids and their per-codec sizes/max fps from HELLO are printed at start. The camera is not switched back.
+
 Timing: for every VIDEO packet the phone's pts_us is compared with the PC receive time. The spread of
 (receive - pts) around its minimum is the network/queueing jitter, and its trend over the run is
 queue growth (a link that cannot keep up grows without bound). This is NOT glass-to-glass latency:
@@ -55,6 +58,26 @@ def parse_stream_spec(spec: str) -> dict:
     w, h, fps, kbps, codec = m.groups()
     return {"cmd": "stream", "width": int(w), "height": int(h), "fps": int(fps),
             "bitrate_kbps": int(kbps), "codec": codec or "h264"}
+
+
+def describe_cameras(hello: dict | None) -> list[str]:
+    """One line per camera in a HELLO: id, facing and the `[w,h,maxFps]` sizes per codec."""
+    lines = []
+    for cam in (hello or {}).get("cameras", []):
+        per_codec = cam.get("codec_sizes") or {"any": cam.get("sizes", [])}
+        sizes = "; ".join(
+            f"{codec}: " + ", ".join(f"{w}x{h}@{fps}" for w, h, fps in caps) for codec, caps in per_codec.items())
+        lines.append(f"camera id={cam.get('id')} facing={cam.get('facing')}  {sizes}")
+    return lines
+
+
+def resolve_camera(hello: dict | None, wanted: str) -> dict:
+    """`switch_camera` CONTROL for the HELLO camera whose id (compared as text) is `wanted`."""
+    for cam in (hello or {}).get("cameras", []):
+        if str(cam.get("id")) == wanted:
+            return {"cmd": "switch_camera", "id": cam["id"]}
+    known = ", ".join(str(c.get("id")) for c in (hello or {}).get("cameras", [])) or "none"
+    raise ValueError(f"camera {wanted!r} not in HELLO (available: {known})")
 
 
 def _pct(sorted_vals: list[float], q: float) -> float:
@@ -246,6 +269,8 @@ def main() -> int:
     ap.add_argument("--save", metavar="PNG", help="save the first decoded frame as PNG")
     ap.add_argument("--stream", metavar="WxH@FPS:KBPS[:CODEC]", type=parse_stream_spec,
                     help="request this stream config first, measure it, then restore the default")
+    ap.add_argument("--camera", metavar="ID",
+                    help="switch to this camera id (see the 'camera id=' lines) before any --stream request")
     args = ap.parse_args()
     logging.basicConfig(level=logging.WARNING)
 
@@ -255,8 +280,23 @@ def main() -> int:
     deadline = time.monotonic() + 10.0
     while client.state != "streaming" and time.monotonic() < deadline:
         time.sleep(0.05)
-    if args.stream:
+    if args.camera is not None or args.stream:
         time.sleep(1.0)  # let the session's HELLO / CONFIG arrive first
+    for line in describe_cameras(probe.hello):
+        print(line)
+    if args.camera is not None:
+        try:
+            switch = resolve_camera(probe.hello, args.camera)
+        except ValueError as e:
+            print(e)
+            client.stop()
+            probe.finish_decoding()
+            print("FAIL")
+            return 1
+        print(f"switching camera: {switch}")
+        client.send_control(switch)
+        time.sleep(2.0)  # the camera and encoder restart; the new CONFIG follows
+    if args.stream:
         with probe.lock:
             probe.sent_at = time.monotonic()
             if probe.config and all(probe.config.get(k) == args.stream[k] for k in STREAM_KEYS):

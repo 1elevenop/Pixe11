@@ -78,10 +78,14 @@ restores 1080p30 H.264 16 Mbit/s). Format: `WxH@FPS:KBPS[:h264|hevc]`.
 
 | Check | Target | Result | How to run |
 |---|---|---|---|
-| 1080p60 at 20 Mbit/s | holds 60 fps | PENDING | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 20 --stream 1920x1080@60:20000` |
+| 1080p60 at 20 Mbit/s | holds 60 fps (fps within ~5% of target) | PENDING | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 20 --camera <id> --stream 1920x1080@60:20000[:hevc]` (see below) |
 | 2160p30 at 35 Mbit/s | holds 30 fps | PENDING | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 20 --stream 3840x2160@30:35000:hevc` |
 | HEVC 1080p30 decodes | decodes, stats show frames | PENDING | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 10 --stream 1920x1080@30:16000:hevc --save hevc.png` |
 | Delay at 1080p60 | under 150 ms | PENDING | Manual, see below |
+
+Reading the probe output: it prints the cameras from HELLO first (`camera id=... facing=... h264: 1920x1080@30; hevc: ...`, each size with its max fps), and at the end the measured VIDEO packets per second (`in 20.0s: N VIDEO packets (X/s)`). That X is the fps; the pass criterion is within about 5% of the requested fps (57 or more for 60, 28.5 or more for 30).
+
+1080p60 check: read the `camera id=` lines and pick a camera whose entry lists `1920x1080@60`; put its id in `--camera`. If only the `hevc` list offers 1080p60 (the phone's AVC encoder can be level 4.1, no 1080p60), add `:hevc` to the stream spec; otherwise leave it as h264. If no camera offers `1920x1080@60` in any codec, the result is "not supported on this phone", not a failure; the probe would otherwise end in "stream request NOT applied ... FAIL". The probe leaves the chosen camera selected afterwards (it only restores the stream config), so switch back with `--camera <id>` if needed.
 
 Notes on the table:
 
