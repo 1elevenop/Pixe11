@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 log = logging.getLogger(__name__)
 
 FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"  # logo PNGs (eyex1-icon, eyex1-mark)
 
 COLORS = {
     "bg": "#000000",
@@ -111,6 +112,7 @@ QLabel[role="title"] {{ font-size: {t["large"]}px; font-weight: 500; }}
 QLabel[role="secondary"] {{ color: {c["text_2"]}; }}
 QLabel[role="error"], QFrame[role="card"] QLabel[role="error"] {{ color: {c["danger"]}; }}
 QLabel[role="hint"] {{ color: {c["text_3"]}; }}
+QLabel[role="brand"] {{ font-size: {t["title"]}px; font-weight: 500; color: {c["text"]}; }}
 
 /* buttons */
 QPushButton {{

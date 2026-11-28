@@ -16,8 +16,10 @@
 
     <application
         android:allowBackup="false"
-        android:label="PhoneCam"
-        android:theme="@style/Theme.PhoneCam">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="EyeX1"
+        android:theme="@style/Theme.EyeX1">
 
         <activity
             android:name=".MainActivity"

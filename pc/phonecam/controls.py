@@ -161,7 +161,7 @@ class ControlPanel(QWidget):
     # -- construction ---------------------------------------------------
 
     def _build_stream(self) -> Card:
-        box = Card(2, "Stream")
+        box = Card(3, "Stream")
         form = _form(box)
         self.camera_combo = QComboBox()
         self.camera_combo.currentIndexChanged.connect(self._on_camera_selected)
@@ -194,7 +194,7 @@ class ControlPanel(QWidget):
         return box
 
     def _build_camera(self) -> Card:
-        box = Card(3, "Camera")
+        box = Card(4, "Camera")
         form = _form(box)
         self.zoom = SliderRow()
         self.zoom.changed.connect(lambda r: self._send({"cmd": "zoom", "ratio": r}))
@@ -243,7 +243,7 @@ class ControlPanel(QWidget):
         return box
 
     def _build_output(self) -> Card:
-        box = Card(4, "Output")
+        box = Card(5, "Output")
         form = _form(box)
         self.mirror_check = QCheckBox("Mirror")
         self.flip_check = QCheckBox("Flip")
@@ -266,7 +266,7 @@ class ControlPanel(QWidget):
         return box
 
     def _build_lut(self) -> Card:
-        box = Card(5, "LUT")
+        box = Card(6, "LUT")
         form = _form(box)
         self.lut_name_label = QLabel()
         self.lut_name_label.setWordWrap(True)

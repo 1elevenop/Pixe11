@@ -523,3 +523,43 @@ def test_clearing_the_lut_removes_the_loaded_message(qapp, settings, tmp_path):
         assert win.message_label.text() == "Virtual camera unavailable: x"
     finally:
         win.close()
+
+
+def test_image_source_and_vcam_switch(qapp, settings, tmp_path):
+    from test_pipeline import write_png
+
+    img = tmp_path / "away.png"
+    write_png(img, np.full((360, 640, 3), 200, np.uint8))
+    opener = Opener()
+    win, _ = make_window(settings, opener=opener)
+    try:
+        assert win.connect_button.text() == "Connect"
+        win.source_seg.setCurrentIndex(win.source_seg.findData("image"))
+        assert (win.connect_button.text(), win.disconnect_button.text()) == ("Start", "Stop")
+        win._connect()
+        assert win.message_label.text() == "Choose an image first."
+        win.set_image(str(img))
+        assert win.image_label.text() == "away.png"
+        win._connect()
+        assert pump(qapp, lambda: opener.frame_count() >= 3 and win.state_label.text() == "Streaming", 5)
+        assert pump(qapp, lambda: win.decode_label.text() == "Image", 3)
+        assert win.vcam_button.text() == "Stop virtual camera"
+        win.vcam_button.click()
+        assert win.vcam_button.text() == "Start virtual camera"
+        assert pump(qapp, lambda: win.vcam_label.text() == "Virtual camera: off", 3)
+        n = opener.frame_count()
+        assert pump(qapp, lambda: win.preview.has_frame(), 2)  # preview keeps running
+        assert opener.frame_count() <= n + 1
+        win.disconnect_button.click()
+        assert win.state_label.text() == "Disconnected" or pump(qapp, lambda: win.state_label.text() == "Disconnected", 2)
+    finally:
+        win.close()
+    assert settings.value("source/mode") == "image"
+    assert settings.value("vcam/enabled", type=bool) is False
+
+    win, _ = make_window(settings)  # remembered
+    try:
+        assert win.source_mode() == "image" and win.vcam_button.text() == "Start virtual camera"
+        assert not win._pipeline.vcam_enabled
+    finally:
+        win.close()

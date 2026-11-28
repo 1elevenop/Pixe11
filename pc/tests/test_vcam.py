@@ -53,9 +53,6 @@ def test_output_reopens_on_size_change():
     assert op.cams[0].closed == 1
     assert len(op.cams[0].frames) == 2
     assert out.device == "Fake Cam"
-    assert op.cams[0].kw["backend"] == "obs"
-    import pyvirtualcam
-    assert op.cams[0].kw["fmt"] == pyvirtualcam.PixelFormat.NV12
 
 
 def test_reopens_on_fps_change():
@@ -133,13 +130,50 @@ def test_close_is_idempotent():
     assert out.device is None
 
 
+def test_size_is_cropped_to_a_multiple_of_four():
+    op = Opener()
+    out = VirtualCamOutput(opener=op)
+    f = np.arange(642 * 362 * 3 // 2, dtype=np.uint32).astype(np.uint8).reshape(362 * 3 // 2, 642)
+    out.send(f, 642, 362, 30)
+    assert op.cams[0].size == (640, 360)
+    sent = op.cams[0].frames[0]
+    assert sent.shape == (540, 640)
+    assert (sent[:360] == f[:360, :640]).all() and (sent[360:] == f[362:542, :640]).all()
+
+
 @pytest.mark.vcam
 @pytest.mark.skipif(os.environ.get("PHONECAM_VCAM_TEST") != "1",
-                    reason="set PHONECAM_VCAM_TEST=1 to open the real OBS virtual camera")
-def test_real_obs_vcam_opens():
+                    reason="set PHONECAM_VCAM_TEST=1 to open the real EyeX1 camera")
+def test_real_eyex1_camera_shows_frames_upright_in_colour():
+    import av
+
+    from phonecam.lut import rgb_to_nv12
+
+    rgb = np.zeros((480, 640, 3), np.float32)
+    rgb[:240, :, 0] = 1.0  # top half red
     out = VirtualCamOutput()
+    import threading
+    stop = threading.Event()
+
+    def pump():
+        while not stop.is_set():
+            out.send(rgb_to_nv12(rgb), 640, 480, 30)
+
+    t = threading.Thread(target=pump, daemon=True)
+    t.start()
     try:
-        out.send(frame(1280, 720), 1280, 720, 30)
-        assert out.device
+        c = av.open("video=EyeX1", format="dshow")
+        try:
+            for i, f in enumerate(c.decode(video=0)):
+                if i == 5:
+                    img = f.to_ndarray(format="rgb24")
+                    break
+        finally:
+            c.close()
+        assert out.device == "EyeX1"
+        assert img[60, 320, 0] > 200 and img[60, 320, 2] < 60  # top is red
+        assert img[420, 320].max() < 60  # bottom is black
     finally:
+        stop.set()
+        t.join()
         out.close()

@@ -17,3 +17,9 @@ local.properties
 
 # Agent workspace
 .superpowers/
+
+# EyeX1 camera driver build output
+pc/native/eyex1-cam/x64/
+pc/native/eyex1-cam/src/**/x64/
+pc/native/eyex1-cam/dist/
+pc/vcam/

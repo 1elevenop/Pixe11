@@ -1,16 +1,14 @@
-# PyInstaller spec: `uv run pyinstaller phonecam.spec` -> dist/PhoneCam/PhoneCam.exe
+# PyInstaller spec: `uv run pyinstaller phonecam.spec` -> dist/EyeX1/EyeX1.exe
 #
 # One-folder build (starts faster than one-file, which unpacks ~150 MB to %TEMP% on every launch),
-# windowed (no console; logs go to %LOCALAPPDATA%/PhoneCam/phonecam.log). Ship the whole
-# dist/PhoneCam folder.
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+# windowed (no console; logs go to %LOCALAPPDATA%/EyeX1/eyex1.log). Ship the whole
+# dist/EyeX1 folder. The EyeX1 camera driver is installed separately (tools/install_vcam.ps1).
+from PyInstaller.utils.hooks import collect_submodules
 
-hiddenimports = (
-    collect_submodules("zeroconf")      # Cython modules imported from compiled code
-    + collect_submodules("pyvirtualcam")  # _native_windows_obs is imported inside a function
-)
-binaries = collect_dynamic_libs("pyvirtualcam")
-datas = collect_data_files("pyvirtualcam") + [("phonecam/fonts", "phonecam/fonts")]  # Geist TTFs + OFL licence
+hiddenimports = collect_submodules("zeroconf")  # Cython modules imported from compiled code
+binaries = []
+datas = [("phonecam/fonts", "phonecam/fonts"),   # Geist TTFs + OFL licence
+         ("phonecam/assets", "phonecam/assets")]  # EyeX1 logo
 
 a = Analysis(
     ["phonecam_launcher.py"],
@@ -28,8 +26,9 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="PhoneCam",
+    name="EyeX1",
+    icon="phonecam/assets/eyex1.ico",
     console=False,
     upx=False,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="PhoneCam", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="EyeX1", upx=False)

@@ -1,9 +1,9 @@
-"""Entry point: `uv run python -m phonecam` (or the packaged PhoneCam.exe).
+"""Entry point: `uv run python -m phonecam` (or the packaged EyeX1.exe).
 
 Options (all optional):
   --connect HOST[:PORT] --code 1234   connect on start (e.g. from a desktop shortcut)
   --settings FILE.ini                 keep settings in an INI file instead of the registry
-  --log FILE                          log file (default: %LOCALAPPDATA%/PhoneCam/phonecam.log when
+  --log FILE                          log file (default: %LOCALAPPDATA%/EyeX1/eyex1.log when
                                       there is no console, as in the packaged windowed exe)
 """
 import argparse
@@ -24,7 +24,7 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 def parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     """Our options and the remaining (Qt) arguments."""
-    ap = argparse.ArgumentParser(prog="PhoneCam", add_help=False)
+    ap = argparse.ArgumentParser(prog="EyeX1", add_help=False)
     ap.add_argument("--connect", metavar="HOST[:PORT]")
     ap.add_argument("--code")
     ap.add_argument("--settings", metavar="FILE")
@@ -33,7 +33,7 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
 
 
 def default_log_path() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "PhoneCam" / "phonecam.log"
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "EyeX1" / "eyex1.log"
 
 
 def setup_logging(log_file: str | None) -> None:
@@ -55,7 +55,7 @@ def main() -> int:
     setup_logging(args.log)
     app = QApplication([sys.argv[0], *qt_argv])
     app.setOrganizationName("PhoneCam")
-    app.setApplicationName("PhoneCam")
+    app.setApplicationName("EyeX1")  # settings stay under PhoneCam (QSettings in ui.py), so nothing is lost
     theme.apply(app)
     settings = QSettings(args.settings, QSettings.Format.IniFormat) if args.settings else None
     window = MainWindow(settings=settings)

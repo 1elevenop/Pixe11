@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- EyeX1 mark (branding/eyex1-mark.svg, cropped to the drawing): lids crossing into an X at each
+     corner, a red 1 as the pupil. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="80dp"
+    android:height="40dp"
+    android:viewportWidth="808"
+    android:viewportHeight="404">
+    <group android:translateX="-108" android:translateY="-310">
+        <path
+            android:pathData="M130,640C330,230 694,230 894,640M130,384C330,794 694,794 894,384"
+            android:strokeColor="@color/epoch_text"
+            android:strokeWidth="44"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M466,446L516,400L516,624"
+            android:strokeColor="@color/epoch_accent"
+            android:strokeWidth="44"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

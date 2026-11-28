@@ -1,5 +1,5 @@
-"""PhoneCam desktop window: phone list and connection (left), preview (centre),
-camera controls (right, see controls.py) and a status bar.
+"""EyeX1 desktop window: logo, source (phone / webcam / image) and the virtual camera switch
+(left), preview (centre), camera controls (right, see controls.py) and a status bar.
 
 Pipeline and discovery callbacks arrive on worker threads; `_Bridge` re-emits them as Qt
 signals so every widget update happens on the GUI thread.
@@ -12,8 +12,18 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, QSettings, Qt, Signal
-from PySide6.QtGui import QCloseEvent, QImage, QMouseEvent, QPainter, QPaintEvent, QRegularExpressionValidator
+from PySide6.QtGui import (
+    QCloseEvent,
+    QIcon,
+    QImage,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPixmap,
+    QRegularExpressionValidator,
+)
 from PySide6.QtWidgets import (
+    QComboBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -25,6 +35,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -33,12 +44,16 @@ from .controls import ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
 from .lut import CubeError, Nv12Lut, load_cube
 from .pipeline import Pipeline, preview_to_stream
-from .theme import mono, qcolor, set_props
-from .widgets import Card
+from .sources import ImageSource, WebcamSource, list_webcams
+from .theme import ASSETS_DIR, mono, qcolor, set_props
+from .widgets import Card, Segmented
 
 log = logging.getLogger("phonecam.ui")
 
+APP_NAME = "EyeX1"
 DEFAULT_PORT = 4747
+SOURCES = [("phone", "Phone"), ("webcam", "Webcam"), ("image", "Image")]
+IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)"
 STATE_TEXT = {
     "connecting": "Connecting...",
     "streaming": "Streaming",
@@ -46,9 +61,12 @@ STATE_TEXT = {
     "auth_failed": "Wrong code - check the code shown on the phone",
     "rate_limited": "Too many wrong codes - pairing is locked on the phone for now",
     "stopped": "Disconnected",
+    "source_failed": "Stopped",
 }
 
 _AUTH_FAILURES = ("auth_failed", "rate_limited")
+_GAVE_UP = (*_AUTH_FAILURES, "source_failed")  # the source ended by itself: free everything
+
 
 
 def parse_address(text: str) -> tuple[str, int] | None:
@@ -153,7 +171,8 @@ class MainWindow(QMainWindow):
     def __init__(self, pipeline: Pipeline | None = None, browser_factory=PhoneBrowser,
                  settings: QSettings | None = None):
         super().__init__()
-        self.setWindowTitle("PhoneCam")
+        self.setWindowTitle(APP_NAME)
+        self.setWindowIcon(QIcon(str(ASSETS_DIR / "eyex1-icon.png")))
         self.resize(1500, 820)
         self._pipeline = pipeline if pipeline is not None else Pipeline()
         self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
@@ -209,6 +228,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self._build_status_bar()
         self._update_buttons()
+        self.set_vcam_enabled(self._settings.value("vcam/enabled", True, type=bool))
         lut_path = self._settings.value("output/lut_path", "", type=str)
         if lut_path:
             self.load_lut(lut_path)
@@ -219,11 +239,72 @@ class MainWindow(QMainWindow):
     # -- construction ---------------------------------------------------
 
     def _build_left(self) -> QWidget:
-        box = Card(1, "Connection")
-        box.setFixedWidth(280)
+        wrap = QWidget()
+        wrap.setFixedWidth(280)
+        outer = QVBoxLayout(wrap)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(16)
+        outer.addLayout(self._build_brand())
+        outer.addWidget(self._build_source())
+        outer.addWidget(self._build_vcam())
+        outer.addStretch(1)
+        return wrap
+
+    def _build_brand(self) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setContentsMargins(8, 0, 0, 0)
+        row.setSpacing(10)
+        self.logo_label = QLabel()
+        pix = QPixmap(str(ASSETS_DIR / "eyex1-mark.png"))
+        if not pix.isNull():
+            pix = pix.scaledToHeight(56, Qt.TransformationMode.SmoothTransformation)
+            pix.setDevicePixelRatio(2.0)  # 28 px tall, sharp on HiDPI screens
+        self.logo_label.setPixmap(pix)
+        row.addWidget(self.logo_label)
+        row.addWidget(set_props(QLabel(APP_NAME), role="brand"))
+        row.addStretch(1)
+        return row
+
+    def _build_source(self) -> Card:
+        box = Card(1, "Source")
         lay = box.body
+        self.source_seg = Segmented()
+        for key, label in SOURCES:
+            self.source_seg.addItem(label, key)
+        lay.addWidget(self.source_seg)
+        self.source_pages = QStackedWidget()
+        self.source_pages.addWidget(self._build_phone_page())
+        self.source_pages.addWidget(self._build_webcam_page())
+        self.source_pages.addWidget(self._build_image_page())
+        lay.addWidget(self.source_pages)
+        saved = self._settings.value("source/mode", "phone", type=str)
+        self.source_seg.setCurrentIndex(max(0, self.source_seg.findData(saved)))
+        self.source_pages.setCurrentIndex(self.source_seg.currentIndex())
+        self.source_seg.currentIndexChanged.connect(self._on_source_mode)
+        buttons = QHBoxLayout()
+        self.connect_button = set_props(QPushButton(), role="primary")
+        self.connect_button.clicked.connect(self._connect)
+        self.disconnect_button = QPushButton()
+        self.disconnect_button.clicked.connect(self._disconnect)
+        buttons.addWidget(self.connect_button)
+        buttons.addWidget(self.disconnect_button)
+        lay.addLayout(buttons)
+        self.state_label = set_props(QLabel(STATE_TEXT["stopped"]), role="secondary")
+        self.state_label.setWordWrap(True)
+        self.message_label = set_props(QLabel(), role="error")
+        self.message_label.setWordWrap(True)
+        lay.addWidget(self.state_label)
+        lay.addWidget(self.message_label)
+        self._label_buttons()
+        return box
+
+    def _build_phone_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(set_props(QLabel("Found on this network"), role="secondary"))
         self.phone_list = mono(QListWidget())
+        self.phone_list.setMinimumHeight(120)
         self.phone_list.itemClicked.connect(self._on_phone_clicked)
         self.phone_list.itemDoubleClicked.connect(lambda item: (self._on_phone_clicked(item), self._connect()))
         lay.addWidget(self.phone_list, 1)
@@ -238,27 +319,50 @@ class MainWindow(QMainWindow):
         form.addRow("Address", self.address_edit)
         form.addRow("Code", self.code_edit)
         lay.addLayout(form)
-        buttons = QHBoxLayout()
-        self.connect_button = set_props(QPushButton("Connect"), role="primary")
-        self.connect_button.clicked.connect(self._connect)
-        self.disconnect_button = QPushButton("Disconnect")
-        self.disconnect_button.clicked.connect(self._disconnect)
-        buttons.addWidget(self.connect_button)
-        buttons.addWidget(self.disconnect_button)
-        lay.addLayout(buttons)
-        self.state_label = set_props(QLabel(STATE_TEXT["stopped"]), role="secondary")
-        self.state_label.setWordWrap(True)
-        self.message_label = set_props(QLabel(), role="error")
-        self.message_label.setWordWrap(True)
-        lay.addWidget(self.state_label)
-        lay.addWidget(self.message_label)
-        lay.addStretch(0)
-        wrap = QWidget()
-        outer = QVBoxLayout(wrap)
-        outer.setContentsMargins(0, 8, 0, 0)
-        outer.addWidget(box)
-        outer.addStretch(1)
-        return wrap
+        return page
+
+    def _build_webcam_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        hint = set_props(QLabel("A camera on this PC, through the LUT and output settings"), role="secondary")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.webcam_combo = QComboBox()
+        lay.addWidget(self.webcam_combo)
+        refresh = QPushButton("Refresh list")
+        refresh.clicked.connect(self._refresh_webcams)
+        lay.addWidget(refresh)
+        lay.addStretch(1)
+        self._refresh_webcams()
+        return page
+
+    def _build_image_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        hint = set_props(QLabel("A still image as the camera picture (no phone needed)"), role="secondary")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.image_label = mono(QLabel())
+        self.image_label.setWordWrap(True)
+        lay.addWidget(self.image_label)
+        choose = QPushButton("Choose image...")
+        choose.clicked.connect(self._choose_image)
+        lay.addWidget(choose)
+        lay.addStretch(1)
+        self._show_image_name()
+        return page
+
+    def _build_vcam(self) -> Card:
+        box = Card(2, "Virtual camera")
+        hint = set_props(QLabel(f"Shows as “{APP_NAME}” in Zoom, Meet, Teams and OBS"), role="secondary")
+        hint.setWordWrap(True)
+        box.add(hint)
+        self.vcam_button = QPushButton()
+        self.vcam_button.clicked.connect(lambda: self.set_vcam_enabled(not self._pipeline.vcam_enabled))
+        box.add(self.vcam_button)
+        return box
 
     def _build_status_bar(self) -> None:
         bar = self.statusBar()
@@ -282,12 +386,80 @@ class MainWindow(QMainWindow):
     # -- connection -------------------------------------------------------
 
     def connect_to(self, address: str, code: str) -> None:
-        """Fill in address and code and connect, as if typed and Connect clicked."""
+        """Fill in address and code and connect to the phone, as if typed and Connect clicked."""
+        self.source_seg.setCurrentIndex(self.source_seg.findData("phone"))
         self.address_edit.setText(address)
         self.code_edit.setText(code)
         self._connect()
 
+    def source_mode(self) -> str:
+        return self.source_seg.currentData()
+
+    def _on_source_mode(self, index: int) -> None:
+        self.source_pages.setCurrentIndex(index)
+        self._settings.setValue("source/mode", self.source_mode())
+        if self._connected:
+            self._disconnect()  # one source at a time
+        self.message_label.clear()
+        self._label_buttons()
+
+    def _label_buttons(self) -> None:
+        phone = self.source_mode() == "phone"
+        self.connect_button.setText("Connect" if phone else "Start")
+        self.disconnect_button.setText("Disconnect" if phone else "Stop")
+
+    def _refresh_webcams(self) -> None:
+        current = self.webcam_combo.currentText() or self._settings.value("source/webcam", "", type=str)
+        self.webcam_combo.clear()
+        names = list_webcams()
+        self.webcam_combo.addItems(names)
+        if current in names:
+            self.webcam_combo.setCurrentText(current)
+        self.webcam_combo.setPlaceholderText("No camera found" if not names else "")
+
+    def _choose_image(self) -> None:
+        start = str(Path(self._settings.value("source/image", "", type=str)).parent)
+        path, _ = QFileDialog.getOpenFileName(self, "Choose image", start, IMAGE_FILTER)
+        if path:
+            self.set_image(path)
+
+    def set_image(self, path: str) -> None:
+        """Use `path` as the image source (and restart it if the image source is running)."""
+        self._settings.setValue("source/image", path)
+        self._show_image_name()
+        if self._connected and self.source_mode() == "image":
+            self._connect()
+
+    def _show_image_name(self) -> None:
+        path = self._settings.value("source/image", "", type=str)
+        self.image_label.setText(Path(path).name if path else "No image chosen")
+
+    def set_vcam_enabled(self, on: bool) -> None:
+        """The virtual camera switch: off closes the EyeX1 camera (the preview keeps running)."""
+        self._pipeline.set_vcam_enabled(on)
+        self._settings.setValue("vcam/enabled", bool(on))
+        self.vcam_button.setText("Stop virtual camera" if on else "Start virtual camera")
+        set_props(self.vcam_button, role="" if on else "primary")
+        if not on:
+            self.vcam_label.setText("Virtual camera: off")
+
     def _connect(self) -> None:
+        mode = self.source_mode()
+        if mode == "webcam":
+            device = self.webcam_combo.currentText()
+            if not device:
+                self._on_message("No camera on this PC was found (press Refresh list).")
+                return
+            self._settings.setValue("source/webcam", device)
+            self._start_local(WebcamSource(device))
+            return
+        if mode == "image":
+            path = self._settings.value("source/image", "", type=str)
+            if not path:
+                self._on_message("Choose an image first.")
+                return
+            self._start_local(ImageSource(path))
+            return
         addr = parse_address(self.address_edit.text())
         code = self.code_edit.text().strip()
         if addr is None:
@@ -304,6 +476,15 @@ class MainWindow(QMainWindow):
         self._update_buttons()
         log.info("connecting to %s:%d", host, port)
         self._pipeline.connect(host, port, code)
+
+    def _start_local(self, source) -> None:
+        self.message_label.clear()
+        self.controls.set_hello(None)  # the phone's controls do not apply
+        self._connected = True
+        self._update_buttons()
+        self.state_label.setText(f"Starting {source.name}...")
+        log.info("starting source %s", source.name)
+        self._pipeline.start_source(source)
 
     def _disconnect(self) -> None:
         self._connected = False
@@ -330,7 +511,11 @@ class MainWindow(QMainWindow):
             return  # queued before Disconnect; would show stale data
         self.fps_label.setText(f"{s.get('fps', 0):.1f} fps")
         self.mbps_label.setText(f"{s.get('mbps', 0):.1f} Mbit/s")
-        self.decode_label.setText("HW decode" if s.get("hw") else "SW decode")
+        if "source" in s:
+            self.mbps_label.setText("")
+            self.decode_label.setText(s["source"])
+        else:
+            self.decode_label.setText("HW decode" if s.get("hw") else "SW decode")
         if "battery" in s:
             self.battery_label.setText(f"Battery {s['battery']}%" + (" (charging)" if s.get("charging") else ""))
         if "temp_c" in s:
@@ -355,12 +540,12 @@ class MainWindow(QMainWindow):
 
     def _on_state(self, state: str) -> None:
         log.info("connection state: %s", state)
-        if not (state == "stopped" and self._last_state in _AUTH_FAILURES):
+        if not (state == "stopped" and self._last_state in _GAVE_UP):
             self.state_label.setText(STATE_TEXT.get(state, state))
         self._last_state = state
-        if state in _AUTH_FAILURES:
-            self._disconnect()  # the client gave up; free the decode thread and devices
-        if state in ("stopped", *_AUTH_FAILURES):
+        if state in _GAVE_UP:
+            self._disconnect()  # the source gave up; free the worker threads and devices
+        if state in ("stopped", *_GAVE_UP):
             self.controls.set_hello(None)
             self.preview.clear()
             self._reset_stats()

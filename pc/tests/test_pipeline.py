@@ -462,3 +462,80 @@ def test_lut_applies_to_vcam_output_and_can_be_turned_off(fake_phone, make_pipel
     n = opener.frame_count()
     assert wait_for(lambda: opener.frame_count() >= n + 3, 3.0)
     assert np.median(diff(opener.cams[0].frames[-1], plain)) <= 2
+
+
+def write_png(path, rgb):
+    import av
+
+    c = av.open(str(path), "w", format="image2")
+    s = c.add_stream("png")
+    s.width, s.height, s.pix_fmt = rgb.shape[1], rgb.shape[0], "rgb24"
+    c.mux(s.encode(av.VideoFrame.from_ndarray(rgb, format="rgb24")))
+    c.mux(s.encode())
+    c.close()
+
+
+def test_image_source_streams_to_vcam_fitted_and_transformed(tmp_path):
+    from phonecam.sources import ImageSource
+
+    rgb = np.zeros((600, 802, 3), np.uint8)
+    rgb[:300] = (255, 255, 255)  # top half white
+    path = tmp_path / "card.png"
+    write_png(path, rgb)
+    opener = Opener()
+    p = Pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    states = []
+    p.on_state = states.append
+    p.set_transform(False, True, 0)  # flip: the white half ends up at the bottom
+    try:
+        p.start_source(ImageSource(str(path)))
+        assert wait_for(lambda: opener.frame_count() >= 3, 3.0)
+        cam = opener.cams[0]
+        assert cam.size == (800, 600)  # 802 cropped to a multiple of 4
+        y = cam.frames[-1][:600]
+        assert y[:300].mean() < 40 and y[300:].mean() > 200
+        assert "streaming" in states
+    finally:
+        p.disconnect()
+    assert states[-1] == "stopped"
+
+
+def test_bad_image_reports_source_failed(tmp_path):
+    from phonecam.sources import ImageSource
+
+    bad = tmp_path / "not-an-image.png"
+    bad.write_bytes(b"nope")
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    states, messages = [], []
+    p.on_state, p.on_message = states.append, messages.append
+    try:
+        p.start_source(ImageSource(str(bad)))
+        assert wait_for(lambda: "source_failed" in states, 3.0)
+        assert "cannot open image not-an-image.png" in messages[-1]
+    finally:
+        p.disconnect()
+
+
+def test_vcam_switch_stops_sending_and_reports_off(tmp_path):
+    from phonecam.sources import ImageSource
+
+    path = tmp_path / "card.png"
+    write_png(path, np.full((360, 640, 3), 128, np.uint8))
+    opener = Opener()
+    p = Pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    stats = []
+    p.on_stats = stats.append
+    try:
+        p.set_vcam_enabled(False)
+        p.start_source(ImageSource(str(path)))
+        assert wait_for(lambda: stats, 3.0)
+        assert opener.frame_count() == 0 and stats[-1]["vcam"] == "off"
+        assert stats[-1]["source"] == "Image"
+        p.set_vcam_enabled(True)
+        assert wait_for(lambda: opener.frame_count() >= 2, 3.0)
+        p.set_vcam_enabled(False)
+        n = opener.frame_count()
+        time.sleep(0.3)
+        assert opener.frame_count() <= n + 1
+    finally:
+        p.disconnect()

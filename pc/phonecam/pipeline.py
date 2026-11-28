@@ -1,10 +1,14 @@
-"""Pipeline: phone stream -> decoder -> transform -> virtual camera, plus preview, audio and stats.
+"""Pipeline: video source -> transform -> LUT -> virtual camera, plus preview, audio and stats.
+
+The source is the phone (decoded stream, with its mic) or a local source from sources.py (an
+image or a PC webcam, no audio). Only one runs at a time.
 
 Threads:
 - the PhoneClient reader thread calls the ClientListener methods below. It only enqueues
   video packets / CONFIG markers into a bounded queue and pushes audio straight to AudioOut.
 - one decode thread: decode -> nv12_transform -> vcam.send -> preview, and emits stats
   once per second.
+- for a local source, one source thread instead of the client and decode threads.
 
 The `on_*` callbacks are plain attributes, called from those worker threads; a UI must
 marshal them to its own thread. No Qt dependency here.
@@ -25,6 +29,7 @@ from .decoder import Decoder
 from .lut import NV12Tables
 from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
+from .sources import SourceError
 from .transform import effective_transform, nv12_transform, status_rotation
 from .vcam import VirtualCamOutput, VirtualCamUnavailable
 
@@ -84,6 +89,8 @@ class Pipeline:
         self._auto_rotate = True
         self._phone_rotation = 0  # STATUS "rotation": what makes the phone's image upright
         self._lut: NV12Tables | None = None  # colour LUT applied after the transform (None = off)
+        self._vcam_enabled = True  # the user's "Start/Stop virtual camera"
+        self._source = None  # the running local source (sources.py), if any
 
         # queue shared by the reader thread (producer) and the decode thread (consumer)
         self._cond = threading.Condition()
@@ -120,6 +127,7 @@ class Pipeline:
     def disconnect(self) -> None:
         """Stop the client, the decode thread and audio, and close the virtual camera.
         Idempotent."""
+        had_source = self._source is not None
         client, self._client = self._client, None
         if client is not None:
             client.stop()
@@ -130,10 +138,37 @@ class Pipeline:
                 self._cond.notify_all()
             thread.join(timeout=5.0)
             if thread.is_alive():
-                log.warning("decode thread did not stop within 5 s")
+                log.warning("worker thread did not stop within 5 s")
             self._audio.stop()
             self._audio_ok = False
             self._vcam.close()
+        if had_source:
+            self._source = None
+            self._call(self.on_state, "stopped")
+
+    def start_source(self, source) -> None:
+        """Stream a local source (sources.ImageSource / WebcamSource) instead of the phone.
+        States: "streaming" once the first frame is out, "source_failed" if it cannot open or
+        stops delivering (with a message), "stopped" on disconnect()."""
+        self.disconnect()
+        self._status = {}
+        self._phone_rotation = 0
+        self._source = source
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._source_loop, args=(source,), name="phonecam-source",
+                                        daemon=True)
+        self._thread.start()
+
+    def set_vcam_enabled(self, on: bool) -> None:
+        """Off: nothing is sent to the virtual camera and it is closed (apps see it go away);
+        the preview keeps running."""
+        self._vcam_enabled = bool(on)
+        if not on:
+            self._vcam.close()
+
+    @property
+    def vcam_enabled(self) -> bool:
+        return self._vcam_enabled
 
     def send_control(self, cmd: dict) -> bool:
         client = self._client
@@ -243,6 +278,58 @@ class Pipeline:
                 self._emit_stats(frames / elapsed, rx * 8 / elapsed / 1e6, decoder.hw, last_vcam_error)
                 frames, window_start = 0, now
 
+    def _source_loop(self, source) -> None:
+        try:
+            fps = source.open()
+        except SourceError as e:
+            self._message(str(e))
+            self._call(self.on_state, "source_failed")
+            return
+        except Exception as e:  # a bug or an unexpected driver error: still report it
+            log.exception("source open failed")
+            self._message(f"{source.name}: {e}")
+            self._call(self.on_state, "source_failed")
+            return
+        try:
+            self._run_source(source, fps)
+        finally:
+            source.close()
+
+    def _run_source(self, source, fps: int) -> None:
+        interval = 1.0 / max(1, fps)
+        frames, window_start, next_preview, next_frame = 0, time.monotonic(), 0.0, time.monotonic()
+        last_vcam_error = ""
+        started = False
+        while not self._stop.is_set():
+            try:
+                frame = source.read()
+            except SourceError as e:
+                self._message(str(e))
+                self._call(self.on_state, "source_failed")
+                return
+            if frame.format.name != "nv12" or frame.width % 2 or frame.height % 2:
+                frame = frame.reformat(width=frame.width // 2 * 2, height=frame.height // 2 * 2, format="nv12")
+            try:
+                out = self._transformed(frame)
+                last_vcam_error = self._send_vcam(out, fps, last_vcam_error)
+                now = time.monotonic()
+                if now >= next_preview:
+                    next_preview = max(next_preview + 1.0 / PREVIEW_FPS, now - 0.5 / PREVIEW_FPS)
+                    self._preview(frame, out)
+            except Exception:
+                log.exception("error processing a %s frame", source.name)
+            if not started:
+                started = True
+                self._call(self.on_state, "streaming")
+            frames += 1
+            now = time.monotonic()
+            if now - window_start >= STATS_PERIOD:
+                self._emit_stats(frames / (now - window_start), 0.0, False, last_vcam_error)
+                frames, window_start = 0, now
+            if source.paced:
+                next_frame = max(next_frame + interval, now - interval)
+                self._stop.wait(max(0.0, next_frame - time.monotonic()))
+
     def _next_item(self) -> tuple[str, object] | None:
         with self._cond:
             if not self._queue and not self._stop.is_set():
@@ -285,8 +372,12 @@ class Pipeline:
         A message is posted only when the error text changes, so a missing driver is
         reported once rather than every frame."""
         buf, w, h, _ = out
+        if not self._vcam_enabled:
+            return ""
         try:
             self._vcam.send(buf, w, h, fps)
+            if not self._vcam_enabled:  # turned off while this frame was being sent
+                self._vcam.close()
         except VirtualCamUnavailable as e:
             text = str(e) or "virtual camera unavailable"
             if text != last_error:
@@ -307,7 +398,9 @@ class Pipeline:
         self._call(self.on_preview, img)
 
     def _emit_stats(self, fps: float, mbps: float, hw: bool, vcam_error: str) -> None:
-        if self._vcam.device:
+        if not self._vcam_enabled:
+            vcam = "off"
+        elif self._vcam.device:
             vcam = self._vcam.device
         else:
             vcam = f"unavailable: {vcam_error or 'waiting for video'}"
@@ -318,6 +411,8 @@ class Pipeline:
             "vcam": vcam,
             "audio": AUDIO_DEVICE if self._audio_ok else self._audio_error,
         }
+        if self._source is not None:
+            stats["source"] = self._source.name
         status = self._status
         for key in ("battery", "charging", "temp_c"):
             if key in status:
