@@ -4,35 +4,92 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.media.MediaCodec
+import android.os.Build
 import android.util.Size
 import android.view.SurfaceHolder
 import dev.phonecam.media.Encoders
 import dev.phonecam.media.StreamConfig
-import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * HELLO capabilities: `{"cameras":[{"id","facing","sizes":[[w,h,maxFps],...]}], "codecs":[...]}`.
- * Only cameras usable for normal capture are listed; sizes are those [streamSizeCaps] keeps for the
- * H.264 encoder. Task 12 extends this.
- */
-fun buildHello(manager: CameraManager, log: (String) -> Unit = {}): JSONObject {
-    val cameras = JSONArray()
-    for (id in manager.cameraIdList) {
+/** HELLO capabilities (see [CameraCaps.toHelloJson]) for every camera usable for normal capture. */
+fun buildHello(manager: CameraManager, log: (String) -> Unit = {}): JSONObject =
+    helloJson(readCameraCaps(manager, log), availableCodecs())
+
+/** [CameraCaps] of every backward-compatible camera; a camera whose characteristics fail is skipped. */
+fun readCameraCaps(manager: CameraManager, log: (String) -> Unit = {}): List<CameraCaps> =
+    manager.cameraIdList.mapNotNull { id ->
         try {
             val ch = manager.getCameraCharacteristics(id)
-            if (!isBackwardCompatible(ch)) continue
-            val sizes = JSONArray()
-            sizeCaps(ch, "video/avc").forEach { sizes.put(JSONArray().put(it.width).put(it.height).put(it.maxFps)) }
-            cameras.put(JSONObject().put("id", id).put("facing", facing(ch)).put("sizes", sizes))
-            log("camera $id: facing=${facing(ch)} sensorOrientation=${ch.get(CameraCharacteristics.SENSOR_ORIENTATION)} " +
-                "aeRanges=${aeRanges(ch)} sizes=$sizes")
+            if (!isBackwardCompatible(ch)) return@mapNotNull null
+            cameraCaps(id, ch).also {
+                log("camera $id: sensorOrientation=${ch.get(CameraCharacteristics.SENSOR_ORIENTATION)} " +
+                    "aeRanges=${aeRanges(ch)} caps=$it")
+            }
         } catch (e: Exception) {
             log("camera $id skipped: $e")
+            null
         }
     }
-    return JSONObject().put("cameras", cameras).put("codecs", JSONArray(availableCodecs()))
+
+/**
+ * Reads one camera's controls. Sizes are those [sizeCaps] keeps for the H.264 encoder (both the camera
+ * and the encoder support them). ISO/shutter need MANUAL_SENSOR; manual Kelvin needs AWB_MODE_OFF and
+ * MANUAL_POST_PROCESSING. The advertised shutter range stops at 1/30 s, the longest frame we stream.
+ */
+fun cameraCaps(id: String, ch: CameraCharacteristics): CameraCaps {
+    val capabilities = ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
+    val manualSensor = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in capabilities
+    val manualPost = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING in capabilities
+    val awb = ch.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)?.toSet().orEmpty()
+    val af = ch.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.toSet().orEmpty()
+    val active = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+    val ratioRange = if (Build.VERSION.SDK_INT >= 30) ch.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) else null
+    val maxDigital = ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f
+    val ev = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+    val evStep = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
+    val iso = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+    val exposure = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+    val minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+    return CameraCaps(
+        id = id,
+        facing = facing(ch),
+        sizes = sizeCaps(ch, "video/avc"),
+        zoomMin = (ratioRange?.lower ?: 1f).toDouble(),
+        zoomMax = (ratioRange?.upper ?: maxDigital.coerceAtLeast(1f)).toDouble(),
+        torch = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,
+        ois = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+            ?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true,
+        eis = ch.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+            ?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true,
+        evMin = ev?.lower ?: 0,
+        evMax = ev?.upper ?: 0,
+        evStep = evStep?.toDouble() ?: 0.0,
+        awbModes = AWB_MODES.filterValues { it in awb }.keys,
+        manualWb = CameraMetadata.CONTROL_AWB_MODE_OFF in awb && manualPost,
+        isoRange = if (manualSensor && iso != null) iso.lower..iso.upper else null,
+        shutterNs = if (manualSensor && exposure != null && exposure.lower > 0)
+            exposure.lower..exposure.upper.coerceIn(exposure.lower, MAX_ADVERTISED_EXPOSURE_NS) else null,
+        focusMinDiopters = minFocus.takeIf { it > 0f }?.toDouble(),
+        zoomRatioControl = ratioRange != null,
+        afAuto = CameraMetadata.CONTROL_AF_MODE_AUTO in af,
+        afContinuousVideo = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO in af,
+        maxAfRegions = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0,
+        maxAeRegions = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0,
+        activeWidth = active?.width() ?: 0,
+        activeHeight = active?.height() ?: 0,
+    )
 }
+
+/** Protocol WB preset -> CONTROL_AWB_MODE. */
+val AWB_MODES: Map<String, Int> = mapOf(
+    "auto" to CameraMetadata.CONTROL_AWB_MODE_AUTO,
+    "daylight" to CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT,
+    "cloudy" to CameraMetadata.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT,
+    "incandescent" to CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT,
+    "fluorescent" to CameraMetadata.CONTROL_AWB_MODE_FLUORESCENT,
+)
+
+private const val MAX_ADVERTISED_EXPOSURE_NS = 33_333_333L
 
 /** Codecs the phone can stream: h264 always, hevc when a hardware HEVC encoder exists. */
 fun availableCodecs(): List<String> =

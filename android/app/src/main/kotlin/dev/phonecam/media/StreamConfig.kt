@@ -42,6 +42,18 @@ data class StreamConfig(
         return null
     }
 
+    /**
+     * This config if valid with [sizes], else the closest one that is (codec and bitrate kept): same
+     * size at 30 fps, then 1080p, then 720p (at this fps, then 30). Null when none is. Used when
+     * switching to a camera that cannot do the running config.
+     */
+    fun fitTo(sizes: List<SizeCap>, codecs: List<String>): StreamConfig? =
+        listOf(
+            this, copy(fps = 30),
+            copy(width = 1920, height = 1080), copy(width = 1920, height = 1080, fps = 30),
+            copy(width = 1280, height = 720), copy(width = 1280, height = 720, fps = 30),
+        ).firstOrNull { it.validate(sizes, codecs) == null }
+
     companion object {
         const val MIN_KBPS = 4000
         const val MAX_KBPS = 50000

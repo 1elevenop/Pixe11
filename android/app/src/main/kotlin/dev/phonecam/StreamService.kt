@@ -17,11 +17,14 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.Log
 import android.view.Surface
+import dev.phonecam.camera.CameraCaps
 import dev.phonecam.camera.CameraController
+import dev.phonecam.camera.ControlHandler
 import dev.phonecam.camera.Size2
 import dev.phonecam.camera.availableCodecs
-import dev.phonecam.camera.buildHello
+import dev.phonecam.camera.helloJson
 import dev.phonecam.camera.previewSize
+import dev.phonecam.camera.readCameraCaps
 import dev.phonecam.camera.sizeCaps
 import dev.phonecam.media.CodecConfigAccumulator
 import dev.phonecam.media.ConfigFallback
@@ -42,6 +45,9 @@ import java.util.concurrent.TimeUnit
  * (main thread) only post to it — the Activity's preview attach/detach waits for completion so the
  * SurfaceView's surface is never used after surfaceDestroyed returns. [encoder] is also read
  * (volatile) from server threads for keyframe requests.
+ *
+ * CONTROL: camera commands run through [ControlHandler] on the control thread; settings go to the
+ * camera without touching the encoder, `stream` / `switch_camera` restart through [restartStream].
  *
  * Battery: the encoder runs only while a client is authed; the camera runs while there is an encoder
  * or an attached preview.
@@ -71,6 +77,8 @@ class StreamService : Service() {
     private var codecs = listOf("h264")
     private var preview: Surface? = null
     private val fallback = ConfigFallback()
+    private var cameras = mapOf<String, CameraCaps>()
+    private var controls: ControlHandler? = null   // null until the camera list is read
 
     @Volatile private var encoder: VideoEncoder? = null
     @Volatile private var hello = JSONObject()
@@ -104,8 +112,10 @@ class StreamService : Service() {
             try {
                 when (val cmd = msg.optString("cmd")) {
                     "keyframe" -> encoder?.requestKeyframe()
-                    "stream" -> post("stream") { applyStream(msg) }
-                    else -> log("CONTROL $cmd not handled yet")
+                    "mic" -> log("CONTROL mic not handled yet")
+                    else -> post("CONTROL $cmd") {
+                        controls?.handle(msg) ?: log("CONTROL $cmd before the camera list was read; ignored")
+                    }
                 }
             } catch (t: Throwable) {
                 log("onControl failed: $t")   // a throwing listener would drop the PC
@@ -192,13 +202,20 @@ class StreamService : Service() {
     // ---- control thread ----
 
     private fun readCameras() {
-        hello = buildHello(cameraManager, ::log)
+        val caps = readCameraCaps(cameraManager, ::log)
         codecs = availableCodecs()
-        val cams = hello.getJSONArray("cameras")
-        val ids = (0 until cams.length()).map { cams.getJSONObject(it) }
-        cameraId = (ids.firstOrNull { it.optString("facing") == "back" } ?: ids.firstOrNull())
-            ?.optString("id") ?: cameraId
+        hello = helloJson(caps, codecs)
+        cameras = caps.associateBy { it.id }
+        cameraId = (caps.firstOrNull { it.facing == "back" } ?: caps.firstOrNull())?.id ?: cameraId
         previewSize = previewSize(cameraManager.getCameraCharacteristics(cameraId), cfg)
+        controls = ControlHandler(
+            cameras[cameraId] ?: CameraCaps(cameraId),
+            onSettings = { camera.applySettings(it) },
+            restart = ::restartStream,
+            config = { cfg },
+            lookup = { cameras[it] },
+            log = ::log,
+        )
         log("hello=$hello camera=$cameraId preview=$previewSize")
         main.post { refresh() }
     }
@@ -291,34 +308,54 @@ class StreamService : Service() {
 
     private fun applyCameraTargets() {
         val targets = listOfNotNull(encoder?.inputSurface, preview)
-        if (targets.isEmpty()) camera.close() else camera.open(cameraId, targets, cfg.fps)
+        if (targets.isEmpty()) camera.close() else camera.open(cameraId, targets, cfg.fps, Size2(cfg.width, cfg.height))
     }
 
-    private fun applyStream(msg: JSONObject) {
-        val next = cfg.merge(msg)
-        if (next == cfg) {
+    /**
+     * `stream` (new [next] on the current camera) or `switch_camera` (same config on [id]). Validates
+     * against the target camera -- a switch adapts the config with [StreamConfig.fitTo] when the new
+     * camera cannot do it as is -- then restarts the encoder only when needed (a bitrate change is
+     * applied live). Camera settings are untouched here (the camera re-applies them to the new
+     * session). False when rejected: nothing changed and CONFIG re-states what is really streaming.
+     */
+    private fun restartStream(next: StreamConfig, id: String): Boolean {
+        val switching = id != cameraId
+        if (!switching && next == cfg) {
             server.setConfig(cfg.toJson())
-            return
+            return true
         }
-        val reason = next.validate(sizeCaps(cameraManager.getCameraCharacteristics(cameraId), next.mime), codecs)
-        if (reason != null) {
-            log("rejecting stream $next: $reason; keeping $cfg")
+        val ch = cameraManager.getCameraCharacteristics(id)
+        val chosen = if (switching) next.fitTo(sizeCaps(ch, next.mime), codecs)
+                     else next.takeIf { it.validate(sizeCaps(ch, it.mime), codecs) == null }
+        if (chosen == null) {
+            log("rejecting ${if (switching) "switch to camera $id with" else "stream"} $next; keeping $cfg on $cameraId")
             server.setConfig(cfg.toJson())   // tell the PC what is really streaming
-            return
+            return false
         }
         val enc = encoder
-        val bitrateOnly = next.copy(bitrateKbps = cfg.bitrateKbps) == cfg
-        cfg = next
-        if (enc != null && bitrateOnly) {
-            enc.setBitrate(next.bitrateKbps)
-            server.setConfig(cfg.toJson())
-        } else if (enc != null) {
-            stopStreaming()
-            startStreaming()
-        } else {
-            server.setConfig(cfg.toJson())
+        val bitrateOnly = !switching && chosen.copy(bitrateKbps = cfg.bitrateKbps) == cfg
+        cfg = chosen
+        if (switching) {
+            cameraId = id
+            previewSize = previewSize(ch, cfg)
+            main.post { refresh() }
         }
-        log("stream config now $cfg")
+        when {
+            enc != null && bitrateOnly -> {
+                enc.setBitrate(chosen.bitrateKbps)
+                server.setConfig(cfg.toJson())
+            }
+            enc != null -> {
+                stopStreaming()
+                startStreaming()
+            }
+            else -> {
+                server.setConfig(cfg.toJson())
+                if (switching) applyCameraTargets()   // preview follows the new camera
+            }
+        }
+        log("stream config now $cfg on camera $cameraId")
+        return true
     }
 
     // ---- helpers ----

@@ -67,4 +67,15 @@ class StreamConfigTest {
         assertNotNull(StreamConfig(codec = "vp9").validate(caps, codecs))
         assertNotNull(StreamConfig(codec = "hevc").validate(caps, listOf("h264")))
     }
+
+    @Test
+    fun fitToAdaptsForAnotherCamera() {
+        val front = listOf(SizeCap(1280, 720, 30), SizeCap(1920, 1080, 30))
+        val c = StreamConfig(1920, 1080, 30, 8000, "hevc")
+        assertEquals(c, c.fitTo(front, codecs))                                         // fits as is
+        assertEquals(StreamConfig(1280, 720, 30, 8000), StreamConfig(1280, 720, 60, 8000).fitTo(front, codecs))
+        assertEquals(StreamConfig(1920, 1080, 30, 20000), StreamConfig(3840, 2160, 30, 20000).fitTo(front, codecs))
+        assertEquals(StreamConfig(1280, 720, 30), StreamConfig(3840, 2160, 60).fitTo(listOf(SizeCap(1280, 720, 30)), codecs))
+        assertNull(StreamConfig().fitTo(emptyList(), codecs))
+    }
 }
