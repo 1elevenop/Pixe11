@@ -30,7 +30,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Only the camera type is passed to startForeground until the mic is used (Task 13). -->
+        <!-- startForeground passes camera; microphone is added once audio capture starts. -->
         <service
             android:name=".StreamService"
             android:exported="false"

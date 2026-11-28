@@ -5,7 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.hardware.camera2.CameraManager
@@ -27,6 +29,7 @@ import dev.phonecam.camera.previewSize
 import dev.phonecam.camera.readCameraCaps
 import dev.phonecam.camera.withDefaultFirst
 import dev.phonecam.camera.sizeCaps
+import dev.phonecam.media.AudioCapture
 import dev.phonecam.media.CodecConfigAccumulator
 import dev.phonecam.media.ConfigFallback
 import dev.phonecam.media.StreamConfig
@@ -83,6 +86,7 @@ class StreamService : Service() {
     private var defaultCameraId = "0"               // HELLO's first camera
 
     @Volatile private var encoder: VideoEncoder? = null
+    @Volatile private var audio: AudioCapture? = null   // created/cleared on the control thread
     @Volatile private var hello = JSONObject()
     @Volatile private var serverError: String? = null
 
@@ -106,9 +110,11 @@ class StreamService : Service() {
             fallback.newEpisode()   // a fresh client gets a fresh set of attempts
             resetCameraForNewClient()
             startStreaming()
+            startAudio()
         }
         override fun onKeyframeNeeded() { encoder?.requestKeyframe() }
         override fun onClientGone() = post("gone") {
+            stopAudio()
             stopStreaming()
             // No PC left to turn it off (the preview may keep the camera running).
             controls?.takeIf { it.settings.torch }?.handle(JSONObject().put("cmd", "torch").put("on", false))
@@ -119,7 +125,7 @@ class StreamService : Service() {
             try {
                 when (val cmd = msg.optString("cmd")) {
                     "keyframe" -> encoder?.requestKeyframe()
-                    "mic" -> log("CONTROL mic not handled yet")
+                    "mic" -> if (msg.has("on")) audio?.setEnabled(msg.optBoolean("on", true)) else log("CONTROL mic without 'on'; ignored")
                     else -> post("CONTROL $cmd") {
                         controls?.handle(msg) ?: log("CONTROL $cmd before the camera list was read; ignored")
                     }
@@ -184,6 +190,7 @@ class StreamService : Service() {
         onStateChanged = null
         runSync("teardown") {
             server.stop()        // no more listener callbacks after this
+            stopAudio()
             stopStreaming()
             preview = null
             camera.release()
@@ -302,6 +309,39 @@ class StreamService : Service() {
         log("reverting to $next")
         cfg = next
         startStreaming()
+    }
+
+    /**
+     * Mic runs only while a client is authed; skipped (video unaffected) without RECORD_AUDIO. On for
+     * every new client, like the PC's checkbox. Android 11+ needs the microphone FGS type before
+     * recording starts, so the foreground service is re-promoted to camera|microphone first.
+     */
+    private fun startAudio() {
+        if (audio != null) return   // a replacing client keeps the running capture
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            log("RECORD_AUDIO not granted; streaming without mic")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                startForeground(
+                    NOTIFICATION_ID, notification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                )
+            } catch (e: Exception) {
+                log("startForeground(camera|microphone) failed: $e; streaming without mic")
+                return
+            }
+        }
+        val a = AudioCapture(server::sendAudio, ::log)
+        a.start()
+        audio = a
+    }
+
+    private fun stopAudio() {
+        val a = audio ?: return
+        audio = null
+        a.stop()
     }
 
     private fun stopStreaming() {
