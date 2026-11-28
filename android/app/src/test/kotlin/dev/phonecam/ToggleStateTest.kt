@@ -9,30 +9,28 @@ class ToggleStateTest {
     @Test fun stoppedOffersGreenStart() {
         val ui = toggleUi(running = false, pending = Pending.None)
         assertEquals("Start", ui.label)
-        assertEquals(TOGGLE_GREEN, ui.color)
-        assertEquals(TOGGLE_ON_COLOR, ui.textColor)
+        assertEquals(ToggleLook.Start, ui.look)
         assertTrue(ui.enabled)
     }
 
     @Test fun runningOffersRedStop() {
         val ui = toggleUi(running = true, pending = Pending.None)
         assertEquals("Stop", ui.label)
-        assertEquals(TOGGLE_RED, ui.color)
-        assertEquals(TOGGLE_ON_COLOR, ui.textColor)
+        assertEquals(ToggleLook.Stop, ui.look)
         assertTrue(ui.enabled)
     }
 
     @Test fun inFlightStartIsDisabledAndKeepsStartColour() {
         val ui = toggleUi(running = false, pending = Pending.Starting)
         assertEquals("Starting\u2026", ui.label)
-        assertEquals(TOGGLE_GREEN, ui.color)
+        assertEquals(ToggleLook.Start, ui.look)
         assertFalse(ui.enabled)
     }
 
     @Test fun inFlightStopIsDisabledAndKeepsStopColour() {
         val ui = toggleUi(running = true, pending = Pending.Stopping)
         assertEquals("Stopping\u2026", ui.label)
-        assertEquals(TOGGLE_RED, ui.color)
+        assertEquals(ToggleLook.Stop, ui.look)
         assertFalse(ui.enabled)
     }
 

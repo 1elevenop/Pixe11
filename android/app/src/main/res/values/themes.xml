@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PhoneCam" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/epoch_bg</item>
+        <item name="android:colorBackground">@color/epoch_bg</item>
+        <item name="android:statusBarColor">@color/epoch_bg</item>
+        <item name="android:navigationBarColor">@color/epoch_bg</item>
+        <item name="android:colorAccent">@color/epoch_accent</item>
+        <item name="android:textColorPrimary">@color/epoch_text</item>
+        <item name="android:textColorSecondary">@color/epoch_text_2</item>
+        <item name="android:fontFamily">@font/geist_sans</item>
+        <item name="android:colorControlHighlight">@color/epoch_ripple</item>
+        <!-- Already dark: stop MIUI/Android force-dark from recolouring the creme tab and black button text. -->
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

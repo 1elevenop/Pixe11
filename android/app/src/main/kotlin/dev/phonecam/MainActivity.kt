@@ -6,7 +6,6 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -38,6 +37,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var status: TextView
     private lateinit var dimOverlay: View
     private lateinit var toggle: Button
+    private var toggleBg = R.drawable.bg_toggle_start   // as set by the Epoch.Button.Toggle style
     private val main = Handler(Looper.getMainLooper())
     private var pending = Pending.None
     private val pendingTimeout = Runnable {   // e.g. a start that failed before the service came up
@@ -203,8 +203,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         val ui = toggleUi(running = s != null, pending = pending)
         toggle.text = ui.label
-        toggle.setTextColor(ui.textColor)
-        toggle.backgroundTintList = ColorStateList.valueOf(ui.color)
+        val bg = if (ui.look == ToggleLook.Start) R.drawable.bg_toggle_start else R.drawable.bg_toggle_stop
+        if (bg != toggleBg) {
+            toggle.setBackgroundResource(bg)
+            toggleBg = bg
+        }
         toggle.isEnabled = ui.enabled
     }
 

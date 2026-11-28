@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Epoch design language, black theme (source: Epoch src/styles/tokens.css). -->
+<resources>
+    <color name="epoch_bg">#000000</color>
+    <color name="epoch_surface">#0F0F0E</color>
+    <color name="epoch_raised">#1B1B19</color>
+    <color name="epoch_raised_pressed">#262623</color>
+    <color name="epoch_border">#24CCC8B9</color> <!-- rgba(204,200,185,0.14) -->
+    <color name="epoch_text">#E8E5DA</color>
+    <color name="epoch_text_2">#A8A597</color>
+    <color name="epoch_text_3">#8A877B</color>
+    <color name="epoch_accent">#F5332C</color>
+    <color name="epoch_on_accent">#000000</color>
+    <color name="epoch_success">#7FAE84</color>
+    <color name="epoch_danger">#F5332C</color>
+    <color name="epoch_tab">#E8E5DA</color>
+    <color name="epoch_ripple">#33E8E5DA</color>
+
+    <!-- Start/Stop toggle: green Start, Epoch danger Stop, black text on both. -->
+    <color name="toggle_start">#2E9E5B</color>
+    <color name="toggle_start_disabled">#802E9E5B</color>
+    <color name="toggle_stop">@color/epoch_danger</color>
+    <color name="toggle_stop_disabled">#80F5332C</color>
+    <color name="toggle_ripple">#33000000</color>
+</resources>

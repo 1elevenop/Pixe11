@@ -17,7 +17,7 @@
     <application
         android:allowBackup="false"
         android:label="PhoneCam"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/Theme.PhoneCam">
 
         <activity
             android:name=".MainActivity"
