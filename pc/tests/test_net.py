@@ -110,7 +110,7 @@ def test_rate_limited_is_reported_apart_from_a_wrong_code():
     phone.start()
     rec = Recorder()
     fails = []
-    rec.on_auth_fail = lambda reason, retry: fails.append((reason, retry))
+    rec.on_auth_fail = lambda reason, retry, retrying=False: fails.append((reason, retry))
     client = PhoneClient("127.0.0.1", phone.port, "1234", rec)
     client.start()
     try:
@@ -179,3 +179,44 @@ def test_listener_exception_does_not_kill_reader(fake_phone):
         assert client.state == "streaming"
     finally:
         client.stop()
+
+
+def test_lockout_while_reconnecting_with_an_accepted_code_is_waited_out(fake_phone):
+    rec = Recorder()
+    fails = []
+    rec.on_auth_fail = lambda reason, retry, retrying=False: fails.append((reason, retry, retrying))
+    client = PhoneClient("127.0.0.1", fake_phone.port, "1234", rec)
+    client.start()
+    try:
+        assert wait_until(lambda: client.state == "streaming")
+        fake_phone.stop()
+        assert wait_until(lambda: client.state == "reconnecting")
+        # someone else typed wrong codes meanwhile: the phone is locked for 1 s
+        fake_phone.code = "0000"
+        fake_phone.auth_fail = {"reason": "rate_limited", "retry_after_s": 1}
+        fake_phone.start()
+        assert wait_until(lambda: fails, timeout=5)
+        assert fails[0] == ("rate_limited", 1, True)
+        assert "rate_limited" not in rec.states  # not terminal: still reconnecting
+        fake_phone.code = "1234"  # lockout over
+        assert wait_until(lambda: client.state == "streaming", timeout=6)
+    finally:
+        client.stop()
+
+
+def test_stop_interrupts_a_hanging_connect(monkeypatch):
+    import phonecam.net as net
+
+    def never_ready(r, w, x, timeout):  # a SYN that is never answered
+        time.sleep(timeout)
+        return [], [], []
+
+    monkeypatch.setattr(net.select, "select", never_ready)
+    rec = Recorder()
+    client = PhoneClient("127.0.0.1", 9, "1234", rec)
+    client.start()
+    time.sleep(0.3)
+    t0 = time.monotonic()
+    client.stop()
+    assert time.monotonic() - t0 < 1.0  # was up to CONNECT_TIMEOUT + 1 s
+    assert rec.states == ["connecting", "stopped"]  # nothing after stop() but "stopped"

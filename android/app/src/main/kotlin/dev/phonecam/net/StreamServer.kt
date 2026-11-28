@@ -32,10 +32,12 @@ interface ServerListener {
     fun helloJson(): JSONObject
 
     /**
-     * Failed pairing attempts since the last successful one changed (a wrong code, or 0 after a
-     * success), for the phone UI and for persisting. Any server thread.
+     * The throttle's count of wrong codes since the last successful pairing changed ([wrongCode]:
+     * a wrong code was just given; false: a success reset it to 0). For persisting and the phone UI.
+     * Any server thread, but called under the auth lock, so calls arrive in the order they happened
+     * (a newer count is never overwritten by an older one). Must not call back into the server.
      */
-    fun onAuthFailures(failures: Int) {}
+    fun onAuthFailures(failures: Int, wrongCode: Boolean) {}
 
     /**
      * Too many wrong codes ([AuthThrottle]): return a new pairing code, already persisted and shown
@@ -333,7 +335,7 @@ class StreamServer(
         val now = clock()
         val failures: Int
         val rotate: Boolean
-        synchronized(authLock) {
+        synchronized(authLock) {   // also orders the onAuthFailures calls
             val wait = throttle.lockoutRemaining(now)
             if (wait > 0) {
                 return JSONObject().put("reason", "rate_limited").put("retry_after_s", (wait + 999) / 1000)
@@ -348,6 +350,7 @@ class StreamServer(
                 rotate = throttle.failed(now)
                 failures = throttle.failures
             }
+            try { listener.onAuthFailures(failures, wrongCode = failures > 0) } catch (e: Exception) { log("onAuthFailures threw: $e") }
         }
         // Listener calls outside the lock.
         if (rotate) {
@@ -357,7 +360,6 @@ class StreamServer(
                 log("pairing code rotated after $failures failed attempts")
             }
         }
-        try { listener.onAuthFailures(failures) } catch (e: Exception) { log("onAuthFailures threw: $e") }
         return if (failures == 0) null else JSONObject().put("reason", "bad_code")
     }
 

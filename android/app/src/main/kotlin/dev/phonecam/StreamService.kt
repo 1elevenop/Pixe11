@@ -172,8 +172,11 @@ class StreamService : Service() {
         }
         override fun helloJson(): JSONObject = hello
 
-        override fun onAuthFailures(failures: Int) {
-            failedPairings = failures
+        override fun onAuthFailures(failures: Int, wrongCode: Boolean) {
+            // Shown count: every wrong code since the service started, NOT reset by the owner's own
+            // successful pairing (that would hide a stranger's guessing). The throttle's count, which
+            // a success does reset, is what is persisted for the lockout escalation.
+            if (wrongCode) failedPairings++
             setPairingFailures(this@StreamService, failures)
             main.post { refresh() }
         }
@@ -217,7 +220,7 @@ class StreamService : Service() {
             }
         }
         camera = CameraController(this, ::log) { why -> post("camera failure") { onStreamFailed("camera: $why", null) } }
-        server = StreamServer(PORT, code, listener, ::log, throttle = AuthThrottle(initialFailures = failedPairings))
+        server = StreamServer(PORT, code, listener, ::log, throttle = AuthThrottle(initialFailures = pairingFailures(this)))
         advertiser = Advertiser(this, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
         getSystemService(NotificationManager::class.java).createNotificationChannel(

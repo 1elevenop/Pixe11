@@ -34,8 +34,12 @@ class StreamServerTest {
         val failures = java.util.Collections.synchronizedList(mutableListOf<Int>())
         val rotatedAt = java.util.Collections.synchronizedList(mutableListOf<Int>())
         @Volatile var nextCode: String? = null
-        override fun onAuthFailures(failures: Int) { this.failures.add(failures) }
-        override fun newPairingCode(): String? { rotatedAt.add(failures.size + 1); return nextCode }
+        val wrongFlags = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        override fun onAuthFailures(failures: Int, wrongCode: Boolean) {
+            this.failures.add(failures)
+            wrongFlags.add(wrongCode)
+        }
+        override fun newPairingCode(): String? { rotatedAt.add(failures.size); return nextCode }  // count already reported
     }
 
     private class TestClient(port: Int) {
@@ -322,6 +326,32 @@ class StreamServerTest {
         authedClient()
         assertTrue(server.clientConnected)
         assertEquals(0, listener.failures.last())  // success resets the count
+        assertEquals(List(5) { true } + false, listener.wrongFlags.toList())
+    }
+
+    @Test(timeout = 20000)
+    fun concurrentWrongCodesAreReportedInOrder() {
+        // Regression: the count was reported outside the auth lock, so a slower thread could
+        // persist an older (smaller) count after a newer one.
+        val wide = StreamServer(
+            port = 0, code = "1234", listener = listener, authTimeoutMs = 2000, clock = { now },
+            throttle = AuthThrottle(failuresPerLockout = 1000, rotateAfter = 1000),
+        )
+        wide.start()
+        try {
+            val n = 16
+            val threads = List(n) {
+                Thread {
+                    val c = TestClient(wide.localPort)
+                    try { c.auth("0000"); c.read() } catch (_: Exception) {} finally { c.close() }
+                }
+            }
+            threads.forEach { it.start() }
+            threads.forEach { it.join() }
+            assertEquals((1..n).toList(), listener.failures.toList())
+        } finally {
+            wide.stop()
+        }
     }
 
     @Test(timeout = 10000)

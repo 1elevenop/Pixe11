@@ -326,6 +326,8 @@ class MainWindow(QMainWindow):
             self.preview.set_frame(img)
 
     def _on_stats(self, s: dict) -> None:
+        if not self._connected:
+            return  # queued before Disconnect; would show stale data
         self.fps_label.setText(f"{s.get('fps', 0):.1f} fps")
         self.mbps_label.setText(f"{s.get('mbps', 0):.1f} Mbit/s")
         self.decode_label.setText("HW decode" if s.get("hw") else "SW decode")
@@ -342,9 +344,13 @@ class MainWindow(QMainWindow):
         self.message_label.setText(text)
 
     def _on_hello(self, hello: dict) -> None:
+        if not self._connected:
+            return  # queued before Disconnect; would show stale data
         self.controls.set_hello(hello)
 
     def _on_config(self, cfg: dict) -> None:
+        if not self._connected:
+            return  # queued before Disconnect; would show stale data
         self.controls.set_config(cfg)
 
     def _on_state(self, state: str) -> None:

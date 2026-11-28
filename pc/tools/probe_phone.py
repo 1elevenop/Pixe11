@@ -297,49 +297,58 @@ def main() -> int:
         print(f"switching camera: {switch}")
         client.send_control(switch)
         time.sleep(2.0)  # the camera and encoder restart; the new CONFIG follows
-    if args.stream:
-        with probe.lock:
-            probe.sent_at = time.monotonic()
-            if probe.config and all(probe.config.get(k) == args.stream[k] for k in STREAM_KEYS):
-                probe.measuring = True  # already running it: the phone just re-states CONFIG
-        print(f"requesting {args.stream}")
-        client.send_control(args.stream)
-        deadline = time.monotonic() + 15.0
-        while time.monotonic() < deadline:
+    failed = False
+    elapsed = 0.0
+    try:
+        if args.stream:
             with probe.lock:
-                if (probe.measuring and probe.packets) or probe.rejected:
-                    break
-            time.sleep(0.05)
-        with probe.lock:
-            applied = probe.measuring and probe.packets > 0
-        if not applied:
-            print(f"stream request NOT applied (phone CONFIG: {probe.rejected or probe.config})")
-            client.stop()
-            probe.finish_decoding()
-            print("FAIL")
-            return 1
-    t0 = time.monotonic()
-    if args.mic_test:
-        time.sleep(2.0)
-        # packets already in flight may still carry sound: only count those after a short settle
-        client.send_control({"cmd": "mic", "on": False})
-        time.sleep(0.5)
-        with probe.lock:
-            probe.mute_mark = True
-        time.sleep(max(0.0, args.seconds - 2.5))
-    else:
-        time.sleep(args.seconds)
-    elapsed = time.monotonic() - t0
-    with probe.lock:
-        probe.measuring = False  # nothing after this point is counted
-        if probe.timing and probe.measure_start is not None:
-            elapsed = max(0.1, probe.timing[-1][1] - probe.measure_start)
-    if args.stream and args.stream != DEFAULT_STREAM:
-        client.send_control(DEFAULT_STREAM)
-        time.sleep(1.5)
-        print(f"restored {DEFAULT_STREAM}")
-    client.stop()
-    probe.finish_decoding()
+                probe.sent_at = time.monotonic()
+                if probe.config and all(probe.config.get(k) == args.stream[k] for k in STREAM_KEYS):
+                    probe.measuring = True  # already running it: the phone just re-states CONFIG
+            print(f"requesting {args.stream}")
+            client.send_control(args.stream)
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline:
+                with probe.lock:
+                    if (probe.measuring and probe.packets) or probe.rejected:
+                        break
+                time.sleep(0.05)
+            with probe.lock:
+                applied = probe.measuring and probe.packets > 0
+            if not applied:
+                print(f"stream request NOT applied (phone CONFIG: {probe.rejected or probe.config})")
+                failed = True
+        if not failed:
+            t0 = time.monotonic()
+            if args.mic_test:
+                time.sleep(2.0)
+                # packets already in flight may still carry sound: only count those after a short settle
+                client.send_control({"cmd": "mic", "on": False})
+                time.sleep(0.5)
+                with probe.lock:
+                    probe.mute_mark = True
+                time.sleep(max(0.0, args.seconds - 2.5))
+            else:
+                time.sleep(args.seconds)
+            elapsed = time.monotonic() - t0
+            with probe.lock:
+                probe.measuring = False  # nothing after this point is counted
+                if probe.timing and probe.measure_start is not None:
+                    elapsed = max(0.1, probe.timing[-1][1] - probe.measure_start)
+    finally:
+        # The phone keeps its stream config and mic switch across clients: put them back even
+        # when the run fails or is interrupted (Ctrl+C).
+        if args.mic_test:
+            client.send_control({"cmd": "mic", "on": True})
+        if args.stream and args.stream != DEFAULT_STREAM:
+            client.send_control(DEFAULT_STREAM)
+            time.sleep(1.5)
+            print(f"restored {DEFAULT_STREAM}")
+        client.stop()
+        probe.finish_decoding()
+    if failed:
+        print("FAIL")
+        return 1
 
     with probe.lock:
         print(

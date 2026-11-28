@@ -492,3 +492,16 @@ def test_lut_load_strength_clear_and_restore(qapp, settings, tmp_path):
     finally:
         win.close()
     assert not settings.value("output/lut_path", "")
+
+
+def test_signals_queued_before_disconnect_are_ignored(qapp, settings):
+    win, _ = make_window(settings)
+    try:
+        assert not win._connected
+        win._on_stats({"fps": 29.9, "mbps": 8.0, "hw": True, "vcam": "x", "audio": "y"})
+        win._on_hello({"cameras": [{"id": "0", "facing": "back", "sizes": [[1920, 1080, 30]]}],
+                       "codecs": ["h264"]})
+        assert win.fps_label.text() == "-- fps"  # stale stats not shown
+        assert not win.controls.res_combo.isEnabled()  # stale HELLO did not re-enable the controls
+    finally:
+        win.close()

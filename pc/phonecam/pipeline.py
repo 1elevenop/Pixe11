@@ -196,11 +196,15 @@ class Pipeline:
         self._status = msg
         self._phone_rotation = status_rotation(msg)
 
-    def on_auth_fail(self, reason: str, retry_after_s: int | None) -> None:
+    def on_auth_fail(self, reason: str, retry_after_s: int | None, retrying: bool = False) -> None:
         if reason == "rate_limited":
             wait = f"about {retry_after_s} s" if retry_after_s else "a while"
-            self._message(f"The phone is refusing pairing after too many wrong codes. "
-                          f"Try again in {wait}.")
+            if retrying:
+                self._message(f"The phone is refusing pairing after too many wrong codes from elsewhere. "
+                              f"Reconnecting automatically in {wait}.")
+            else:
+                self._message(f"The phone is refusing pairing after too many wrong codes. "
+                              f"Try again in {wait}.")
 
     # -- decode thread ----------------------------------------------------
 
