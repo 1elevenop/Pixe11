@@ -1,0 +1,106 @@
+# PhoneCam
+
+Use an Android phone as a Windows webcam and microphone over Wi-Fi. The phone app streams camera
+(H.264 or HEVC) and mic audio to a PC app, which feeds the **OBS Virtual Camera** (video) and
+**VB-Cable** (audio), so Zoom, Meet, OBS and the like see an ordinary camera and microphone.
+
+- `android/` - Kotlin phone app (Camera2, MediaCodec, foreground service).
+- `pc/` - Python/PySide6 Windows app (decode, preview, virtual camera, audio out).
+- `protocol.md` - wire protocol. `docs/superpowers/specs/` - design spec.
+
+## Requirements
+
+- Phone: Android 9 or newer (minSdk 28). No root.
+- PC: Windows, on the same Wi-Fi/LAN as the phone.
+- [OBS Studio](https://obsproject.com/) installed, for its virtual camera driver. OBS does not need to be running for PhoneCam to feed the camera.
+- [VB-Cable](https://vb-audio.com/Cable/) (VB-Audio Virtual Cable), for the phone microphone. PhoneCam plays into "CABLE Input"; apps record from "CABLE Output". Without it video still works and the app reports that VB-Cable is missing.
+
+## Install the phone app
+
+From `android/`:
+
+```
+gradlew.bat assembleDebug
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+```
+
+Open PhoneCam on the phone and grant camera and microphone permission. The phone shows a 4-digit
+pairing code and starts listening on port 4747 (it also advertises itself over mDNS as `_phonecam._tcp`).
+"Dim screen" blacks out the display while streaming continues.
+
+## Run the PC app
+
+Packaged build (from `pc/`: `uv run pyinstaller phonecam.spec`): run `pc\dist\PhoneCam\PhoneCam.exe`.
+It is a one-folder build, so keep the whole `dist\PhoneCam` folder together. `dist/` and `build/` are git-ignored.
+
+From source (Python 3.14, [uv](https://docs.astral.sh/uv/)), in `pc/`:
+
+```
+uv sync
+uv run python -m phonecam
+```
+
+Optional arguments: `--connect HOST[:PORT] --code 1234` to connect on start, `--settings FILE.ini`,
+`--log FILE` (the windowed exe logs to `%LOCALAPPDATA%\PhoneCam\phonecam.log` when it has no console).
+
+## Pair and connect
+
+1. Start streaming on the phone and note the 4-digit code.
+2. In PhoneCam pick the phone under "Found on this network", or type its address (`host` or `host:port`).
+3. Enter the 4-digit code and press Connect. A wrong code shows "Wrong code - check the code shown on the phone". The code is remembered for next time.
+
+Over USB instead of Wi-Fi: `adb forward tcp:4747 tcp:4747`, then connect to `127.0.0.1`.
+
+Resolution, frame rate, bitrate, codec, camera, zoom, exposure, white balance, ISO, shutter, focus,
+stabilisation and the mic switch are in the controls panel. The output transform (mirror, flip, rotate
+0/90/180/270 degrees) is applied on the PC and remembered between runs.
+
+## OBS
+
+- Sources: add **Video Capture Device** and choose **OBS Virtual Camera** as the device.
+- Add **Audio Input Capture** and choose **CABLE Output**.
+
+PhoneCam writes to the OBS Virtual Camera driver itself, so OBS does not need to be running for other apps to see it.
+
+## Zoom, Meet, Teams
+
+- Camera: **OBS Virtual Camera**
+- Microphone: **CABLE Output** (PhoneCam plays the phone mic into "CABLE Input")
+
+You can check the camera first in the Windows Camera app.
+
+## Tuning results
+
+Targets from the plan, to be measured on the real phone. The phone was offline when this was written,
+so these four checks are **PENDING**; nothing below is estimated. Run from `pc/` with the phone address
+and code (`probe_phone.py` asks the phone for the config, measures fps, bitrate and receive jitter, then
+restores 1080p30 H.264 16 Mbit/s). Format: `WxH@FPS:KBPS[:h264|hevc]`.
+
+| Check | Target | Result | How to run |
+|---|---|---|---|
+| 1080p60 at 20 Mbit/s | holds 60 fps | PENDING | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 20 --stream 1920x1080@60:20000` |
+| 2160p30 at 35 Mbit/s | holds 30 fps | PENDING | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 20 --stream 3840x2160@30:35000:hevc` |
+| HEVC 1080p30 decodes | decodes, stats show frames | PENDING | `uv run python tools/probe_phone.py <phone-ip> <code> --seconds 10 --stream 1920x1080@30:16000:hevc --save hevc.png` |
+| Delay at 1080p60 | under 150 ms | PENDING | Manual, see below |
+
+Notes on the table:
+
+- The phone advertises sizes per codec, so 2160p appears only for a codec whose encoder can do it (HEVC is the usual one); the PC picks a codec that can do the chosen size.
+- Delay test: put a millisecond stopwatch on the PC monitor, point the phone camera at it, view the PhoneCam output (the preview or the virtual camera in OBS) beside the real stopwatch, and screenshot both. The difference between the two readings is the delay. Repeat a few times at 1080p60 and take the typical value.
+- `probe_phone.py` timing is jitter and queue growth, not glass-to-glass latency (phone and PC clocks are unrelated).
+
+Already measured: 1080p30 H.264 over Wi-Fi gave about 29.4 fps at 15.7 Mbit/s with the phone screen off, over 60 s.
+
+Limitation: the back camera's auto-exposure range tops out at 30 fps, so 1080p60 is not offered on the
+back camera. 60 fps only appears for a camera that supports it; the frame-rate list in the controls
+reflects what the selected camera and codec can do.
+
+## Troubleshooting
+
+- **Phone not listed / cannot connect:** allow PhoneCam through Windows Firewall on private networks (TCP port 4747, and mDNS UDP 5353 for discovery). Phone and PC must be on the same subnet; some routers block client-to-client traffic ("AP isolation"). If discovery fails, type the phone IP manually or use `adb forward` over USB.
+- **MIUI / Xiaomi / Redmi phones:** the system may kill the stream when the screen is off. Set PhoneCam's battery saver to "No restrictions", enable Autostart, lock the app in the recents screen, and allow the foreground notification. Use the in-app "Dim screen" rather than turning the display off if the stream still stops.
+- **Image is sideways or upside down:** the phone streams in sensor orientation. Use the Rotate (0/90/180/270), Mirror and Flip controls on the PC.
+- **No audio in Zoom/Meet:** install VB-Cable, and select "CABLE Output" as the microphone. The mic switch in the controls must be on.
+- **Virtual camera missing:** install OBS Studio (it registers "OBS Virtual Camera"), then restart PhoneCam.
+- **Choppy or growing delay at high settings:** lower bitrate or frame rate; 2160p needs a strong 5 GHz link. Watch the fps/Mbit/s readout and phone temperature/battery in the stats bar.
+- **Packaged exe problems:** read `%LOCALAPPDATA%\PhoneCam\phonecam.log`.
