@@ -26,7 +26,8 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
 
 ### 2. Android 9+ on any phone ❌
 - ✅ Already built for Android 9+ (minSdk 28), any CPU type, no root
-- ❌ Test on other phones (Samsung, Pixel/AOSP, other Xiaomi; Android 9, 12, 14/15)
+- ✅ Installs and opens on Samsung Galaxy S25 Ultra, Android 17 (2026-11-29; streaming not tested yet)
+- ❌ Test streaming on other phones (Samsung, Pixel/AOSP, other Xiaomi; Android 9, 12, 14/15)
 - ❌ Handle phones without HEVC / with weak encoders gracefully (verify fallbacks on a low-end device)
 - ❌ Release build: signed APK (keystore), versioning, install guide for sideloading
 - ❌ Battery-optimisation guide per brand (MIUI, One UI, ColorOS)
