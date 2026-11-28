@@ -31,6 +31,7 @@ import dev.phonecam.camera.withDefaultFirst
 import dev.phonecam.camera.sizeCaps
 import dev.phonecam.media.AudioCapture
 import dev.phonecam.media.CodecConfigAccumulator
+import dev.phonecam.media.MicState
 import dev.phonecam.media.ConfigFallback
 import dev.phonecam.media.StreamConfig
 import dev.phonecam.media.VideoEncoder
@@ -86,6 +87,7 @@ class StreamService : Service() {
     private var defaultCameraId = "0"               // HELLO's first camera
 
     @Volatile private var encoder: VideoEncoder? = null
+    private val mic = MicState()   // survives until the capture exists; applied by startAudio
     @Volatile private var audio: AudioCapture? = null   // created/cleared on the control thread
     @Volatile private var hello = JSONObject()
     @Volatile private var serverError: String? = null
@@ -110,6 +112,7 @@ class StreamService : Service() {
             fallback.newEpisode()   // a fresh client gets a fresh set of attempts
             resetCameraForNewClient()
             startStreaming()
+            mic.newSession()   // every client session starts with the mic on
             startAudio()
         }
         override fun onKeyframeNeeded() { encoder?.requestKeyframe() }
@@ -125,7 +128,7 @@ class StreamService : Service() {
             try {
                 when (val cmd = msg.optString("cmd")) {
                     "keyframe" -> encoder?.requestKeyframe()
-                    "mic" -> if (msg.has("on")) audio?.setEnabled(msg.optBoolean("on", true)) else log("CONTROL mic without 'on'; ignored")
+                    "mic" -> if (msg.has("on")) mic.set(msg.optBoolean("on", true)) else log("CONTROL mic without 'on'; ignored")
                     else -> post("CONTROL $cmd") {
                         controls?.handle(msg) ?: log("CONTROL $cmd before the camera list was read; ignored")
                     }
@@ -157,7 +160,13 @@ class StreamService : Service() {
         if (!foreground) {
             try {
                 if (Build.VERSION.SDK_INT >= 29) {
-                    startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+                    // Started from the foreground Activity: microphone must be requested now (a while-in-use
+                    // type cannot be added later from the background / screen off on Android 12+).
+                    val micOk = Build.VERSION.SDK_INT >= 30 &&
+                        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                        (if (micOk) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+                    startForeground(NOTIFICATION_ID, notification(), type)
                 } else {
                     startForeground(NOTIFICATION_ID, notification())
                 }
@@ -317,7 +326,10 @@ class StreamService : Service() {
      * recording starts, so the foreground service is re-promoted to camera|microphone first.
      */
     private fun startAudio() {
-        if (audio != null) return   // a replacing client keeps the running capture
+        audio?.let {   // a replacing client keeps the running capture; mic state was just reset to on
+            mic.attach(it::setEnabled)
+            return
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             log("RECORD_AUDIO not granted; streaming without mic")
             return
@@ -334,13 +346,15 @@ class StreamService : Service() {
             }
         }
         val a = AudioCapture(server::sendAudio, ::log)
-        a.start()
+        if (!a.start()) return   // leave audio unset so a later client can retry
         audio = a
+        mic.attach(a::setEnabled)
     }
 
     private fun stopAudio() {
         val a = audio ?: return
         audio = null
+        mic.detach()
         a.stop()
     }
 

@@ -38,13 +38,13 @@ class AudioCapture(
     }
 
     @SuppressLint("MissingPermission")   // checked by the caller
-    fun start(noiseSuppress: Boolean = true) {
-        if (thread != null) return
+    fun start(noiseSuppress: Boolean = true): Boolean {
+        if (thread != null) return true
         val rec = create(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
             ?: create(MediaRecorder.AudioSource.MIC)?.also { log("audio: VOICE_COMMUNICATION unavailable, using MIC") }
         if (rec == null) {
             log("audio: AudioRecord init failed; no mic")
-            return
+            return false
         }
         if (noiseSuppress) attachEffects(rec.audioSessionId)
         try {
@@ -52,17 +52,18 @@ class AudioCapture(
         } catch (e: Exception) {
             log("audio: startRecording failed: $e")
             releaseAll(rec)
-            return
+            return false
         }
         if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
             log("audio: mic busy (state ${rec.recordingState})")
             releaseAll(rec)
-            return
+            return false
         }
         record = rec
         running = true
         thread = Thread({ loop(rec) }, "phonecam-audio").also { it.start() }
         log("audio: capturing (session ${rec.audioSessionId}, effects ${effects.map { it.descriptor.name }})")
+        return true
     }
 
     fun stop() {
