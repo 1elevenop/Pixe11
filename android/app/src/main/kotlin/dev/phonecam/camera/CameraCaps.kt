@@ -45,6 +45,8 @@ data class CameraCaps(
     val maxAeRegions: Int = 0,
     val activeWidth: Int = 0,
     val activeHeight: Int = 0,
+    /** SENSOR_ORIENTATION: clockwise degrees that turn the sensor image upright in natural orientation. */
+    val sensorOrientation: Int = 90,
 ) {
     val zoomRange: ClosedFloatingPointRange<Double> get() = zoomMin..maxOf(zoomMin, zoomMax)
     val evRange: IntRange get() = evMin..maxOf(evMin, evMax)

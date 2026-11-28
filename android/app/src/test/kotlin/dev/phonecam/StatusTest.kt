@@ -34,6 +34,12 @@ class StatusTest {
         assertEquals(29.5, j.getDouble("fps"), 1e-6)
         assertEquals(4200, j.getInt("bitrate_kbps"))
         assertFalse(j.has("hot"))
+        assertFalse(j.has("rotation"))   // not known yet: omitted (the PC treats that as 0)
+    }
+
+    @Test fun rotationWhenKnown() {
+        assertEquals(90, statusJson(BatteryInfo(80, false, 30.0), 30f, 1, rotation = 90).getInt("rotation"))
+        assertEquals(0, statusJson(BatteryInfo(80, false, 30.0), 30f, 1, rotation = 0).getInt("rotation"))
     }
 
     @Test fun hotFlagAtThreshold() {

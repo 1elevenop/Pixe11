@@ -20,6 +20,12 @@ import dev.phonecam.ui.AspectSurfaceView
 /**
  * Landscape control screen: Start/Stop the service, show IP:port and pairing code, camera preview
  * (attached to the service while this Activity is visible), and a "Dim screen" black overlay.
+ *
+ * Orientation is sensorLandscape: both landscape directions. Turning between them neither restarts
+ * this Activity (configChanges) nor touches the stream, which the service owns. The preview needs no
+ * change either: the box keeps its landscape aspect, and the camera tags its preview buffers with
+ * NATIVE_WINDOW_TRANSFORM_INVERSE_DISPLAY, so SurfaceFlinger keeps the SurfaceView picture upright
+ * whichever way the display is turned. How the phone is held reaches the PC in STATUS `rotation`.
  */
 class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var preview: AspectSurfaceView

@@ -83,6 +83,7 @@ fun cameraCaps(id: String, ch: CameraCharacteristics, codecs: List<String> = ava
         maxAeRegions = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0,
         activeWidth = active?.width() ?: 0,
         activeHeight = active?.height() ?: 0,
+        sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
     )
 }
 

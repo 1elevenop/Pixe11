@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -21,6 +22,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import android.view.Display
+import android.view.OrientationEventListener
 import android.view.Surface
 import dev.phonecam.camera.CameraCaps
 import dev.phonecam.camera.CameraController
@@ -63,6 +66,10 @@ import java.util.concurrent.TimeUnit
  *
  * Battery: the encoder runs only while a client is authed; the camera runs while there is an encoder
  * or an attached preview.
+ *
+ * Orientation: while a client is authed an [OrientationEventListener] (here, not in the Activity, so
+ * it keeps working with the screen dimmed or off) tracks how the phone is held. STATUS carries the
+ * resulting `rotation` the PC applies ([streamRotation]); a change is sent at once.
  */
 class StreamService : Service() {
     inner class LocalBinder : Binder() {
@@ -79,6 +86,7 @@ class StreamService : Service() {
     private lateinit var wifi: WifiAddressWatcher
     private lateinit var advertiser: Advertiser
     private lateinit var cameraManager: CameraManager
+    private lateinit var orientationListener: OrientationEventListener
     private var foreground = false   // main thread
 
     /** Pairing code in force (rotated after too many wrong codes). Read on main. */
@@ -109,13 +117,13 @@ class StreamService : Service() {
     private val meter = StatsMeter()   // fed from the encoder output thread; thread-safe itself
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLocks = emptyList<WifiManager.WifiLock>()
+    private var orientation = OrientationQuantiser()
+    private var statusRunning = false
+    private var sentRotation: Int? = null
     private val statusTick = object : Runnable {
         override fun run() {
             try {
-                val (fps, kbps) = meter.snapshot(System.nanoTime())
-                val b = batteryInfo(registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
-                if (b.tempC >= HOT_C) log("battery is hot: ${b.tempC} C")
-                server.sendJson(MsgType.STATUS, statusJson(b, fps, kbps))
+                sendStatus()
             } catch (t: Throwable) {
                 log("status tick failed: $t")
             }
@@ -199,6 +207,9 @@ class StreamService : Service() {
         code = pairingCode(this)
         failedPairings = pairingFailures(this)
         cameraManager = getSystemService(CameraManager::class.java)
+        orientationListener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(degrees: Int) = post("orientation") { onOrientation(degrees) }
+        }
         camera = CameraController(this, ::log) { why -> post("camera failure") { onStreamFailed("camera: $why", null) } }
         server = StreamServer(PORT, code, listener, ::log, throttle = AuthThrottle(initialFailures = failedPairings))
         advertiser = Advertiser(this, ::log)
@@ -475,6 +486,7 @@ class StreamService : Service() {
             cameraId = id
             previewSize = previewSize(ch, cfg)
             main.post { refresh() }
+            sendRotationIfChanged()   // another sensor orientation / facing
         }
         when {
             enc != null && bitrateOnly -> {
@@ -529,10 +541,55 @@ class StreamService : Service() {
 
     private fun startStatusTicker() {
         ctl.removeCallbacks(statusTick)
+        if (!statusRunning) {
+            // Until the first reading, assume the phone is held the way the display is turned.
+            val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+            orientation = OrientationQuantiser(display?.let { deviceOrientationForDisplay(it.rotation * 90) })
+            if (orientationListener.canDetectOrientation()) orientationListener.enable()
+            else log("no orientation sensor; rotation follows the display at start")
+        }
+        statusRunning = true
+        sentRotation = null
         ctl.post(statusTick)   // first STATUS right away, then every second
     }
 
-    private fun stopStatusTicker() = ctl.removeCallbacks(statusTick)
+    private fun stopStatusTicker() {
+        ctl.removeCallbacks(statusTick)
+        if (statusRunning) orientationListener.disable()
+        statusRunning = false
+    }
+
+    private fun sendStatus() {
+        val (fps, kbps) = meter.snapshot(System.nanoTime())
+        val b = batteryInfo(registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+        if (b.tempC >= HOT_C) log("battery is hot: ${b.tempC} C")
+        val rotation = currentRotation()
+        server.sendJson(MsgType.STATUS, statusJson(b, fps, kbps, rotation))
+        sentRotation = rotation
+    }
+
+    /** STATUS `rotation` for the current camera and how the phone is held; null while unknown. */
+    private fun currentRotation(): Int? {
+        val held = orientation.quadrant ?: return null
+        val caps = cameras[cameraId] ?: return null
+        return streamRotation(held, caps.sensorOrientation, front = caps.facing == "front")
+    }
+
+    private fun onOrientation(degrees: Int) {
+        if (!statusRunning) return   // a reading queued before the listener was disabled
+        val before = orientation.quadrant
+        if (orientation.update(degrees) != before) {
+            log("phone held at ${orientation.quadrant} deg; stream rotation ${currentRotation()}")
+            sendRotationIfChanged()
+        }
+    }
+
+    /** Sends STATUS now (rather than at the next tick) when the PC's rotation would change. */
+    private fun sendRotationIfChanged() {
+        if (statusRunning && currentRotation() != sentRotation) {
+            try { sendStatus() } catch (t: Throwable) { log("status send failed: $t") }
+        }
+    }
 
     // ---- helpers ----
 

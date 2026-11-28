@@ -25,11 +25,15 @@ fun batteryInfo(level: Int, scale: Int, status: Int, tempTenthsC: Int): BatteryI
     return BatteryInfo(pct, charging, tempTenthsC / 10.0)
 }
 
-/** STATUS payload; `hot` appears only when the battery is at or above [HOT_C] (the PC ignores unknown keys). */
-fun statusJson(b: BatteryInfo, fps: Float, kbps: Int): JSONObject = JSONObject()
+/**
+ * STATUS payload; `hot` appears only when the battery is at or above [HOT_C], `rotation` (see
+ * [streamRotation]) once the phone's orientation is known. The PC ignores unknown keys.
+ */
+fun statusJson(b: BatteryInfo, fps: Float, kbps: Int, rotation: Int? = null): JSONObject = JSONObject()
     .put("battery", b.percent)
     .put("charging", b.charging)
     .put("temp_c", b.tempC)
     .put("fps", fps.toDouble())
     .put("bitrate_kbps", kbps)
     .also { if (b.tempC >= HOT_C) it.put("hot", true) }
+    .also { if (rotation != null) it.put("rotation", rotation) }
