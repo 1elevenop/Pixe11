@@ -1,8 +1,9 @@
 """Right-hand control panel: camera, stream and output settings.
 
-Emits `command(dict)` with CONTROL payloads and `transform_changed(mirror, flip, rotate)` for
-the local output transform. Camera controls are enabled only when the selected camera's
-HELLO entry advertises the matching capability; stream settings and the mic work whenever
+Emits `command(dict)` with CONTROL payloads, `transform_changed(mirror, flip, rotate)` for
+the local output transform and `auto_rotate_changed(on)` for following the phone's rotation.
+Camera controls are enabled only when the selected camera's HELLO entry advertises the
+matching capability; stream settings and the mic work whenever
 a phone is connected. The stream widgets mirror every CONFIG from the phone (`set_config`),
 so they always show what is really streaming and the next change starts from it.
 """
@@ -123,6 +124,7 @@ def _set_items_enabled(combo: QComboBox, enabled: Callable[[int], bool]) -> None
 class ControlPanel(QWidget):
     command = Signal(dict)
     transform_changed = Signal(bool, bool, int)
+    auto_rotate_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -233,6 +235,11 @@ class ControlPanel(QWidget):
         for deg in ROTATIONS:
             self.rotate_combo.addItem(f"{deg} deg", deg)
         form.addRow("Rotate", self.rotate_combo)
+        # The phone reports how it is held; on, that rotation is added to the one above.
+        self.auto_rotate_check = QCheckBox("Auto-rotate")
+        self.auto_rotate_check.setChecked(True)
+        self.auto_rotate_check.toggled.connect(self.auto_rotate_changed)
+        form.addRow(self.auto_rotate_check)
         self.mirror_check.toggled.connect(self._emit_transform)
         self.flip_check.toggled.connect(self._emit_transform)
         self.rotate_combo.currentIndexChanged.connect(self._emit_transform)
@@ -266,6 +273,18 @@ class ControlPanel(QWidget):
             for w in widgets:
                 w.blockSignals(False)
         self._emit_transform()
+
+    def auto_rotate(self) -> bool:
+        return self.auto_rotate_check.isChecked()
+
+    def set_auto_rotate(self, on: bool) -> None:
+        """Set the Auto-rotate checkbox; emits auto_rotate_changed once."""
+        self.auto_rotate_check.blockSignals(True)
+        try:
+            self.auto_rotate_check.setChecked(bool(on))
+        finally:
+            self.auto_rotate_check.blockSignals(False)
+        self.auto_rotate_changed.emit(self.auto_rotate())
 
     def focus_point_enabled(self) -> bool:
         """Tap-to-focus/meter needs a camera with focus or exposure control."""

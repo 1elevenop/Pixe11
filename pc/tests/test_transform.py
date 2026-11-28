@@ -69,3 +69,46 @@ def test_noop_returns_input_unchanged():
 def test_odd_dims_rejected():
     with pytest.raises(ValueError):
         nv12_transform(np.zeros((4, 3), np.uint8), 3, 2, True, False, 0)
+
+
+# -- auto-rotate: phone rotation combined with the user's transform ----------
+
+from phonecam.transform import effective_transform, status_rotation  # noqa: E402
+
+
+@pytest.mark.parametrize("status,expected", [
+    ({}, 0),                      # old phone: no key
+    ({"rotation": 0}, 0),
+    ({"rotation": 90}, 90),
+    ({"rotation": 180}, 180),
+    ({"rotation": 270}, 270),
+    ({"rotation": 45}, 0),        # not a quadrant
+    ({"rotation": "90"}, 0),
+    ({"rotation": None}, 0),
+    ({"rotation": True}, 0),
+])
+def test_status_rotation(status, expected):
+    assert status_rotation(status) == expected
+
+
+@pytest.mark.parametrize("manual", [0, 90, 180, 270])
+@pytest.mark.parametrize("phone", [0, 90, 180, 270])
+def test_auto_rotate_adds_phone_rotation_to_manual(manual, phone):
+    assert effective_transform(False, False, manual, phone, True) == (False, False, (manual + phone) % 360)
+    assert effective_transform(False, False, manual, phone, False) == (False, False, manual)
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("flip", [False, True])
+@pytest.mark.parametrize("manual", [0, 90, 180, 270])
+@pytest.mark.parametrize("phone", [0, 90, 180, 270])
+def test_effective_transform_is_upright_then_user_transform(mirror, flip, manual, phone):
+    """Output = the user's mirror/flip/rotate applied to the image the phone rotation made upright,
+    so "Mirror" still mirrors left-right when the phone is held portrait."""
+    w, h = 8, 4
+    src = make_nv12(w, h)
+    upright, uw, uh = nv12_transform(src, w, h, False, False, phone)
+    want, ww, wh = nv12_transform(upright, uw, uh, mirror, flip, manual)
+    got, gw, gh = nv12_transform(src, w, h, *effective_transform(mirror, flip, manual, phone, True))
+    assert (gw, gh) == (ww, wh)
+    assert np.array_equal(got, want)

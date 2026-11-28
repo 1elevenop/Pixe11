@@ -411,3 +411,28 @@ def test_pipeline_feeds_real_obs_vcam(fake_phone, make_pipeline):
     assert wait_for(lambda: rec.stats and rec.stats[-1]["fps"] >= 20, 4.0), rec.stats
     assert "OBS" in rec.stats[-1]["vcam"]
     assert rec.messages == []
+
+
+# -- auto-rotate -------------------------------------------------------------
+
+def test_auto_rotate_combines_phone_rotation_with_manual():
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    p.set_transform(False, False, 90)
+    assert p.effective_transform() == (False, False, 90)  # no STATUS yet
+    p.on_status({"battery": 50, "rotation": 270})
+    assert p.effective_transform() == (False, False, 0)   # auto-rotate is on by default
+    p.set_auto_rotate(False)
+    assert p.effective_transform() == (False, False, 90)  # manual only
+    p.set_auto_rotate(True)
+    p.on_status({"battery": 50})                          # old phone: no rotation key = 0
+    assert p.effective_transform() == (False, False, 90)
+
+
+def test_phone_rotation_applies_to_vcam_output(fake_phone, make_pipeline):
+    fake_phone.rotation = 90  # held portrait: the PC must turn the landscape stream upright
+    opener = Opener()
+    p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    rec = Recorder(p)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: any(c.size == (720, 1280) for c in opener.cams), 4.0)
+    assert wait_for(lambda: rec.previews and rec.previews[-1].shape == (1280, 720, 3), 2.0)

@@ -21,7 +21,7 @@ Maximum payload is 8 MiB (8388608 bytes). A receiver must treat an unknown type 
 | 5 | VIDEO | phone to PC | `flags:u8` (bit0 = keyframe), `pts_us:i64` BE, then Annex-B data. Keyframes always start with SPS/PPS (and VPS for hevc) |
 | 6 | AUDIO | phone to PC | `pts_us:i64` BE, then PCM (s16le, mono, 48 kHz, 10 ms chunks of 960 bytes) |
 | 7 | CONTROL | PC to phone | JSON `{"cmd":...}` |
-| 8 | STATUS | phone to PC | JSON `{"battery":int,"charging":bool,"temp_c":float,"fps":float,"bitrate_kbps":int}` once per second, plus `"hot":true` only while the battery is at or above 45 C |
+| 8 | STATUS | phone to PC | JSON `{"battery":int,"charging":bool,"temp_c":float,"fps":float,"bitrate_kbps":int}` once per second, plus `"hot":true` only while the battery is at or above 45 C, and `"rotation"` (see STATUS below) |
 | 9 | CONFIG | phone to PC | JSON `{"codec":"h264","width":1920,"height":1080,"fps":30,"bitrate_kbps":16000,"camera":"0"}`, sent before the first VIDEO and on every change (see CONFIG below) |
 
 ## Session order
@@ -45,6 +45,10 @@ The phone shows the number of failed attempts in its UI and notification. The PC
 ## CONFIG
 
 `{"codec","width","height","fps","bitrate_kbps","camera"}`: what the phone is really streaming. It is sent after HELLO, after every change, and also when a `stream` or `switch_camera` command is rejected, or when the phone falls back to another config at runtime. `camera` is the id (as in HELLO) of the camera producing the stream. It is optional: a PC must accept a CONFIG without it (older phones) and ignore unknown keys. The PC mirrors every CONFIG in its controls. It reopens its decoder only when `codec`, `width` or `height` change, so a bitrate-only or fps-only CONFIG does not interrupt decoding.
+
+## STATUS
+
+Besides the keys in the table, `rotation` is how many degrees clockwise (0, 90, 180 or 270) the PC must turn the stream so the picture is upright, given how the phone is held right now. The stream itself is always the sensor's native (landscape) image. The phone works it out from its orientation sensor quantised to a quadrant with hysteresis, the camera's sensor orientation and lens facing (the Camera2 JPEG orientation formula; the front camera counts the device's turn backwards). It is sent in every STATUS once known, and in an extra STATUS as soon as it changes (also after `switch_camera`). The key is optional: a PC must treat a STATUS without it (older phones) as 0, and also any value other than 0/90/180/270. The PC adds it to the user's own output rotation while its "Auto-rotate" option is on.
 
 ## CONTROL commands
 

@@ -43,3 +43,32 @@ def nv12_transform(
     out[:new_h] = y
     out[new_h:] = uv.reshape(new_h // 2, new_w)
     return out, new_w, new_h
+
+
+ROTATIONS = (0, 90, 180, 270)
+
+
+def status_rotation(status: dict) -> int:
+    """The STATUS `rotation` (clockwise degrees that make the phone's image upright).
+    Missing (older phones) or anything but 0/90/180/270 counts as 0."""
+    rot = status.get("rotation", 0)
+    if isinstance(rot, bool) or not isinstance(rot, int) or rot not in ROTATIONS:
+        return 0
+    return rot
+
+
+def effective_transform(
+    mirror: bool, flip: bool, rotate: int, phone_rotation: int, auto_rotate: bool,
+) -> tuple[bool, bool, int]:
+    """The single nv12_transform (mirror, flip, rotate) that first turns the stream upright by
+    `phone_rotation` (when `auto_rotate`) and then applies the user's mirror/flip/rotate.
+
+    nv12_transform mirrors and flips *before* rotating, so for a quarter-turn phone rotation the
+    user's mirror and flip swap axes: mirroring the upright image left-right is flipping the
+    sideways stream up-down.
+    """
+    if not auto_rotate or not phone_rotation:
+        return bool(mirror), bool(flip), rotate
+    if phone_rotation % 180:
+        mirror, flip = flip, mirror
+    return bool(mirror), bool(flip), (rotate + phone_rotation) % 360

@@ -24,7 +24,7 @@ from .audio import AudioOut
 from .decoder import Decoder
 from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
-from .transform import nv12_transform
+from .transform import effective_transform, nv12_transform, status_rotation
 from .vcam import VirtualCamOutput, VirtualCamUnavailable
 
 log = logging.getLogger("phonecam.pipeline")
@@ -79,7 +79,9 @@ class Pipeline:
         self._client: PhoneClient | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
-        self._transform: tuple[bool, bool, int] = (False, False, 0)
+        self._transform: tuple[bool, bool, int] = (False, False, 0)  # the user's (manual) transform
+        self._auto_rotate = True
+        self._phone_rotation = 0  # STATUS "rotation": what makes the phone's image upright
 
         # queue shared by the reader thread (producer) and the decode thread (consumer)
         self._cond = threading.Condition()
@@ -106,6 +108,7 @@ class Pipeline:
             self._waiting_key = False
             self._rx_bytes = 0
         self._status = {}
+        self._phone_rotation = 0
         self._stop.clear()
         self._thread = threading.Thread(target=self._decode_loop, name="phonecam-decode", daemon=True)
         self._thread.start()
@@ -138,6 +141,14 @@ class Pipeline:
         if rotate not in (0, 90, 180, 270):
             raise ValueError(f"rotate must be 0, 90, 180 or 270, got {rotate}")
         self._transform = (bool(mirror), bool(flip), int(rotate))
+
+    def set_auto_rotate(self, on: bool) -> None:
+        """On: the phone's STATUS rotation is added to the manual rotation (see effective_transform)."""
+        self._auto_rotate = bool(on)
+
+    def effective_transform(self) -> tuple[bool, bool, int]:
+        """(mirror, flip, rotate) applied to the output and inverted by preview_to_stream."""
+        return effective_transform(*self._transform, self._phone_rotation, self._auto_rotate)
 
     # -- ClientListener (reader thread) ----------------------------------
     # on_state and on_hello are the passthrough attributes set in __init__.
@@ -177,6 +188,7 @@ class Pipeline:
 
     def on_status(self, msg: dict) -> None:
         self._status = msg
+        self._phone_rotation = status_rotation(msg)
 
     def on_auth_fail(self, reason: str, retry_after_s: int | None) -> None:
         if reason == "rate_limited":
@@ -250,7 +262,7 @@ class Pipeline:
 
     def _transformed(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
         """(nv12 buffer, width, height, transformed?) after mirror/flip/rotate."""
-        mirror, flip, rotate = self._transform
+        mirror, flip, rotate = self.effective_transform()
         buf, w, h = nv12_transform(frame.to_ndarray(), frame.width, frame.height, mirror, flip, rotate)
         return buf, w, h, bool(mirror or flip or rotate)
 

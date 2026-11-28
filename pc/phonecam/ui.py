@@ -184,6 +184,9 @@ class MainWindow(QMainWindow):
         self.controls.set_transform(self._settings.value("output/mirror", False, type=bool),
                                     self._settings.value("output/flip", False, type=bool),
                                     self._settings.value("output/rotate", 0, type=int))
+        self.controls.auto_rotate_changed.connect(self._pipeline.set_auto_rotate)
+        self.controls.auto_rotate_changed.connect(lambda on: self._settings.setValue("output/auto_rotate", on))
+        self.controls.set_auto_rotate(self._settings.value("output/auto_rotate", True, type=bool))
         scroll = QScrollArea()
         scroll.setWidget(self.controls)
         scroll.setWidgetResizable(True)
@@ -347,7 +350,8 @@ class MainWindow(QMainWindow):
     def _on_preview_clicked(self, x: float, y: float) -> None:
         if not self.controls.focus_point_enabled():
             return
-        sx, sy = preview_to_stream(x, y, *self.controls.transform())
+        # The preview shows the output, so invert what was really applied (incl. the phone's rotation).
+        sx, sy = preview_to_stream(x, y, *self._pipeline.effective_transform())
         self._send_control({"cmd": "focus_point", "x": round(sx, 4), "y": round(sy, 4)})
 
     def _save_transform(self, mirror: bool, flip: bool, rotate: int) -> None:

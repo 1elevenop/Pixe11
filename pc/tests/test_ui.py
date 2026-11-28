@@ -396,3 +396,50 @@ def test_connect_to_streams_from_fake_phone(qapp, settings, fake_phone):
         assert pump(qapp, lambda: win.state_label.text() == "Streaming", 5.0)
     finally:
         win.close()
+
+
+def test_auto_rotate_defaults_on_and_is_remembered(qapp, settings):
+    win, _ = make_window(settings)
+    try:
+        assert win.controls.auto_rotate_check.isChecked()  # first run: on
+        assert win._pipeline._auto_rotate is True
+        win.controls.auto_rotate_check.setChecked(False)
+        assert win._pipeline._auto_rotate is False
+    finally:
+        win.close()
+    assert settings.value("output/auto_rotate", type=bool) is False
+
+    win, _ = make_window(settings)
+    try:
+        assert not win.controls.auto_rotate_check.isChecked()
+        assert win._pipeline._auto_rotate is False  # applied to the output, not just the widget
+    finally:
+        win.close()
+
+
+def test_preview_click_uses_the_phone_rotation(qapp, settings):
+    win, _ = make_window(settings)
+    sent = []
+    win._pipeline.send_control = lambda cmd: sent.append(cmd) or True
+    try:
+        win.resize(1200, 700)
+        win.show()
+        win.controls.set_hello(FULL_HELLO)
+        win._connected = True
+        win._pipeline.on_status({"rotation": 90})  # phone held portrait: output turned 90 deg
+        win.preview.set_frame(np.zeros((960, 540, 3), np.uint8))
+        qapp.processEvents()
+        rect = win.preview._image_rect()
+        # top-left quarter of the upright image = bottom-left of the sideways stream
+        pos = QPointF(rect.x() + rect.width() * 0.25, rect.y() + rect.height() * 0.1).toPoint()
+        QTest.mouseClick(win.preview, Qt.MouseButton.LeftButton, pos=pos)
+        assert len(sent) == 1
+        assert sent[0]["x"] == pytest.approx(0.1, abs=0.02)
+        assert sent[0]["y"] == pytest.approx(0.75, abs=0.02)
+
+        win.controls.auto_rotate_check.setChecked(False)  # manual only: no rotation
+        QTest.mouseClick(win.preview, Qt.MouseButton.LeftButton, pos=pos)
+        assert sent[1]["x"] == pytest.approx(0.25, abs=0.02)
+        assert sent[1]["y"] == pytest.approx(0.1, abs=0.02)
+    finally:
+        win.close()

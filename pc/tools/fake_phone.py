@@ -206,6 +206,8 @@ class _Session:
                     fps_measured = round(window_frames / elapsed, 1)
                 window_start, window_frames = now, 0
                 status = {"battery": 80, "charging": True, "temp_c": 30.0, "fps": fps_measured, "bitrate_kbps": bitrate}
+                if self._phone.rotation is not None:
+                    status["rotation"] = self._phone.rotation
                 self._send(encode_json(MsgType.STATUS, status))
                 next_status += STATUS_PERIOD
             wait = min(next_video, next_audio, next_status) - time.monotonic()
@@ -232,6 +234,7 @@ class FakePhone:
         self.controls: list[dict] = []
         self.connections = 0
         self.auth_fail: dict = {"reason": "bad_code"}  # AUTH_FAIL payload for a wrong code
+        self.rotation: int | None = None  # STATUS "rotation" (None: omitted, like an old phone)
         self._listener: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
         self._session: _Session | None = None
