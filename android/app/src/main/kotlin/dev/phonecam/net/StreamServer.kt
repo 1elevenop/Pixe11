@@ -109,7 +109,7 @@ class StreamServer(
         old?.close()
         sockets.forEach { try { it.close() } catch (_: IOException) {} }
         acceptThread?.join(2000)
-        threads.toList().forEach { it.join(2000) }
+        threads.toTypedArray().forEach { it.join(2000) }
         acceptThread = null
         timer = null
         serverSocket = null
