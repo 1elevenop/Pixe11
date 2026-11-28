@@ -90,6 +90,7 @@ class Pipeline:
         self._phone_rotation = 0  # STATUS "rotation": what makes the phone's image upright
         self._lut: NV12Tables | None = None  # colour LUT applied after the transform (None = off)
         self._vcam_enabled = True  # the user's "Start/Stop virtual camera"
+        self._look = None  # looks.LookProcessor applied after the LUT (None = off)
         self._source = None  # the running local source (sources.py), if any
 
         # queue shared by the reader thread (producer) and the decode thread (consumer)
@@ -158,6 +159,10 @@ class Pipeline:
         self._thread = threading.Thread(target=self._source_loop, args=(source,), name="phonecam-source",
                                         daemon=True)
         self._thread.start()
+
+    def set_look(self, processor) -> None:
+        """A built-in film look (looks.LookProcessor) for the output, after the LUT; None = off."""
+        self._look = processor
 
     def set_vcam_enabled(self, on: bool) -> None:
         """Off: nothing is sent to the virtual camera and it is closed (apps see it go away);
@@ -358,13 +363,16 @@ class Pipeline:
         return int(cfg.get("fps", 30)) or 30, key
 
     def _transformed(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
-        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate and the LUT."""
+        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, the LUT and the look."""
         mirror, flip, rotate = self.effective_transform()
         buf, w, h = nv12_transform(frame.to_ndarray(), frame.width, frame.height, mirror, flip, rotate)
         changed = bool(mirror or flip or rotate)
         lut = self._lut
         if lut is not None and not (w % 2 or h % 2):
             buf, changed = lut.apply(buf, w, h), True
+        look = self._look
+        if look is not None and not (w % 2 or h % 2):
+            buf, changed = look.apply(buf, w, h), True
         return buf, w, h, changed
 
     def _send_vcam(self, out: tuple[np.ndarray, int, int, bool], fps: int, last_error: str) -> str:

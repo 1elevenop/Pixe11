@@ -563,3 +563,39 @@ def test_image_source_and_vcam_switch(qapp, settings, tmp_path):
         assert not win._pipeline.vcam_enabled
     finally:
         win.close()
+
+
+def test_looks_card_selects_in_background_and_is_remembered(qapp, settings):
+    win, _ = make_window(settings)
+    try:
+        assert win.controls.look_key() == "" and win._pipeline._look is None
+        assert len(win.controls.look_buttons) == 12  # None + 11 looks
+        win.controls.look_buttons["cinestill800t"].click()
+        assert "Preparing CineStill 800T" in win.controls.look_note.text()
+        assert pump(qapp, lambda: win._pipeline._look is not None, 10)
+        assert win._pipeline._look.name == "CineStill 800T"
+        assert win.controls.look_note.text().startswith("Tungsten teal")
+        win.controls.set_look_strength_pct(0)
+        win._on_look_strength(0)  # 0 % = off, no processing at all
+        assert win._pipeline._look is None
+        win.controls.set_look_strength_pct(60)
+        win._on_look_strength(60)
+        assert pump(qapp, lambda: win._pipeline._look is not None and win._pipeline._look.strength == 0.6, 10)
+    finally:
+        win.close()
+    win, _ = make_window(settings)
+    try:
+        assert win.controls.look_key() == "cinestill800t" and win.controls.look_strength_pct() == 60
+        assert pump(qapp, lambda: win._pipeline._look is not None, 10)
+        win.controls.look_buttons[""].click()
+        assert win._pipeline._look is None
+    finally:
+        win.close()
+    assert settings.value("look/key") == ""
+
+
+def test_look_button_shows_the_ampersand(qapp):
+    from phonecam.controls import ControlPanel
+
+    panel = ControlPanel()
+    assert panel.look_buttons["bw"].text() == "Black && White Film"  # displays as "Black & White Film"

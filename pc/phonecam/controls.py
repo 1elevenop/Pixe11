@@ -15,7 +15,10 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QButtonGroup,
     QFormLayout,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -25,7 +28,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .theme import mono
+from .looks import LOOKS
+from .theme import mono, set_props
 from .widgets import Card, Segmented
 
 DEBOUNCE_MS = 150
@@ -138,6 +142,8 @@ class ControlPanel(QWidget):
     command = Signal(dict)
     transform_changed = Signal(bool, bool, int)
     auto_rotate_changed = Signal(bool)
+    look_selected = Signal(str)  # a looks.LOOKS key, or "" for none
+    look_strength_changed = Signal(int)  # percent 0..100
     lut_load_requested = Signal()
     lut_clear_requested = Signal()
     lut_strength_changed = Signal(int)  # percent 0..100
@@ -154,6 +160,7 @@ class ControlPanel(QWidget):
         layout.addWidget(self._build_stream())
         layout.addWidget(self._build_camera())
         layout.addWidget(self._build_output())
+        layout.addWidget(self._build_looks())
         layout.addWidget(self._build_lut())
         layout.addStretch(1)
         self.set_hello(None)
@@ -265,8 +272,59 @@ class ControlPanel(QWidget):
         self.rotate_combo.currentIndexChanged.connect(self._emit_transform)
         return box
 
+    def _build_looks(self) -> Card:
+        box = Card(6, "Looks")
+        track = set_props(QFrame(), role="segmented")
+        grid = QGridLayout(track)
+        grid.setContentsMargins(3, 3, 3, 3)
+        grid.setHorizontalSpacing(2)
+        grid.setVerticalSpacing(2)
+        self.look_group = QButtonGroup(self)
+        self.look_group.setExclusive(True)
+        self.look_buttons: dict[str, QPushButton] = {}
+        for i, (key, name) in enumerate([("", "None")] + [(lk.key, lk.name) for lk in LOOKS]):
+            b = set_props(QPushButton(name.replace("&", "&&")), segment=True)  # & would be a shortcut marker
+            b.setCheckable(True)
+            b.setToolTip(next((lk.note for lk in LOOKS if lk.key == key), "No look"))
+            b.clicked.connect(lambda _checked=False, k=key: self.look_selected.emit(k))
+            self.look_group.addButton(b)
+            self.look_buttons[key] = b
+            grid.addWidget(b, i // 2, i % 2)
+        self.look_buttons[""].setChecked(True)
+        box.add(track)
+        self.look_note = set_props(QLabel(), role="secondary")
+        self.look_note.setWordWrap(True)
+        box.add(self.look_note)
+        form = QFormLayout()
+        self.look_strength = SliderRow()
+        self.look_strength.configure(0, 100, 100, int, lambda v: f"{v} %")
+        self.look_strength.changed.connect(lambda v: self.look_strength_changed.emit(int(v)))
+        form.addRow("Strength", self.look_strength)
+        box.add(form)
+        self.set_look("")
+        return box
+
+    def set_look(self, key: str, status: str = "") -> None:
+        """Show `key` (\"\" = none) as the selected look without emitting look_selected;
+        `status` replaces the description (e.g. while it is being prepared)."""
+        button = self.look_buttons.get(key, self.look_buttons[""])
+        button.setChecked(True)
+        look = next((lk for lk in LOOKS if lk.key == key), None)
+        self.look_note.setText(status or (look.note if look else "Built-in film looks, applied after the LUT"))
+        self.look_strength.setEnabled(look is not None)
+
+    def look_key(self) -> str:
+        return next((k for k, b in self.look_buttons.items() if b.isChecked()), "")
+
+    def look_strength_pct(self) -> int:
+        return int(self.look_strength.value())
+
+    def set_look_strength_pct(self, pct: int) -> None:
+        """Set the look strength slider (clamped to 0..100) without emitting look_strength_changed."""
+        self.look_strength.configure(0, 100, max(0, min(100, int(pct))), int, lambda v: f"{v} %")
+
     def _build_lut(self) -> Card:
-        box = Card(6, "LUT")
+        box = Card(7, "LUT")
         form = _form(box)
         self.lut_name_label = QLabel()
         self.lut_name_label.setWordWrap(True)

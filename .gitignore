@@ -23,3 +23,6 @@ pc/native/eyex1-cam/x64/
 pc/native/eyex1-cam/src/**/x64/
 pc/native/eyex1-cam/dist/
 pc/vcam/
+
+# Rendered looks gallery (tools/looks_gallery.py)
+looks-gallery/

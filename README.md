@@ -113,6 +113,30 @@ re-blends (~20 ms). Measured on the development PC: 1080p about 6 ms per frame, 
 (`uv run python tools/bench_lut.py`), so 1080p30/60 and 2160p30 hold their frame rate. At 0 % or with no
 LUT loaded nothing extra runs.
 
+## Looks
+
+The "Looks" card has 11 built-in film looks, applied after the LUT on every source (phone, webcam,
+image): Kodak Gold 200, Kodak Portra 400, Fuji Superia 400, Polaroid Vintage, 90s Disposable Camera,
+Y2K Digicam, CineStill 800T, Black & White Film, Instax Pastel, Faded 90s Film and Dreamy Soft Focus.
+"Strength" blends from the original (0 %, which switches the look off entirely) to the full look. The
+choice and strength are remembered.
+
+Each look has two parts (`pc/phonecam/looks.py`):
+
+- a colour grade (white balance and exposure in linear light with a hue-preserving highlight
+  shoulder, a luminance tone curve, matte fade, split toning, per-hue saturation/shift, a channel mix
+  for B&W), evaluated exactly into the same NV12 tables as the LUT;
+- optical effects a LUT cannot do: animated film grain (strongest in the mid-tones, softer colour
+  dye grain), vignette, bloom/soft glow, CineStill-style red halation around highlights, and
+  digicam sharpening.
+
+All looks keep skin tones natural (tested), never invert a grey ramp, and cost 14-22 ms per 1080p
+frame on the development PC. Picking a look the first time prepares its table in the background
+(under 1.2 s); switching back is instant.
+
+`uv run --with pillow python tools/looks_gallery.py OUT_DIR [IMAGE ...]` renders every look on test
+images (Windows wallpapers and a colour/skin chart by default) side by side with the original.
+
 ## OBS
 
 Add **Video Capture Device** and choose **EyeX1**, and **Audio Input Capture** with **CABLE Output**.

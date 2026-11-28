@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 
 from .controls import ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
+from .looks import LOOKS_BY_KEY, LookProcessor
 from .lut import CubeError, Nv12Lut, load_cube
 from .pipeline import Pipeline, preview_to_stream
 from .sources import ImageSource, WebcamSource, list_webcams
@@ -92,6 +93,7 @@ class _Bridge(QObject):
     config = Signal(object)
     state = Signal(str)
     phones = Signal(object)
+    look_ready = Signal(int, object)  # (request number, LookProcessor or None)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -187,6 +189,7 @@ class MainWindow(QMainWindow):
         self._bridge.config.connect(self._on_config)
         self._bridge.state.connect(self._on_state)
         self._bridge.phones.connect(self._on_phones)
+        self._bridge.look_ready.connect(self._on_look_ready)
         self._pipeline.on_preview = self._bridge.post_preview
         self._pipeline.on_stats = self._bridge.stats.emit
         self._pipeline.on_message = self._bridge.message.emit
@@ -218,6 +221,10 @@ class MainWindow(QMainWindow):
         self.controls.lut_clear_requested.connect(self._clear_lut)
         self.controls.lut_strength_changed.connect(self._on_lut_strength)
         self.controls.set_lut_strength_pct(self._settings.value("output/lut_strength", 100, type=int))
+        self._look_request = 0
+        self.controls.look_selected.connect(self.select_look)
+        self.controls.look_strength_changed.connect(self._on_look_strength)
+        self.controls.set_look_strength_pct(self._settings.value("look/strength", 100, type=int))
         scroll = QScrollArea()
         scroll.setWidget(self.controls)
         scroll.setWidgetResizable(True)
@@ -232,6 +239,7 @@ class MainWindow(QMainWindow):
         lut_path = self._settings.value("output/lut_path", "", type=str)
         if lut_path:
             self.load_lut(lut_path)
+        self.select_look(self._settings.value("look/key", "", type=str))
 
         self._browser = browser_factory(self._bridge.phones.emit)
         self._browser.start()
@@ -574,6 +582,43 @@ class MainWindow(QMainWindow):
         self._settings.setValue("output/rotate", rotate)
 
     # -- LUT ------------------------------------------------------------
+
+    # -- looks ----------------------------------------------------------
+
+    def select_look(self, key: str) -> None:
+        """Use the built-in look `key` ("" = none). Its colour table takes up to ~1 s to bake the
+        first time, so that runs on a worker thread; the previous look stays until it is ready."""
+        look = LOOKS_BY_KEY.get(key)
+        self._settings.setValue("look/key", key if look else "")
+        self._look_request += 1
+        if look is None or self.controls.look_strength_pct() == 0:
+            self._pipeline.set_look(None)
+            self.controls.set_look(key if look else "")
+            return
+        request, strength = self._look_request, self.controls.look_strength_pct() / 100
+        self.controls.set_look(key, status=f"Preparing {look.name}...")
+
+        def bake() -> None:
+            try:
+                proc = LookProcessor(look, strength)
+            except Exception:
+                log.exception("look %s failed", key)
+                proc = None
+            self._bridge.look_ready.emit(request, proc)
+
+        threading.Thread(target=bake, name="eyex1-look", daemon=True).start()
+
+    def _on_look_ready(self, request: int, proc) -> None:
+        if request != self._look_request:
+            return  # a newer choice is on its way
+        self._pipeline.set_look(proc)
+        self.controls.set_look(proc.look.key if proc else "")
+        if proc is None:
+            self._on_message("That look could not be prepared (see the log).")
+
+    def _on_look_strength(self, pct: int) -> None:
+        self._settings.setValue("look/strength", pct)
+        self.select_look(self.controls.look_key())
 
     def _choose_lut(self) -> None:
         start = str(Path(self._settings.value("output/lut_path", "", type=str)).parent)
