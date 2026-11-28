@@ -87,6 +87,17 @@ def find_output_device(substr: str = "CABLE Input") -> int | None:
     return matches[0][0]
 
 
+def wasapi_settings(idx: int):
+    """WasapiSettings(auto_convert=True) for a WASAPI device, else None. In shared mode WASAPI only
+    accepts the mixer's own format, so a VB-Cable set to 44.1 kHz (or stereo) would refuse our
+    48 kHz mono int16 stream unless Windows is allowed to convert it."""
+    try:
+        api = sd.query_hostapis(sd.query_devices(idx)["hostapi"])["name"]
+    except Exception:
+        return None
+    return sd.WasapiSettings(auto_convert=True) if "wasapi" in str(api).lower() else None
+
+
 class AudioOut:
     def __init__(self, device_substr: str = "CABLE Input"):
         self._substr = device_substr
@@ -105,6 +116,7 @@ class AudioOut:
             stream = sd.RawOutputStream(
                 samplerate=RATE, channels=1, dtype="int16", device=idx,
                 blocksize=BLOCK_FRAMES, latency="low", callback=self._callback,
+                extra_settings=wasapi_settings(idx),
             )
             stream.start()
         except Exception as exc:

@@ -122,6 +122,33 @@ def test_start_stream_failure_sets_error(monkeypatch):
     assert "device busy" in out.error
 
 
+def test_wasapi_output_allows_format_conversion(monkeypatch):
+    devs = [{"name": "CABLE Input", "max_output_channels": 2, "hostapi": 0},
+            {"name": "CABLE Input", "max_output_channels": 2, "hostapi": 1}]
+    monkeypatch.setattr(sounddevice, "query_devices", lambda i=None, *a, **k: devs if i is None else devs[i])
+    monkeypatch.setattr(sounddevice, "query_hostapis",
+                        lambda i=None, *a, **k: [{"name": "MME"}, {"name": "Windows WASAPI"}][i])
+    made = []
+    monkeypatch.setattr(sounddevice, "WasapiSettings", lambda **kw: made.append(kw) or ("wasapi", kw))
+    assert audio.wasapi_settings(1) == ("wasapi", {"auto_convert": True})
+    assert audio.wasapi_settings(0) is None  # MME converts on its own
+    assert audio.wasapi_settings(99) is None  # lookup failure: open without extra settings
+
+    created = {}
+
+    class FakeStream:
+        def __init__(self, **kw):
+            created.update(kw)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(sounddevice, "RawOutputStream", FakeStream)
+    monkeypatch.setattr(audio, "find_output_device", lambda s: 1)
+    assert AudioOut().start() is True
+    assert created["extra_settings"] == ("wasapi", {"auto_convert": True})
+
+
 def test_start_push_stop_with_stream(monkeypatch):
     monkeypatch.setattr(audio, "find_output_device", lambda s: 3)
     created = {}
