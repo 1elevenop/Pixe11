@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -28,11 +28,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .effects import SLIDERS, Adjustments
 from .looks import LOOKS
 from .theme import mono, set_props
 from .widgets import Card, Segmented
 
 DEBOUNCE_MS = 150
+EFFECTS_DEBOUNCE_MS = 60  # effect bakes keep only the latest request, so react sooner
 RESOLUTIONS = [("720p", 1280, 720), ("1080p", 1920, 1080), ("2160p", 3840, 2160)]
 FPS_CHOICES = [30, 60]
 CODECS = ["h264", "hevc"]
@@ -71,7 +73,7 @@ class SliderRow(QWidget):
 
     changed = Signal(object)
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, debounce_ms: int = DEBOUNCE_MS):
         super().__init__(parent)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.label = mono(QLabel())
@@ -84,7 +86,7 @@ class SliderRow(QWidget):
         self._to_value: Callable[[int], object] = lambda i: i
         self._fmt: Callable[[object], str] = str
         self._silent = False
-        self._debounce = Debouncer(lambda: self.changed.emit(self.value()), parent=self)
+        self._debounce = Debouncer(lambda: self.changed.emit(self.value()), debounce_ms, parent=self)
         self.slider.valueChanged.connect(self._on_moved)
 
     def configure(self, lo: int, hi: int, pos: int, to_value: Callable[[int], object],
@@ -147,6 +149,7 @@ class ControlPanel(QWidget):
     lut_load_requested = Signal()
     lut_clear_requested = Signal()
     lut_strength_changed = Signal(int)  # percent 0..100
+    effects_changed = Signal(object)  # effects.Adjustments
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -162,6 +165,7 @@ class ControlPanel(QWidget):
         layout.addWidget(self._build_output())
         layout.addWidget(self._build_looks())
         layout.addWidget(self._build_lut())
+        layout.addWidget(self._build_effects())
         layout.addStretch(1)
         self.set_hello(None)
 
@@ -356,6 +360,58 @@ class ControlPanel(QWidget):
     def set_lut_strength_pct(self, pct: int) -> None:
         """Set the strength slider (clamped to 0..100) without emitting lut_strength_changed."""
         self.lut_strength.configure(0, 100, max(0, min(100, int(pct))), int, lambda v: f"{v} %")
+
+    def _build_effects(self) -> Card:
+        box = Card(8, "Effects")
+        hint = set_props(QLabel("Live on the virtual camera, after the look and LUT. Double-click a slider to reset it."),
+                         role="hint")
+        hint.setWordWrap(True)
+        box.add(hint)
+        self.effect_sliders: dict[str, SliderRow] = {}
+        form = _form(box)  # one form, so every slider lines up
+        section = None
+        for sl in SLIDERS:
+            if sl.section != section:
+                section = sl.section
+                form.addRow(set_props(QLabel(section), role="secondary"))
+            row = SliderRow(debounce_ms=EFFECTS_DEBOUNCE_MS)
+            row.changed.connect(lambda _v: self.effects_changed.emit(self.effects()))
+            row.slider.installEventFilter(self)
+            row.slider.setProperty("effect", sl.key)
+            self.effect_sliders[sl.key] = row
+            form.addRow(sl.label, row)
+        self.effects_reset_button = QPushButton("Reset all")
+        self.effects_reset_button.clicked.connect(self._reset_effects)
+        box.add(self.effects_reset_button)
+        self.set_effects(Adjustments())
+        return box
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        key = obj.property("effect") if isinstance(obj, QSlider) else None
+        if key and event.type() == QEvent.Type.MouseButtonDblClick:
+            self.set_effects(self.effects().with_value(key, 0.0))
+            self.effects_changed.emit(self.effects())
+            return True
+        return super().eventFilter(obj, event)
+
+    def effects(self) -> Adjustments:
+        adj = Adjustments()
+        for key, row in self.effect_sliders.items():
+            adj = adj.with_value(key, float(row.value()))
+        return adj
+
+    def set_effects(self, adj: Adjustments) -> None:
+        """Show `adj` on the sliders without emitting effects_changed."""
+        for sl in SLIDERS:
+            row = self.effect_sliders[sl.key]
+            row._debounce.cancel()
+            lo, hi = round(sl.lo / sl.step), round(sl.hi / sl.step)
+            pos = max(lo, min(hi, round(getattr(adj, sl.key) / sl.step)))
+            row.configure(lo, hi, pos, lambda i, st=sl.step: round(i * st, 2), sl.fmt)
+
+    def _reset_effects(self) -> None:
+        self.set_effects(Adjustments())
+        self.effects_changed.emit(self.effects())
 
     @staticmethod
     def _with_auto(auto: QCheckBox, row: SliderRow) -> QWidget:

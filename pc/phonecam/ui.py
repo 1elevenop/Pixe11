@@ -42,6 +42,8 @@ from PySide6.QtWidgets import (
 
 from .controls import ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
+from .effects import SLIDERS, Adjustments
+from .effects import bake as bake_effects
 from .looks import LOOKS_BY_KEY, LookProcessor
 from .lut import CubeError, Nv12Lut, load_cube
 from .pipeline import Pipeline, preview_to_stream
@@ -94,6 +96,7 @@ class _Bridge(QObject):
     state = Signal(str)
     phones = Signal(object)
     look_ready = Signal(int, object)  # (request number, LookProcessor or None)
+    effects_ready = Signal(int, object, bool)  # (request number, NV12Tables or None, failed?)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -190,6 +193,7 @@ class MainWindow(QMainWindow):
         self._bridge.state.connect(self._on_state)
         self._bridge.phones.connect(self._on_phones)
         self._bridge.look_ready.connect(self._on_look_ready)
+        self._bridge.effects_ready.connect(self._on_effects_ready)
         self._pipeline.on_preview = self._bridge.post_preview
         self._pipeline.on_stats = self._bridge.stats.emit
         self._pipeline.on_message = self._bridge.message.emit
@@ -225,6 +229,10 @@ class MainWindow(QMainWindow):
         self.controls.look_selected.connect(self.select_look)
         self.controls.look_strength_changed.connect(self._on_look_strength)
         self.controls.set_look_strength_pct(self._settings.value("look/strength", 100, type=int))
+        self._effects_request = 0
+        self._effects_busy = False
+        self._effects_pending: Adjustments | None = None
+        self.controls.effects_changed.connect(self.apply_effects)
         scroll = QScrollArea()
         scroll.setWidget(self.controls)
         scroll.setWidgetResizable(True)
@@ -241,6 +249,11 @@ class MainWindow(QMainWindow):
         if lut_path:
             self.load_lut(lut_path)
         self.select_look(self._settings.value("look/key", "", type=str))
+        saved = Adjustments()
+        for sl in SLIDERS:
+            saved = saved.with_value(sl.key, self._settings.value(f"effects/{sl.key}", 0.0, type=float))
+        self.controls.set_effects(saved)
+        self.apply_effects(saved)
 
         self._browser = browser_factory(self._bridge.phones.emit)
         self._browser.start()
@@ -626,6 +639,45 @@ class MainWindow(QMainWindow):
         self.controls.set_look(proc.look.key if proc else "")
         if proc is None:
             self._on_message("That look could not be prepared (see the log).")
+
+    # -- effects ----------------------------------------------------------
+
+    def apply_effects(self, adj: Adjustments) -> None:
+        """Save the slider values and bake them into the output on a worker thread (~0.25 s).
+        One bake at a time; while it runs only the latest request is kept, so dragging a slider
+        never queues stale work. The previous effects stay on the video until the new ones are ready."""
+        for sl in SLIDERS:
+            self._settings.setValue(f"effects/{sl.key}", getattr(adj, sl.key))
+        self._effects_request += 1
+        if adj.is_identity:
+            self._effects_pending = None
+            self._pipeline.set_effects(None)
+            return
+        if self._effects_busy:
+            self._effects_pending = adj
+            return
+        self._effects_busy = True
+        request = self._effects_request
+
+        def work() -> None:
+            try:
+                tables, failed = bake_effects(adj), False
+            except Exception:
+                log.exception("effects bake failed")
+                tables, failed = None, True
+            self._bridge.effects_ready.emit(request, tables, failed)
+
+        threading.Thread(target=work, name="eyex1-effects", daemon=True).start()
+
+    def _on_effects_ready(self, request: int, tables, failed: bool) -> None:
+        self._effects_busy = False
+        if request == self._effects_request:
+            self._pipeline.set_effects(tables)
+            if failed:
+                self._on_message("The effects could not be prepared (see the log).")
+        pending, self._effects_pending = self._effects_pending, None
+        if pending is not None:
+            self.apply_effects(pending)
 
     def _on_look_strength(self, pct: int) -> None:
         self._settings.setValue("look/strength", pct)

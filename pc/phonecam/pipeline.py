@@ -91,6 +91,7 @@ class Pipeline:
         self._lut: NV12Tables | None = None  # colour LUT applied after the transform (None = off)
         self._vcam_enabled = True  # the user's "Start/Stop virtual camera"
         self._look = None  # looks.LookProcessor applied after the LUT (None = off)
+        self._effects: NV12Tables | None = None  # live effects (effects.py) after the look (None = off)
         self._source = None  # the running local source (sources.py), if any
 
         # queue shared by the reader thread (producer) and the decode thread (consumer)
@@ -163,6 +164,10 @@ class Pipeline:
     def set_look(self, processor) -> None:
         """A built-in film look (looks.LookProcessor) for the output, after the LUT; None = off."""
         self._look = processor
+
+    def set_effects(self, tables: NV12Tables | None) -> None:
+        """Live effect sliders baked into colour tables (effects.bake), applied last; None = off."""
+        self._effects = tables
 
     def set_vcam_enabled(self, on: bool) -> None:
         """Off: nothing is sent to the virtual camera and it is closed (apps see it go away);
@@ -363,7 +368,7 @@ class Pipeline:
         return int(cfg.get("fps", 30)) or 30, key
 
     def _transformed(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
-        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, the LUT and the look."""
+        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, the LUT, the look and the effects."""
         mirror, flip, rotate = self.effective_transform()
         buf, w, h = nv12_transform(frame.to_ndarray(), frame.width, frame.height, mirror, flip, rotate)
         changed = bool(mirror or flip or rotate)
@@ -373,6 +378,9 @@ class Pipeline:
         look = self._look
         if look is not None and not (w % 2 or h % 2):
             buf, changed = look.apply(buf, w, h), True
+        effects = self._effects
+        if effects is not None and not (w % 2 or h % 2):
+            buf, changed = effects.apply(buf, w, h), True
         return buf, w, h, changed
 
     def _send_vcam(self, out: tuple[np.ndarray, int, int, bool], fps: int, last_error: str) -> str:

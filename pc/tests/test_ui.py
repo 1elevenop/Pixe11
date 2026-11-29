@@ -604,8 +604,8 @@ def test_look_button_shows_the_ampersand(qapp):
 def test_cards_are_numbered_collapsible_and_remembered(qapp, settings):
     win, _ = make_window(settings)
     cards = win.cards()
-    assert [c.index for c in cards] == list(range(1, 8))
-    assert [c.title for c in cards] == ["Source", "Virtual camera", "Stream", "Camera", "Output", "Looks", "LUT"]
+    assert [c.index for c in cards] == list(range(1, 9))
+    assert [c.title for c in cards] == ["Source", "Virtual camera", "Stream", "Camera", "Output", "Looks", "LUT", "Effects"]
     assert all(c.is_expanded() for c in cards)  # default open
     cards[3].tab.click()
     cards[6].tab.click()
@@ -615,7 +615,62 @@ def test_cards_are_numbered_collapsible_and_remembered(qapp, settings):
     win2, _ = make_window(settings)
     states = {c.key: c.is_expanded() for c in win2.cards()}
     assert states["camera"] is False and states["lut"] is False
-    assert sum(states.values()) == 5
+    assert sum(states.values()) == 6
     win2.cards()[3].tab.click()
     assert settings.value("cards/camera", type=bool) is True
     win2.close()
+
+
+def _wait(qapp, cond, timeout=5.0):
+    end = time.monotonic() + timeout
+    while not cond() and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.01)
+    return cond()
+
+
+def test_effects_sliders_bake_apply_and_are_remembered(qapp, settings):
+    from phonecam.effects import Adjustments
+
+    win, _ = make_window(settings)
+    assert win._pipeline._effects is None  # all sliders at 0: no stage at all
+    win.controls.effect_sliders["exposure"].slider.setValue(50)  # ticks of 0.01 stops
+    win.controls.effect_sliders["saturation"].slider.setValue(-30)
+    assert _wait(qapp, lambda: win._pipeline._effects is not None)
+    assert settings.value("effects/exposure", type=float) == 0.5
+    assert settings.value("effects/saturation", type=float) == -30
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.controls.effects() == Adjustments(exposure=0.5, saturation=-30)
+    assert _wait(qapp, lambda: win2._pipeline._effects is not None)
+    win2.controls.effects_reset_button.click()
+    assert win2._pipeline._effects is None and win2.controls.effects().is_identity
+    assert settings.value("effects/exposure", type=float) == 0
+    win2.close()
+
+
+def test_effects_latest_request_wins(qapp, settings):
+    from phonecam.effects import Adjustments
+
+    win, _ = make_window(settings)
+    for v in (0.1, 0.2, 0.3, 0.4):
+        win.apply_effects(Adjustments(exposure=v))
+    assert _wait(qapp, lambda: not win._effects_busy and win._effects_pending is None)
+    assert settings.value("effects/exposure", type=float) == 0.4
+    win.apply_effects(Adjustments(contrast=20))
+    win.apply_effects(Adjustments())  # back to zero while a bake runs: stays off when it lands
+    assert _wait(qapp, lambda: not win._effects_busy)
+    assert win._pipeline._effects is None
+    win.close()
+
+
+def test_effects_double_click_resets_one_slider(qapp, settings):
+    win, _ = make_window(settings)
+    seen = []
+    win.controls.effects_changed.connect(seen.append)
+    row = win.controls.effect_sliders["contrast"]
+    row.slider.setValue(40)
+    QTest.mouseDClick(row.slider, Qt.MouseButton.LeftButton)
+    assert row.value() == 0 and seen and seen[-1].contrast == 0
+    win.close()

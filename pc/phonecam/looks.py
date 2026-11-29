@@ -35,6 +35,15 @@ def luma(rgb: np.ndarray) -> np.ndarray:
     return rgb[..., 0] * _KR + rgb[..., 1] * _KG + rgb[..., 2] * _KB
 
 
+def max3(rgb: np.ndarray) -> np.ndarray:
+    """Per-pixel max of the three channels, (..., 1); much faster than .max(axis=-1) on (N, 3)."""
+    return np.maximum(np.maximum(rgb[..., 0:1], rgb[..., 1:2]), rgb[..., 2:3])
+
+
+def min3(rgb: np.ndarray) -> np.ndarray:
+    return np.minimum(np.minimum(rgb[..., 0:1], rgb[..., 1:2]), rgb[..., 2:3])
+
+
 def to_linear(rgb: np.ndarray) -> np.ndarray:
     return np.power(np.clip(rgb, 0, 1), GAMMA)
 
@@ -47,7 +56,7 @@ def _shoulder(lin: np.ndarray, knee: float = 0.8) -> np.ndarray:
     """Roll linear values above `knee` smoothly into 1, like film/print. Compresses the
     brightest channel and scales the others by the same factor, so bright colours keep their
     hue (a per-channel shoulder would turn bright skin yellow as red saturates first)."""
-    peak = lin.max(axis=-1, keepdims=True)
+    peak = max3(lin)
     over = np.maximum(peak - knee, 0)
     target = np.where(peak > knee, knee + (1 - knee) * (1 - np.exp(-over / (1 - knee))), peak)
     return lin * np.where(peak > 1e-6, target / np.maximum(peak, 1e-6), 1.0)
@@ -107,7 +116,7 @@ def tone(rgb: np.ndarray, curve: Callable[[np.ndarray], np.ndarray]) -> np.ndarr
     ratio = np.where(y > 1e-4, y2 / np.maximum(y, 1e-4), 1.0)[..., None]
     out = rgb * ratio
     # bright saturated colours can exceed 1: roll them toward white instead of clipping hue
-    over = np.maximum(out.max(axis=-1, keepdims=True) - 1.0, 0)
+    over = np.maximum(max3(out) - 1.0, 0)
     return np.clip(out + over * (1 - out), 0, 1)
 
 

@@ -32,15 +32,21 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
 - ❌ Release build: signed APK (keystore), versioning, install guide for sideloading
 - ❌ Battery-optimisation guide per brand (MIUI, One UI, ColorOS)
 
-### 3. Photo editing master controls (PC "Edit" panel) ❌
-Build a full adjustment panel applied to the live output (before/after looks). Sliders map to the
-colour table (fast, per-pixel colour) or to per-frame effects (spatial). Group as collapsible cards.
+### 3. Live effects panel for the virtual camera (PC card `08 Effects`) — in progress
+Sliders that change the virtual camera's video in real time (not a photo editor). Order on the output:
+transform → LUT → look → effects. Colour sliders are baked into one colour table (one pass per frame
+however many are set); spatial effects (blur, grain, lens…) will be per-frame passes.
+- ✅ Engine `pc/phonecam/effects.py`, card 08 with sliders, values remembered, Reset all, double-click resets one
+- ✅ Measured (1080p, this PC): effects add 3.2 ms/frame; LUT + look + effects 21.5 ms (budget 33 ms at 30 fps);
+  a slider change shows after ~0.3 s (60 ms wait + ~0.25 s bake on a worker thread; latest change wins)
+- ❌ 1080p60: LUT + look + effects is over the 16.7 ms frame budget (effects alone are fine); needs merging
+  the colour tables into one pass
 
 **A. Basic light & tone**
-- ❌ 1 Exposure · ❌ 2 Contrast · ❌ 3 Highlights · ❌ 4 Shadows · ❌ 5 Whites · ❌ 6 Blacks
+- ✅ 1 Exposure · ✅ 2 Contrast · ✅ 3 Highlights · ✅ 4 Shadows · ✅ 5 Whites · ✅ 6 Blacks
 
 **B. Colour control**
-- ❌ 7 Temperature · ❌ 8 Tint · ❌ 9 Saturation · ❌ 10 Vibrance · ❌ 11 HSL / Colour Mix
+- ✅ 7 Temperature · ✅ 8 Tint · ✅ 9 Saturation · ✅ 10 Vibrance · ❌ 11 HSL / Colour Mix
 - ❌ 12 Colour Grading · ❌ 13 RGB Calibration · ❌ 14 Split Toning
 
 **C. Tone & curve control**

@@ -539,3 +539,28 @@ def test_vcam_switch_stops_sending_and_reports_off(tmp_path):
         assert opener.frame_count() <= n + 1
     finally:
         p.disconnect()
+
+
+def test_effects_change_what_the_virtual_camera_receives(tmp_path):
+    from phonecam.effects import Adjustments, bake
+    from phonecam.sources import ImageSource
+
+    rgb = np.full((240, 320, 3), 90, np.uint8)
+    path = tmp_path / "grey.png"
+    write_png(path, rgb)
+    opener = Opener()
+    p = Pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    try:
+        p.start_source(ImageSource(str(path)))
+        assert wait_for(lambda: opener.frame_count() >= 2, 3.0)
+        before = opener.cams[0].frames[-1][:240].mean()
+        p.set_effects(bake(Adjustments(exposure=1.0)))
+        n = opener.frame_count()
+        assert wait_for(lambda: opener.frame_count() >= n + 2, 3.0)
+        assert opener.cams[0].frames[-1][:240].mean() > before + 20
+        p.set_effects(None)
+        n = opener.frame_count()
+        assert wait_for(lambda: opener.frame_count() >= n + 2, 3.0)
+        assert abs(opener.cams[0].frames[-1][:240].mean() - before) < 2
+    finally:
+        p.disconnect()
