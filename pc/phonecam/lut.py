@@ -222,21 +222,89 @@ def _chroma_map() -> np.ndarray:
 _CHROMA_MAP = _chroma_map()
 
 
+# luma levels the colour function is evaluated at (see Nv12Lut): 81 levels over the video range,
+# closer together in the shadows where film curves bend fastest, with knots exactly at its edges
+# 16 and 235. Measured against the exact table: every built-in look within 2 code values.
+Y_KNOTS = np.unique(np.concatenate([np.linspace(0, 16, 3), 16 + 219 * np.linspace(0, 1, 77) ** 1.6,
+                                    np.linspace(235, 255, 3)])).astype(np.float32)
+
+
+_knots_lock = threading.Lock()
+_knots: np.ndarray | None = None
+
+
+def knot_rgb() -> np.ndarray:
+    """The RGB colours a colour function is evaluated at for a fast bake: every table chroma
+    centre x Y_KNOTS, shape (levels, levels, knots, 3). Shared and read-only."""
+    global _knots
+    with _knots_lock:
+        if _knots is None:
+            levels = 1 << _CB
+            step = 256 / levels
+            centres = np.arange(levels, dtype=np.float32) * step + (step - 1) / 2
+            ku, kv, ky = np.meshgrid(centres, centres, Y_KNOTS, indexing="ij")
+            _knots = yuv_to_rgb(ky, ku, kv)
+            _knots.flags.writeable = False
+        return _knots
+
+
+_plain: np.ndarray | None = None
+
+
+def _plain_table() -> np.ndarray:
+    """The plain NV12 -> RGB -> NV12 round trip of every table entry (it never changes). Shared, read-only."""
+    global _plain
+    with _knots_lock:
+        if _plain is None:
+            levels = 1 << _CB
+            step = 256 / levels
+            centres = np.arange(levels, dtype=np.float32) * step + (step - 1) / 2
+            u, v, y = np.meshgrid(centres, centres, np.arange(256, dtype=np.float32), indexing="ij")
+            _plain = rgb_to_yuv(yuv_to_rgb(y, u, v))
+            _plain.flags.writeable = False
+        return _plain
+
+
+def _delta_from_knots(graded: np.ndarray, rgb: np.ndarray) -> np.ndarray:
+    """YUV change made at the knots, interpolated linearly along Y to all 256 levels."""
+    delta = rgb_to_yuv(graded) - rgb_to_yuv(rgb)  # (levels, levels, knots, 3)
+    k = np.clip(np.searchsorted(Y_KNOTS, np.arange(256), side="right") - 1, 0, len(Y_KNOTS) - 2)
+    t = ((np.arange(256) - Y_KNOTS[k]) / (Y_KNOTS[k + 1] - Y_KNOTS[k])).astype(np.float32)[:, None]
+    return delta[:, :, k] * (1 - t) + delta[:, :, k + 1] * t
+
+
 class Nv12Lut:
     """A .cube LUT baked for NV12 frames; `tables(strength)` gives what the pipeline applies."""
 
-    def __init__(self, cube: CubeLut, name: str = ""):
+    def __init__(self, cube: CubeLut, name: str = "", exact: bool = False):
+        """`exact`: evaluate the colour function at every one of the 256 luma levels. By default
+        it is evaluated at Y_KNOTS (81 levels, including the limited-range edges 16 and 235 where
+        the YUV -> RGB clip bends the curve) and the change it makes is interpolated linearly in
+        between: ~3x fewer evaluations, within 2 code values of the exact table on real colours."""
         self.cube = cube
         self.name = name or cube.title
         levels = 1 << _CB
         step = 256 / levels
         centres = np.arange(levels, dtype=np.float32) * step + (step - 1) / 2
         u, v, y = np.meshgrid(centres, centres, np.arange(256, dtype=np.float32), indexing="ij")
-        rgb = yuv_to_rgb(y, u, v)  # (levels, levels, 256, 3)
-        plain = rgb_to_yuv(rgb)
-        graded = rgb_to_yuv(np.clip(cube.apply_rgb(rgb), 0, 1))
+        plain = rgb_to_yuv(yuv_to_rgb(y, u, v))  # (levels, levels, 256, 3)
+        if exact:
+            graded = rgb_to_yuv(np.clip(cube.apply_rgb(yuv_to_rgb(y, u, v)), 0, 1))
+            self._delta = graded - plain
+        else:
+            rgb = knot_rgb()
+            self._delta = _delta_from_knots(np.clip(cube.apply_rgb(rgb), 0, 1), rgb)
         self._plain = plain
-        self._delta = graded - plain
+
+    @classmethod
+    def from_knots(cls, graded: np.ndarray, name: str = "") -> "Nv12Lut":
+        """A table from colours already graded at `knot_rgb()` (same shape): lets a caller cache
+        part of a colour chain and re-run only the part that changed."""
+        self = cls.__new__(cls)
+        self.cube, self.name = None, name
+        self._plain = _plain_table()
+        self._delta = _delta_from_knots(np.clip(graded, 0, 1), knot_rgb())
+        return self
 
     def tables(self, strength: float) -> NV12Tables:
         """Blend the LUT result with the plain round trip: 0 = no change, 1 = full LUT."""

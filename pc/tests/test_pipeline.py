@@ -448,7 +448,7 @@ def test_lut_applies_to_vcam_output_and_can_be_turned_off(fake_phone, make_pipel
     assert wait_for(lambda: opener.frame_count() >= 2, 3.0)
     plain = opener.cams[0].frames[-1].copy()
     tables = Nv12Lut(parse_cube(cube_text(2, INVERT))).tables(1.0)
-    p.set_lut(tables)
+    p.set_colour(tables)
     n = opener.frame_count()
     assert wait_for(lambda: opener.frame_count() >= n + 3, 3.0)
     graded = opener.cams[0].frames[-1]
@@ -458,7 +458,7 @@ def test_lut_applies_to_vcam_output_and_can_be_turned_off(fake_phone, make_pipel
     diff = lambda a, b: np.abs(a.astype(int) - b.astype(int))  # noqa: E731
     assert np.median(diff(graded, plain)) > 20
     assert np.median(diff(graded, expected)) <= 2
-    p.set_lut(None)
+    p.set_colour(None)
     n = opener.frame_count()
     assert wait_for(lambda: opener.frame_count() >= n + 3, 3.0)
     assert np.median(diff(opener.cams[0].frames[-1], plain)) <= 2
@@ -554,11 +554,11 @@ def test_effects_change_what_the_virtual_camera_receives(tmp_path):
         p.start_source(ImageSource(str(path)))
         assert wait_for(lambda: opener.frame_count() >= 2, 3.0)
         before = opener.cams[0].frames[-1][:240].mean()
-        p.set_effects(bake(Adjustments(exposure=1.0)))
+        p.set_colour(bake(Adjustments(exposure=1.0)))
         n = opener.frame_count()
         assert wait_for(lambda: opener.frame_count() >= n + 2, 3.0)
         assert opener.cams[0].frames[-1][:240].mean() > before + 20
-        p.set_effects(None)
+        p.set_colour(None)
         n = opener.frame_count()
         assert wait_for(lambda: opener.frame_count() >= n + 2, 3.0)
         assert abs(opener.cams[0].frames[-1][:240].mean() - before) < 2

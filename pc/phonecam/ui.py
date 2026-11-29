@@ -42,10 +42,10 @@ from PySide6.QtWidgets import (
 
 from .controls import ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
+from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments
-from .effects import bake as bake_effects
 from .looks import LOOKS_BY_KEY, LookProcessor
-from .lut import CubeError, Nv12Lut, load_cube
+from .lut import CubeError, CubeLut, load_cube
 from .pipeline import Pipeline, preview_to_stream
 from .sources import ImageSource, WebcamSource, list_webcams
 from .theme import ASSETS_DIR, mono, qcolor, set_props
@@ -95,8 +95,7 @@ class _Bridge(QObject):
     config = Signal(object)
     state = Signal(str)
     phones = Signal(object)
-    look_ready = Signal(int, object)  # (request number, LookProcessor or None)
-    effects_ready = Signal(int, object, bool)  # (request number, NV12Tables or None, failed?)
+    colour_ready = Signal(int, object, bool)  # (request number, NV12Tables or None, failed?)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -192,8 +191,7 @@ class MainWindow(QMainWindow):
         self._bridge.config.connect(self._on_config)
         self._bridge.state.connect(self._on_state)
         self._bridge.phones.connect(self._on_phones)
-        self._bridge.look_ready.connect(self._on_look_ready)
-        self._bridge.effects_ready.connect(self._on_effects_ready)
+        self._bridge.colour_ready.connect(self._on_colour_ready)
         self._pipeline.on_preview = self._bridge.post_preview
         self._pipeline.on_stats = self._bridge.stats.emit
         self._pipeline.on_message = self._bridge.message.emit
@@ -220,18 +218,21 @@ class MainWindow(QMainWindow):
         self.controls.auto_rotate_changed.connect(self._pipeline.set_auto_rotate)
         self.controls.auto_rotate_changed.connect(lambda on: self._settings.setValue("output/auto_rotate", on))
         self.controls.set_auto_rotate(self._settings.value("output/auto_rotate", True, type=bool))
-        self._lut: Nv12Lut | None = None
+        self._cube: CubeLut | None = None  # the loaded .cube LUT
+        self._cube_name = ""
+        self._cube_loads = 0  # identifies each load for the colour cache
+        self._colour_baker = ColourBaker()
+        self._colour_request = 0
+        self._colour_busy = False
+        self._colour_pending = False
+        self._restoring = True  # no colour bakes until every saved setting is back (one bake at the end)
         self.controls.lut_load_requested.connect(self._choose_lut)
         self.controls.lut_clear_requested.connect(self._clear_lut)
         self.controls.lut_strength_changed.connect(self._on_lut_strength)
         self.controls.set_lut_strength_pct(self._settings.value("output/lut_strength", 100, type=int))
-        self._look_request = 0
         self.controls.look_selected.connect(self.select_look)
         self.controls.look_strength_changed.connect(self._on_look_strength)
         self.controls.set_look_strength_pct(self._settings.value("look/strength", 100, type=int))
-        self._effects_request = 0
-        self._effects_busy = False
-        self._effects_pending: Adjustments | None = None
         self.controls.effects_changed.connect(self.apply_effects)
         scroll = QScrollArea()
         scroll.setWidget(self.controls)
@@ -253,7 +254,8 @@ class MainWindow(QMainWindow):
         for sl in SLIDERS:
             saved = saved.with_value(sl.key, self._settings.value(f"effects/{sl.key}", 0.0, type=float))
         self.controls.set_effects(saved)
-        self.apply_effects(saved)
+        self._restoring = False
+        self._update_colour()  # one bake for the restored LUT, look and effects together
 
         self._browser = browser_factory(self._bridge.phones.emit)
         self._browser.start()
@@ -610,80 +612,79 @@ class MainWindow(QMainWindow):
     # -- looks ----------------------------------------------------------
 
     def select_look(self, key: str) -> None:
-        """Use the built-in look `key` ("" = none). Its colour table takes up to ~1 s to bake the
-        first time, so that runs on a worker thread; the previous look stays until it is ready."""
+        """Use the built-in look `key` ("" = none). Its colour joins the output's colour table
+        (re-baked on a worker thread); its optical effects (glow, grain, ...) apply at once."""
         look = LOOKS_BY_KEY.get(key)
         self._settings.setValue("look/key", key if look else "")
-        self._look_request += 1
-        if look is None or self.controls.look_strength_pct() == 0:
+        strength = self.controls.look_strength_pct() / 100
+        if look is None or strength == 0:
             self._pipeline.set_look(None)
             self.controls.set_look(key if look else "")
-            return
-        request, strength = self._look_request, self.controls.look_strength_pct() / 100
-        self.controls.set_look(key, status=f"Preparing {look.name}...")
+        else:
+            proc = LookProcessor(look, strength, colour=False)
+            self._pipeline.set_look(proc if proc.has_effects else None)
+            self.controls.set_look(key, status=f"Preparing {look.name}...")
+        self._update_colour()
 
-        def bake() -> None:
+    # -- colour (LUT + look colour + effects colour, one table) ----------------
+
+    def _colour_state(self) -> ColourState:
+        look = LOOKS_BY_KEY.get(self.controls.look_key())
+        return ColourState(cube=self._cube, cube_id=f"{self._cube_loads}:{self._cube_name}",
+                           lut_strength=self.controls.lut_strength_pct() / 100,
+                           look=look, look_strength=self.controls.look_strength_pct() / 100,
+                           adj=self.controls.effects())
+
+    def _update_colour(self) -> None:
+        """Re-bake the output's colour table from the current LUT, look and effects (~0.1-0.4 s on a
+        worker thread). One bake at a time; changes made meanwhile are folded into one follow-up
+        bake, so dragging a slider never queues stale work. The old colours stay until it is ready."""
+        if self._restoring:
+            return
+        self._colour_request += 1
+        state = self._colour_state()
+        if state.is_identity:
+            self._colour_pending = False
+            self._pipeline.set_colour(None)
+            self.controls.set_look(self.controls.look_key())
+            return
+        if self._colour_busy:
+            self._colour_pending = True
+            return
+        self._colour_busy = True
+        request = self._colour_request
+
+        def work() -> None:
             try:
-                proc = LookProcessor(look, strength)
+                tables, failed = self._colour_baker.bake(state), False
             except Exception:
-                log.exception("look %s failed", key)
-                proc = None
+                log.exception("colour bake failed")
+                tables, failed = None, True
             try:
-                self._bridge.look_ready.emit(request, proc)
+                self._bridge.colour_ready.emit(request, tables, failed)
             except RuntimeError:  # the window closed while baking
                 pass
 
-        threading.Thread(target=bake, name="eyex1-look", daemon=True).start()
+        threading.Thread(target=work, name="eyex1-colour", daemon=True).start()
 
-    def _on_look_ready(self, request: int, proc) -> None:
-        if request != self._look_request:
-            return  # a newer choice is on its way
-        self._pipeline.set_look(proc)
-        self.controls.set_look(proc.look.key if proc else "")
-        if proc is None:
-            self._on_message("That look could not be prepared (see the log).")
+    def _on_colour_ready(self, request: int, tables, failed: bool) -> None:
+        self._colour_busy = False
+        if request == self._colour_request:
+            self._pipeline.set_colour(tables)
+            self.controls.set_look(self.controls.look_key())  # clears "Preparing ..."
+            if failed:
+                self._on_message("The colours could not be prepared (see the log).")
+        if self._colour_pending:
+            self._colour_pending = False
+            self._update_colour()
 
     # -- effects ----------------------------------------------------------
 
     def apply_effects(self, adj: Adjustments) -> None:
-        """Save the slider values and bake them into the output on a worker thread (~0.25 s).
-        One bake at a time; while it runs only the latest request is kept, so dragging a slider
-        never queues stale work. The previous effects stay on the video until the new ones are ready."""
+        """Save the slider values and bake them into the output's colour table."""
         for sl in SLIDERS:
             self._settings.setValue(f"effects/{sl.key}", getattr(adj, sl.key))
-        self._effects_request += 1
-        if adj.is_identity:
-            self._effects_pending = None
-            self._pipeline.set_effects(None)
-            return
-        if self._effects_busy:
-            self._effects_pending = adj
-            return
-        self._effects_busy = True
-        request = self._effects_request
-
-        def work() -> None:
-            try:
-                tables, failed = bake_effects(adj), False
-            except Exception:
-                log.exception("effects bake failed")
-                tables, failed = None, True
-            try:
-                self._bridge.effects_ready.emit(request, tables, failed)
-            except RuntimeError:  # the window closed while baking
-                pass
-
-        threading.Thread(target=work, name="eyex1-effects", daemon=True).start()
-
-    def _on_effects_ready(self, request: int, tables, failed: bool) -> None:
-        self._effects_busy = False
-        if request == self._effects_request:
-            self._pipeline.set_effects(tables)
-            if failed:
-                self._on_message("The effects could not be prepared (see the log).")
-        pending, self._effects_pending = self._effects_pending, None
-        if pending is not None:
-            self.apply_effects(pending)
+        self._update_colour()
 
     def _on_look_strength(self, pct: int) -> None:
         self._settings.setValue("look/strength", pct)
@@ -698,34 +699,33 @@ class MainWindow(QMainWindow):
     def load_lut(self, path: str) -> bool:
         """Load and apply a .cube LUT. On failure the LUT is cleared and the message says why."""
         try:
-            lut = Nv12Lut(load_cube(path), Path(path).name)
+            cube = load_cube(path)
         except CubeError as e:
             self._clear_lut()
             self._on_message(f"LUT not loaded: {e}")
             return False
-        self._lut = lut
+        self._cube, self._cube_name = cube, Path(path).name
+        self._cube_loads += 1
         self._settings.setValue("output/lut_path", str(path))
-        self.controls.set_lut_name(lut.name)
+        self.controls.set_lut_name(self._cube_name)
         self._apply_lut()
-        self._on_message(f"LUT loaded: {lut.name}", error=False)
+        self._on_message(f"LUT loaded: {self._cube_name}", error=False)
         return True
 
     def _clear_lut(self) -> None:
         if self.message_label.text().startswith("LUT loaded"):
             self.message_label.clear()  # no longer true
-        self._lut = None
+        self._cube, self._cube_name = None, ""
         self._settings.remove("output/lut_path")
         self.controls.set_lut_name(None)
-        self._pipeline.set_lut(None)
+        self._update_colour()
 
     def _on_lut_strength(self, pct: int) -> None:
         self._settings.setValue("output/lut_strength", pct)
         self._apply_lut()
 
     def _apply_lut(self) -> None:
-        pct = self.controls.lut_strength_pct()
-        # 0 % is an exact pass-through, so it skips the LUT (and its cost) entirely
-        self._pipeline.set_lut(self._lut.tables(pct / 100) if self._lut is not None and pct > 0 else None)
+        self._update_colour()  # 0 % (or no LUT) leaves it out of the colour table
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._browser.stop()

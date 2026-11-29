@@ -180,3 +180,19 @@ def test_apply_rejects_wrong_shape():
     tables = Nv12Lut(parse_cube(cube_text(2, IDENTITY))).tables(1.0)
     with pytest.raises(ValueError):
         tables.apply(np.zeros((10, 10), np.uint8), 10, 10)
+
+
+def test_fast_bake_matches_the_exact_table_on_real_colours():
+    from phonecam import effects, looks
+    from phonecam.lut import Nv12Lut, rgb_to_yuv, yuv_to_rgb
+
+    c = np.arange(64) * 4 + 1.5
+    u, v, y = np.meshgrid(c, c, np.arange(256), indexing="ij")
+    rgb = yuv_to_rgb(y, u, v)
+    real = np.abs(rgb_to_yuv(rgb) - np.stack([y, u, v], -1)).max(-1) < 0.6  # in gamut, not clipped
+    adj = effects.Adjustments(exposure=0.3, contrast=-15, shadows=30, blacks=18, mix_red_hue=40,
+                              grade_shadows_hue=200, grade_shadows_sat=30)
+    for cube in (looks._GradeCube(looks.LOOKS_BY_KEY["portra400"]), effects._GradeFn(effects.grade(adj))):
+        exact, fast = Nv12Lut(cube, exact=True), Nv12Lut(cube)
+        d = np.abs(np.rint(exact._plain + exact._delta) - np.rint(fast._plain + fast._delta)).max(-1)
+        assert d[real].max() <= 2

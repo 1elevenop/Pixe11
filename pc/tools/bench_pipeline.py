@@ -1,0 +1,52 @@
+"""Per-stage cost of the 1080p output chain (uv run python -m tools.bench_pipeline from pc/).
+
+Encodes a short synthetic H.264 clip, then times decode (d3d11va and software), transform, LUT,
+looks, effects and the NV12 -> BGR/RGB conversions for the virtual camera and the preview.
+"""
+import os, sys, time
+
+import av
+import numpy as np
+sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
+from av.codec.hwaccel import HWAccel
+from phonecam.transform import nv12_transform
+from phonecam.lut import Nv12Lut, parse_cube
+from phonecam import looks
+from phonecam.effects import Adjustments, bake
+from bench_lut import warm_cube
+W, H, N = 1920, 1080, 60
+enc = av.CodecContext.create("libx264", "w"); enc.width, enc.height, enc.pix_fmt = W, H, "yuv420p"
+enc.framerate = 30; enc.options = {"preset": "ultrafast", "tune": "zerolatency"}
+rng = np.random.default_rng(0); pkts = []
+for i in range(N):
+    img = np.roll(rng.integers(0, 255, (H, W, 3), np.uint8) // 4 + 100, i * 8, 1)
+    pkts += enc.encode(av.VideoFrame.from_ndarray(img, format="rgb24").reformat(format="yuv420p"))
+pkts += enc.encode(None)
+def t(label, fn, n=30):
+    fn(); s = time.perf_counter()
+    for _ in range(n): r = fn()
+    print(f"{label:34s} {(time.perf_counter()-s)/n*1e3:6.2f} ms"); return r
+for hw in (True, False):
+    ctx = av.CodecContext.create("h264", "r", **({"hwaccel": HWAccel(device_type="d3d11va")} if hw else {}))
+    s = time.perf_counter(); frames = []
+    for p in pkts: frames += ctx.decode(p)
+    el = time.perf_counter() - s
+    s = time.perf_counter(); arrs = [f.to_ndarray() for f in frames]; dl = time.perf_counter() - s
+    print(f"decode {'d3d11va' if hw else 'software'}: {el/len(frames)*1e3:6.2f} ms/frame, to_ndarray {dl/len(frames)*1e3:5.2f} ms ({frames[0].format.name})")
+f = arrs[10] if arrs[10].shape == (H*3//2, W) else av.VideoFrame.from_ndarray(arrs[10], format="yuv420p").reformat(format="nv12").to_ndarray()
+t("transform mirror", lambda: nv12_transform(f, W, H, True, False, 0))
+t("transform rotate 90", lambda: nv12_transform(f, W, H, False, False, 90))
+lut = Nv12Lut(parse_cube(warm_cube(33))).tables(1.0); t("LUT table", lambda: lut.apply(f, W, H))
+for k in ("portra400", "cinestill800t", "dreamy"):
+    lp = looks.LookProcessor(looks.LOOKS_BY_KEY[k], 1.0, seed=0); t(f"look {k}", lambda: lp.apply(f, W, H))
+eff = bake(Adjustments(exposure=.3, grade_shadows_sat=30, mix_red_hue=20)); t("effects table", lambda: eff.apply(f, W, H))
+from phonecam.colour import ColourBaker, ColourState
+state = ColourState(cube=parse_cube(warm_cube(33)), cube_id="warm", look=looks.LOOKS_BY_KEY["dreamy"],
+                    adj=Adjustments(exposure=.3, grade_shadows_sat=30, mix_red_hue=20))
+s0 = time.perf_counter(); merged = ColourBaker().bake(state)
+print(f"{'merged colour bake (LUT+look+effects)':34s} {(time.perf_counter()-s0)*1e3:6.0f} ms")
+t("merged colour table (one pass)", lambda: merged.apply(f, W, H))
+fx = looks.LookProcessor(looks.LOOKS_BY_KEY["dreamy"], 1.0, seed=0, colour=False)
+t("look optical effects only (dreamy)", lambda: fx.apply(f, W, H))
+t("vcam: nv12->bgr24 (swscale)", lambda: av.VideoFrame.from_ndarray(f, format="nv12").reformat(format="bgr24").to_ndarray())
+t("preview: nv12->rgb24 960x540", lambda: av.VideoFrame.from_ndarray(f, format="nv12").reformat(width=960, height=540, format="rgb24").to_ndarray())

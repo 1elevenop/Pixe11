@@ -88,10 +88,9 @@ class Pipeline:
         self._transform: tuple[bool, bool, int] = (False, False, 0)  # the user's (manual) transform
         self._auto_rotate = True
         self._phone_rotation = 0  # STATUS "rotation": what makes the phone's image upright
-        self._lut: NV12Tables | None = None  # colour LUT applied after the transform (None = off)
+        self._colour: NV12Tables | None = None  # LUT + look colour + effects colour, one table (colour.py)
         self._vcam_enabled = True  # the user's "Start/Stop virtual camera"
         self._look = None  # looks.LookProcessor applied after the LUT (None = off)
-        self._effects: NV12Tables | None = None  # live effects (effects.py) after the look (None = off)
         self._source = None  # the running local source (sources.py), if any
 
         # queue shared by the reader thread (producer) and the decode thread (consumer)
@@ -162,12 +161,8 @@ class Pipeline:
         self._thread.start()
 
     def set_look(self, processor) -> None:
-        """A built-in film look (looks.LookProcessor) for the output, after the LUT; None = off."""
+        """A look's optical effects (looks.LookProcessor, colour=False) after the colour table; None = off."""
         self._look = processor
-
-    def set_effects(self, tables: NV12Tables | None) -> None:
-        """Live effect sliders baked into colour tables (effects.bake), applied last; None = off."""
-        self._effects = tables
 
     def set_vcam_enabled(self, on: bool) -> None:
         """Off: nothing is sent to the virtual camera and it is closed (apps see it go away);
@@ -193,9 +188,10 @@ class Pipeline:
         """On: the phone's STATUS rotation is added to the manual rotation (see effective_transform)."""
         self._auto_rotate = bool(on)
 
-    def set_lut(self, tables: NV12Tables | None) -> None:
-        """Colour LUT for the output (virtual camera and preview); None turns it off."""
-        self._lut = tables
+    def set_colour(self, tables: NV12Tables | None) -> None:
+        """The output's colour table (colour.ColourBaker: LUT + look colour + effects colour);
+        None = no colour pass at all."""
+        self._colour = tables
 
     def effective_transform(self) -> tuple[bool, bool, int]:
         """(mirror, flip, rotate) applied to the output and inverted by preview_to_stream."""
@@ -368,19 +364,17 @@ class Pipeline:
         return int(cfg.get("fps", 30)) or 30, key
 
     def _transformed(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
-        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, the LUT, the look and the effects."""
+        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, the colour table and the look's optical effects."""
         mirror, flip, rotate = self.effective_transform()
         buf, w, h = nv12_transform(frame.to_ndarray(), frame.width, frame.height, mirror, flip, rotate)
         changed = bool(mirror or flip or rotate)
-        lut = self._lut
-        if lut is not None and not (w % 2 or h % 2):
-            buf, changed = lut.apply(buf, w, h), True
+        colour = self._colour
+        owned = False
+        if colour is not None and not (w % 2 or h % 2):
+            buf, changed, owned = colour.apply(buf, w, h), True, True  # a new buffer of our own
         look = self._look
         if look is not None and not (w % 2 or h % 2):
-            buf, changed = look.apply(buf, w, h), True
-        effects = self._effects
-        if effects is not None and not (w % 2 or h % 2):
-            buf, changed = effects.apply(buf, w, h), True
+            buf, changed = look.apply(buf, w, h, owned=owned), True
         return buf, w, h, changed
 
     def _send_vcam(self, out: tuple[np.ndarray, int, int, bool], fps: int, last_error: str) -> str:

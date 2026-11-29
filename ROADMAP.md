@@ -34,50 +34,61 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
 
 ### 3. Live effects panel for the virtual camera (PC card `08 Effects`) — in progress
 Sliders that change the virtual camera's video in real time (not a photo editor). Order on the output:
-transform → LUT → look → effects. Colour sliders are baked into one colour table (one pass per frame
-however many are set); spatial effects (blur, grain, lens…) will be per-frame passes.
+transform → one colour table (LUT → look colour → effects colour, `colour.py`) → the look's glow, grain etc.
+Colour sliders cost nothing extra per frame; spatial effects (blur, grain, lens…) are per-frame passes.
 - ✅ Engine `pc/phonecam/effects.py`, card 08 with sliders, values remembered, Reset all, double-click resets one
 - ✅ Measured (1080p, this PC): effects add 3.2 ms/frame; LUT + look + effects 21.5 ms (budget 33 ms at 30 fps);
   a slider change shows after ~0.3 s (60 ms wait + ~0.25 s bake on a worker thread; latest change wins);
   with colour mix and grading in use the bake is ~0.45 s; it is still one table pass per frame
   (3.2–4.5 ms at 1080p depending on the run)
-- ❌ 1080p60: LUT + look + effects is over the 16.7 ms frame budget (effects alone are fine); needs merging
-  the colour tables into one pass
+- ❌ 1080p60 with a look: the look's optical effects alone (~15 ms) fill the 16.7 ms frame budget → speed step 4 (GPU)
 
 **A. Basic light & tone**
 - ✅ 1 Exposure · ✅ 2 Contrast · ✅ 3 Highlights · ✅ 4 Shadows · ✅ 5 Whites · ✅ 6 Blacks
 
 **B. Colour control**
 - ✅ 7 Temperature · ✅ 8 Tint · ✅ 9 Saturation · ✅ 10 Vibrance · ✅ 11 HSL / Colour Mix (8 bands × hue/saturation/luminance)
-- ✅ 12 Colour Grading (shadows / midtones / highlights / global hue, saturation, luminance; blending, balance) · ❌ 13 RGB Calibration · ❌ 14 Split Toning (mostly covered by 12: shadows + highlights tint)
+- ✅ 12 Colour Grading (shadows / midtones / highlights / global hue, saturation, luminance; blending, balance)
 
-**C. Tone & curve control**
-- ❌ 15 Tone Curve · ❌ 16 RGB Point Curve · ❌ 17 Red curve · ❌ 18 Green curve · ❌ 19 Blue curve
+**C. Spatial effects (trimmed 2026-11-29: one slider per job, chosen to be visible on a webcam)**
+Each costs time on every frame on the CPU; GPU (speed step 4 below) brings each under ~1 ms.
+- ❌ Sharpen (engine exists in looks) · ❌ Clarity (texture + clarity in one)
+- ❌ Glow, with a Halation option (bloom, diffusion, soft focus in one; engines exist in looks)
+- ❌ Grain amount + size (engine exists) · ❌ Vignette (engine exists)
+- ❌ Chromatic aberration (fringing in one) · ❌ Light leaks (one overlay texture)
+- ❌ Zoom & frame: digital zoom, pan, aspect ratio (makes frames cheaper, not dearer)
 
-**D. Detail & atmosphere**
-- ❌ 20 Texture · ❌ 21 Clarity · ❌ 22 Dehaze · ❌ 23 Sharpening (✅ engine exists in looks)
-- ❌ 24 Noise Reduction · ❌ 25 Luminance NR · ❌ 26 Colour NR
-
-**E. Vintage & film effects**
-- ❌ 27 Grain · ❌ 28 Grain Size · ❌ 29 Grain Roughness (✅ grain engine exists; expose as sliders)
-- ❌ 30 Fade · ❌ 31 Matte · ❌ 32 Halation · ❌ 33 Bloom/Glow (✅ engines exist in looks)
-- ❌ 34 Light Leaks · ❌ 35 Dust & Scratches · ❌ 36 Vignette (✅ engine exists)
-- ❌ 37 Film Emulation (✅ via the 11 looks) · ❌ 38 Film Borders/Frames · ❌ 39 Light Diffusion · ❌ 40 Soft Focus
-
-**F. Optical & lens effects**
-- ❌ 41 Chromatic Aberration · ❌ 42 Colour Fringing · ❌ 43 Lens Correction · ❌ 44 Lens Distortion
-- ❌ 45 Optical Vignetting · ❌ 46 Lens Blur · ❌ 47 Bokeh · ❌ 48 Glow/Diffusion filters
-
-**G. Composition & perspective**
-- ❌ 49 Crop · ❌ 50 Straighten · ❌ 51 Geometry/Perspective · ❌ 52 Vertical correction
-- ❌ 53 Horizontal correction · ❌ 54 Aspect ratio
+**Dropped from the old 54-item list (and why)**
+- RGB calibration, tone/RGB/red/green/blue curves, fade, matte: the LUT, tone sliders and Blacks do this
+- Split toning: colour grading's shadows + highlights do this
+- Dehaze: rarely useful on a webcam; Contrast + Blacks cover most of it
+- Noise reduction (3 kinds): the phone camera already denoises; good NR is 30–100 ms/frame on the CPU
+- Dust & scratches, film borders: need image assets; video-call apps crop the frame edges
+- Film emulation: that is the 11 looks
+- Lens correction/distortion, straighten, perspective, vertical/horizontal: the phone is mounted; Rotate exists
+- Lens blur, bokeh: need person detection; possible later as its own "Background blur" feature
 
 **Presets from the slider recipes** ❌
 - ❌ Re-express the 11 looks as slider presets using the user's recipe values (Section 2 of the guide below),
   so selecting a look sets visible sliders the user can tweak and save as their own preset
 - ❌ Save / load / rename user presets
 
-**Performance target**: all sliders together must keep 1080p at 30 fps (currently looks use 14–22 ms/frame).
+**Performance target**: all sliders together keep 1080p at 30 fps, aiming for 60.
+
+**Speed steps (no quality loss)**
+- ✅ 1 One colour table for LUT + look colour + effects colour (`pc/phonecam/colour.py`): one pass instead of
+  three, quantised once (smoother gradients); colour work per frame 13.6 → 4.2 ms
+- ✅ 2 Faster bakes: colour evaluated at 81 luma levels (denser in the shadows) and interpolated, within 2 code
+  values of the exact table; LUT and look results cached. Re-bake after a change: effects slider ~0.13 s
+  (was 0.25–0.45 s), look strength ~0.14 s, LUT strength 0.05–0.17 s (0.44 s while a look is on: the look
+  has to re-run on the new LUT colours), new look ~0.5 s (was 1.2 s)
+- ✅ 3 Preview: already ≤960 px wide and ≤30 fps (1.6 ms); no cheaper option without a worse preview
+- ❌ 4 GPU (OpenGL via PySide6, no new dependency) for the look's optical effects and section C
+- ❌ 5 Re-measure decode on a real phone stream (d3d11va 4.8 ms incl. copy vs software 1.7 ms on a test clip)
+- Measured before (1080p, this PC): decode 4.8 · transform 2.5–2.9 · LUT 3.1 · look 13.5–14.8 ·
+  effects 2.8 · camera NV12→BGR 1.8 · preview 1.9 → worst case ~32 ms/frame
+- After steps 1–3 (same run, `uv run python -m tools.bench_pipeline`, a slower run than above): worst case
+  ~40 → ~31 ms; what is left is mostly the look's optical effects (~15 ms) → step 4
 
 #### Preset recipes (from the user's guide; approximate, not official film reproductions)
 | Look | Exp | Con | Hi | Sh | Wh | Bl | Temp | Tint | Vib | Sat | Tex | Clar | Dehaze | Grain/Size/Rough | Vig |

@@ -453,23 +453,24 @@ def test_lut_load_strength_clear_and_restore(qapp, settings, tmp_path):
     bad = tmp_path / "bad.cube"
     bad.write_text("LUT_1D_SIZE 2\n0 0 0\n1 1 1\n")
     win, _ = make_window(settings)
+    on = lambda: _wait(qapp, lambda: not win._colour_busy and win._pipeline._colour is not None)  # noqa: E731
     try:
-        assert win._pipeline._lut is None
+        assert win._pipeline._colour is None
         assert not win.controls.lut_clear_button.isEnabled()
         assert win.load_lut(str(good))
         assert win.controls.lut_name_label.text() == "invert.cube"
-        assert win._pipeline._lut is not None
-        win._on_lut_strength(0)  # 0 % = exact pass-through: no LUT work at all
+        assert on()
         win.controls.set_lut_strength_pct(0)
-        win._apply_lut()
-        assert win._pipeline._lut is None
+        win._on_lut_strength(0)  # 0 % = exact pass-through: no colour work at all
+        assert _wait(qapp, lambda: not win._colour_busy) and win._pipeline._colour is None
         win.controls.set_lut_strength_pct(60)
         win._on_lut_strength(60)
-        assert win._pipeline._lut is not None
+        assert on()
         assert not win.load_lut(str(bad))  # a bad file clears the LUT and says why
         assert "1D LUT" in win.message_label.text()
-        assert win._pipeline._lut is None
+        assert _wait(qapp, lambda: not win._colour_busy) and win._pipeline._colour is None
         assert win.load_lut(str(good))
+        assert on()
     finally:
         win.close()
     assert settings.value("output/lut_strength", type=int) == 60
@@ -477,9 +478,9 @@ def test_lut_load_strength_clear_and_restore(qapp, settings, tmp_path):
     win, _ = make_window(settings)  # restored on start
     try:
         assert win.controls.lut_strength_pct() == 60
-        assert win._pipeline._lut is not None
+        assert _wait(qapp, lambda: win._pipeline._colour is not None)
         win.controls.lut_clear_button.click()
-        assert win._pipeline._lut is None
+        assert _wait(qapp, lambda: not win._colour_busy) and win._pipeline._colour is None
     finally:
         win.close()
     assert not settings.value("output/lut_path", "")
@@ -487,7 +488,7 @@ def test_lut_load_strength_clear_and_restore(qapp, settings, tmp_path):
     settings.setValue("output/lut_path", str(tmp_path / "gone.cube"))
     win, _ = make_window(settings)  # a missing file on start clears it with a message
     try:
-        assert win._pipeline._lut is None
+        assert win._pipeline._colour is None
         assert "LUT not loaded" in win.message_label.text()
     finally:
         win.close()
@@ -572,12 +573,13 @@ def test_looks_card_selects_in_background_and_is_remembered(qapp, settings):
         assert len(win.controls.look_buttons) == 12  # None + 11 looks
         win.controls.look_buttons["cinestill800t"].click()
         assert "Preparing CineStill 800T" in win.controls.look_note.text()
-        assert pump(qapp, lambda: win._pipeline._look is not None, 10)
-        assert win._pipeline._look.name == "CineStill 800T"
+        assert win._pipeline._look is not None and win._pipeline._look.name == "CineStill 800T"
+        assert pump(qapp, lambda: win._pipeline._colour is not None and not win._colour_busy, 10)
         assert win.controls.look_note.text().startswith("Tungsten teal")
         win.controls.set_look_strength_pct(0)
         win._on_look_strength(0)  # 0 % = off, no processing at all
         assert win._pipeline._look is None
+        assert pump(qapp, lambda: not win._colour_busy, 10) and win._pipeline._colour is None
         win.controls.set_look_strength_pct(60)
         win._on_look_strength(60)
         assert pump(qapp, lambda: win._pipeline._look is not None and win._pipeline._look.strength == 0.6, 10)
@@ -633,19 +635,20 @@ def test_effects_sliders_bake_apply_and_are_remembered(qapp, settings):
     from phonecam.effects import Adjustments
 
     win, _ = make_window(settings)
-    assert win._pipeline._effects is None  # all sliders at 0: no stage at all
+    assert win._pipeline._colour is None  # all sliders at 0: no stage at all
     win.controls.effect_sliders["exposure"].slider.setValue(50)  # ticks of 0.01 stops
     win.controls.effect_sliders["saturation"].slider.setValue(-30)
-    assert _wait(qapp, lambda: win._pipeline._effects is not None)
+    assert _wait(qapp, lambda: win._pipeline._colour is not None)
     assert settings.value("effects/exposure", type=float) == 0.5
     assert settings.value("effects/saturation", type=float) == -30
     win.close()
 
     win2, _ = make_window(settings)
     assert win2.controls.effects() == Adjustments(exposure=0.5, saturation=-30)
-    assert _wait(qapp, lambda: win2._pipeline._effects is not None)
+    assert _wait(qapp, lambda: win2._pipeline._colour is not None)
     win2.controls.effects_reset_button.click()
-    assert win2._pipeline._effects is None and win2.controls.effects().is_identity
+    assert _wait(qapp, lambda: not win2._colour_busy) and win2._pipeline._colour is None
+    assert win2.controls.effects().is_identity
     assert settings.value("effects/exposure", type=float) == 0
     win2.close()
 
@@ -656,12 +659,12 @@ def test_effects_latest_request_wins(qapp, settings):
     win, _ = make_window(settings)
     for v in (0.1, 0.2, 0.3, 0.4):
         win.apply_effects(Adjustments(exposure=v))
-    assert _wait(qapp, lambda: not win._effects_busy and win._effects_pending is None)
+    assert _wait(qapp, lambda: not win._colour_busy and not win._colour_pending)
     assert settings.value("effects/exposure", type=float) == 0.4
     win.apply_effects(Adjustments(contrast=20))
     win.apply_effects(Adjustments())  # back to zero while a bake runs: stays off when it lands
-    assert _wait(qapp, lambda: not win._effects_busy)
-    assert win._pipeline._effects is None
+    assert _wait(qapp, lambda: not win._colour_busy)
+    assert win._pipeline._colour is None
     win.close()
 
 

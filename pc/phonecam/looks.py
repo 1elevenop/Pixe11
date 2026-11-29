@@ -443,12 +443,14 @@ class LookProcessor:
     frame; the per-pixel work then runs in horizontal stripes on the LUT thread pool, in integer
     maths. Caches per frame size."""
 
-    def __init__(self, look: Look, strength: float = 1.0, seed: int | None = None):
+    def __init__(self, look: Look, strength: float = 1.0, seed: int | None = None, colour: bool = True):
+        """`colour=False`: only the optical effects; the look's colour is then baked into the
+        output's single colour table (colour.py) instead of a table pass of its own."""
         if not 0.0 <= strength <= 1.0:
             raise ValueError(f"strength must be 0..1, got {strength}")
         self.look = look
         self.strength = strength
-        self._tables: NV12Tables = _baked(look).tables(strength)
+        self._tables: NV12Tables | None = _baked(look).tables(strength) if colour else None
         e, s = look.effects, strength
         self._grain = e.grain * s
         self._chroma_grain = e.grain * e.chroma_grain * s
@@ -472,8 +474,13 @@ class LookProcessor:
     def has_effects(self) -> bool:
         return bool(self._glow or self._halation or self._sharpen or self._vignette or self._grain)
 
-    def apply(self, frame: np.ndarray, w: int, h: int) -> np.ndarray:
-        out = self._tables.apply(frame, w, h)
+    def apply(self, frame: np.ndarray, w: int, h: int, owned: bool = False) -> np.ndarray:
+        """`owned`: the caller gives `frame` away, so the optical effects may draw on it in place
+        (saves a frame copy when there is no colour table of its own)."""
+        if self._tables is not None:
+            out = self._tables.apply(frame, w, h)
+        else:
+            out = frame if owned else np.array(frame, copy=True)
         if not self.has_effects:
             return out
         with self._lock:

@@ -363,7 +363,8 @@ class ControlPanel(QWidget):
 
     def _build_effects(self) -> Card:
         box = Card(8, "Effects")
-        hint = set_props(QLabel("Live on the virtual camera, after the look and LUT. Double-click a slider to reset it."),
+        hint = set_props(QLabel("Live on the virtual camera, on top of the LUT and the look's colours. "
+                                "Double-click a slider to reset it."),
                          role="hint")
         hint.setWordWrap(True)
         box.add(hint)
