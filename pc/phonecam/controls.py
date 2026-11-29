@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .effects import SLIDERS, Adjustments
+from .effects import GRADE_REGIONS, MIX_BANDS, SLIDERS, SLIDERS_BY_KEY, Adjustments
 from .looks import LOOKS
 from .theme import mono, set_props
 from .widgets import Card, Segmented
@@ -367,47 +367,71 @@ class ControlPanel(QWidget):
                          role="hint")
         hint.setWordWrap(True)
         box.add(hint)
-        self.effect_sliders: dict[str, SliderRow] = {}
+        self.effect_sliders: dict[str, SliderRow] = {}  # the plain sliders, by Adjustments field
+        self.pickers: dict[str, BandPicker] = {}  # sections whose sliders come per band / region
         form = _form(box)  # one form, so every slider lines up
-        section = None
-        for sl in SLIDERS:
-            if sl.section != section:
-                section = sl.section
-                form.addRow(set_props(QLabel(section), role="secondary"))
-            row = SliderRow(debounce_ms=EFFECTS_DEBOUNCE_MS)
-            row.changed.connect(lambda _v: self.effects_changed.emit(self.effects()))
-            row.slider.installEventFilter(self)
-            row.slider.setProperty("effect", sl.key)
-            self.effect_sliders[sl.key] = row
-            form.addRow(sl.label, row)
+        sections = list(dict.fromkeys(sl.section for sl in SLIDERS))
+        for section in sections:
+            form.addRow(set_props(QLabel(section), role="secondary"))
+            banded = [sl for sl in SLIDERS if sl.section == section and sl.band]
+            if banded:
+                self.pickers[section] = BandPicker(self, banded, form)
+            for sl in SLIDERS:
+                if sl.section == section and not sl.band:
+                    row = self._effect_row()
+                    row.slider.setProperty("effect", sl.key)
+                    self.effect_sliders[sl.key] = row
+                    form.addRow(sl.label, row)
+        mix = self.pickers["Colour mix"]
+        self.mix_rows, self.band_buttons, self.select_band = mix.rows, mix.buttons, mix.select
+        grading = self.pickers["Colour grading"]
+        self.grade_rows, self.region_buttons, self.select_region = grading.rows, grading.buttons, grading.select
         self.effects_reset_button = QPushButton("Reset all")
         self.effects_reset_button.clicked.connect(self._reset_effects)
         box.add(self.effects_reset_button)
         self.set_effects(Adjustments())
         return box
 
+    def _effect_row(self) -> SliderRow:
+        row = SliderRow(debounce_ms=EFFECTS_DEBOUNCE_MS)
+        row.changed.connect(lambda _v: self.effects_changed.emit(self.effects()))
+        row.slider.installEventFilter(self)
+        return row
+
+    @staticmethod
+    def _configure_effect(row: SliderRow, sl, value: float) -> None:
+        row._debounce.cancel()
+        lo, hi = round(sl.lo / sl.step), round(sl.hi / sl.step)
+        pos = max(lo, min(hi, round(value / sl.step)))
+        row.configure(lo, hi, pos, lambda i, st=sl.step: round(i * st, 2), sl.fmt)
+
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        key = obj.property("effect") if isinstance(obj, QSlider) else None
-        if key and event.type() == QEvent.Type.MouseButtonDblClick:
-            self.set_effects(self.effects().with_value(key, 0.0))
-            self.effects_changed.emit(self.effects())
-            return True
+        if isinstance(obj, QSlider) and event.type() == QEvent.Type.MouseButtonDblClick:
+            key = obj.property("effect")
+            picker = self.pickers.get(obj.property("picker") or "")
+            if picker is not None:
+                key = picker.key(obj.property("prop"))
+            if key:
+                self.set_effects(self.effects().with_value(key, 0.0))
+                self.effects_changed.emit(self.effects())
+                return True
         return super().eventFilter(obj, event)
 
     def effects(self) -> Adjustments:
         adj = Adjustments()
         for key, row in self.effect_sliders.items():
             adj = adj.with_value(key, float(row.value()))
+        for picker in self.pickers.values():
+            for key, value in picker.values.items():
+                adj = adj.with_value(key, value)
         return adj
 
     def set_effects(self, adj: Adjustments) -> None:
         """Show `adj` on the sliders without emitting effects_changed."""
-        for sl in SLIDERS:
-            row = self.effect_sliders[sl.key]
-            row._debounce.cancel()
-            lo, hi = round(sl.lo / sl.step), round(sl.hi / sl.step)
-            pos = max(lo, min(hi, round(getattr(adj, sl.key) / sl.step)))
-            row.configure(lo, hi, pos, lambda i, st=sl.step: round(i * st, 2), sl.fmt)
+        for key, row in self.effect_sliders.items():
+            self._configure_effect(row, SLIDERS_BY_KEY[key], getattr(adj, key))
+        for picker in self.pickers.values():
+            picker.load(adj)
 
     def _reset_effects(self) -> None:
         self.set_effects(Adjustments())
@@ -683,3 +707,79 @@ class ControlPanel(QWidget):
 
     def _emit_transform(self, *_args) -> None:
         self.transform_changed.emit(*self.transform())
+
+
+class BandPicker:
+    """One effects section whose sliders exist per band (colour mix: 8 colours; grading: 4 tone
+    regions): a row of band buttons and one slider per property, showing the selected band.
+    All values live in `values` (Adjustments field -> value); every slider move is stored at
+    once for the band shown, and switching band first sends any change still in its debounce."""
+
+    def __init__(self, panel: "ControlPanel", sliders: list, form: QFormLayout):
+        self._panel = panel
+        self.section = sliders[0].section
+        self._prefix = sliders[0].key.split("_", 1)[0]
+        self.values = {sl.key: 0.0 for sl in sliders}
+        self.bands = list(dict.fromkeys(sl.band for sl in sliders))
+        self.band = self.bands[0]
+        names = {b: n for b, n, *_ in (MIX_BANDS + GRADE_REGIONS)}
+        track = set_props(QFrame(), role="segmented")
+        grid = QGridLayout(track)
+        grid.setContentsMargins(3, 3, 3, 3)
+        grid.setSpacing(2)
+        group = QButtonGroup(panel)
+        group.setExclusive(True)
+        self.buttons: dict[str, QPushButton] = {}
+        self._names = names
+        for i, band in enumerate(self.bands):
+            b = set_props(QPushButton(names[band]), segment=True)
+            b.setCheckable(True)
+            b.clicked.connect(lambda _checked=False, k=band: self.select(k))
+            group.addButton(b)
+            self.buttons[band] = b
+            grid.addWidget(b, i // 4, i % 4)
+        self.buttons[self.band].setChecked(True)
+        form.addRow(track)
+        self.rows: dict[str, SliderRow] = {}
+        for sl in sliders:
+            if sl.band != self.band:
+                continue
+            row = panel._effect_row()
+            row.slider.setProperty("picker", self.section)
+            row.slider.setProperty("prop", sl.prop)
+            row.slider.valueChanged.connect(lambda _pos, p=sl.prop: self._store(p))
+            self.rows[sl.prop] = row
+            form.addRow(sl.label, row)
+
+    def key(self, prop: str, band: str | None = None) -> str:
+        return f"{self._prefix}_{band or self.band}_{prop}"
+
+    def _store(self, prop: str) -> None:
+        self.values[self.key(prop)] = float(self.rows[prop].value())
+        self._mark()
+
+    def _mark(self) -> None:
+        for band, button in self.buttons.items():
+            used = any(self.values[self.key(p, band)] for p in self.rows)
+            button.setText(f"{self._names[band]} •" if used else self._names[band])
+
+    def select(self, band: str) -> None:
+        pending = any(row._debounce.pending for row in self.rows.values())
+        for row in self.rows.values():
+            row._debounce.cancel()
+        if pending:
+            self._panel.effects_changed.emit(self._panel.effects())
+        self.band = band
+        self.buttons[band].setChecked(True)
+        self._show()
+
+    def _show(self) -> None:
+        for prop, row in self.rows.items():
+            key = self.key(prop)
+            ControlPanel._configure_effect(row, SLIDERS_BY_KEY[key], self.values[key])
+        self._mark()
+
+    def load(self, adj: Adjustments) -> None:
+        for key in self.values:
+            self.values[key] = getattr(adj, key)
+        self._show()

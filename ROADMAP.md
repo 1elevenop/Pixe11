@@ -38,7 +38,9 @@ transform → LUT → look → effects. Colour sliders are baked into one colour
 however many are set); spatial effects (blur, grain, lens…) will be per-frame passes.
 - ✅ Engine `pc/phonecam/effects.py`, card 08 with sliders, values remembered, Reset all, double-click resets one
 - ✅ Measured (1080p, this PC): effects add 3.2 ms/frame; LUT + look + effects 21.5 ms (budget 33 ms at 30 fps);
-  a slider change shows after ~0.3 s (60 ms wait + ~0.25 s bake on a worker thread; latest change wins)
+  a slider change shows after ~0.3 s (60 ms wait + ~0.25 s bake on a worker thread; latest change wins);
+  with colour mix and grading in use the bake is ~0.45 s; it is still one table pass per frame
+  (3.2–4.5 ms at 1080p depending on the run)
 - ❌ 1080p60: LUT + look + effects is over the 16.7 ms frame budget (effects alone are fine); needs merging
   the colour tables into one pass
 
@@ -46,8 +48,8 @@ however many are set); spatial effects (blur, grain, lens…) will be per-frame 
 - ✅ 1 Exposure · ✅ 2 Contrast · ✅ 3 Highlights · ✅ 4 Shadows · ✅ 5 Whites · ✅ 6 Blacks
 
 **B. Colour control**
-- ✅ 7 Temperature · ✅ 8 Tint · ✅ 9 Saturation · ✅ 10 Vibrance · ❌ 11 HSL / Colour Mix
-- ❌ 12 Colour Grading · ❌ 13 RGB Calibration · ❌ 14 Split Toning
+- ✅ 7 Temperature · ✅ 8 Tint · ✅ 9 Saturation · ✅ 10 Vibrance · ✅ 11 HSL / Colour Mix (8 bands × hue/saturation/luminance)
+- ✅ 12 Colour Grading (shadows / midtones / highlights / global hue, saturation, luminance; blending, balance) · ❌ 13 RGB Calibration · ❌ 14 Split Toning (mostly covered by 12: shadows + highlights tint)
 
 **C. Tone & curve control**
 - ❌ 15 Tone Curve · ❌ 16 RGB Point Curve · ❌ 17 Red curve · ❌ 18 Green curve · ❌ 19 Blue curve

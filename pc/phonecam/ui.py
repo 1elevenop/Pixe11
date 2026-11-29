@@ -628,7 +628,10 @@ class MainWindow(QMainWindow):
             except Exception:
                 log.exception("look %s failed", key)
                 proc = None
-            self._bridge.look_ready.emit(request, proc)
+            try:
+                self._bridge.look_ready.emit(request, proc)
+            except RuntimeError:  # the window closed while baking
+                pass
 
         threading.Thread(target=bake, name="eyex1-look", daemon=True).start()
 
@@ -665,7 +668,10 @@ class MainWindow(QMainWindow):
             except Exception:
                 log.exception("effects bake failed")
                 tables, failed = None, True
-            self._bridge.effects_ready.emit(request, tables, failed)
+            try:
+                self._bridge.effects_ready.emit(request, tables, failed)
+            except RuntimeError:  # the window closed while baking
+                pass
 
         threading.Thread(target=work, name="eyex1-effects", daemon=True).start()
 

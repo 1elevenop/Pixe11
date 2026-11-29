@@ -674,3 +674,51 @@ def test_effects_double_click_resets_one_slider(qapp, settings):
     QTest.mouseDClick(row.slider, Qt.MouseButton.LeftButton)
     assert row.value() == 0 and seen and seen[-1].contrast == 0
     win.close()
+
+
+def test_colour_mix_bands_keep_their_own_values(qapp, settings):
+    win, _ = make_window(settings)
+    c = win.controls
+    seen = []
+    c.effects_changed.connect(seen.append)
+    c.mix_rows["hue"].slider.setValue(40)  # red, still inside the debounce
+    c.band_buttons["blue"].click()  # switching band sends red's change first
+    assert seen and seen[-1].mix_red_hue == 40 and seen[-1].mix_blue_hue == 0
+    assert c.mix_rows["hue"].value() == 0 and c.band_buttons["red"].text().endswith("•")
+    c.mix_rows["sat"].slider.setValue(-25)
+    QTest.qWait(150)
+    assert seen[-1].mix_blue_sat == -25 and seen[-1].mix_red_hue == 40
+    QTest.mouseDClick(c.mix_rows["sat"].slider, Qt.MouseButton.LeftButton)  # resets blue only
+    assert c.effects().mix_blue_sat == 0 and c.effects().mix_red_hue == 40
+    assert _wait(qapp, lambda: settings.value("effects/mix_red_hue", type=float) == 40)
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.controls.effects().mix_red_hue == 40 and win2.controls.band_buttons["red"].text().endswith("•")
+    win2.controls.band_buttons["red"].click()
+    assert win2.controls.mix_rows["hue"].value() == 40
+    win2.controls.effects_reset_button.click()
+    assert win2.controls.effects().is_identity and win2.controls.mix_rows["hue"].value() == 0
+    assert not win2.controls.band_buttons["red"].text().endswith("•")
+    win2.close()
+
+
+def test_grading_regions_are_separate_from_colour_mix(qapp, settings):
+    win, _ = make_window(settings)
+    c = win.controls
+    seen = []
+    c.effects_changed.connect(seen.append)
+    c.mix_rows["hue"].slider.setValue(30)
+    QTest.qWait(150)
+    c.grade_rows["hue"].slider.setValue(200)  # shadows
+    c.grade_rows["sat"].slider.setValue(50)
+    c.region_buttons["highlights"].click()  # sends the shadows change first
+    assert seen[-1].grade_shadows_sat == 50 and seen[-1].grade_shadows_hue == 200
+    assert c.grade_rows["sat"].value() == 0 and c.region_buttons["shadows"].text().endswith("•")
+    c.region_buttons["shadows"].click()
+    QTest.mouseDClick(c.grade_rows["sat"].slider, Qt.MouseButton.LeftButton)
+    adj = c.effects()
+    assert adj.grade_shadows_sat == 0 and adj.grade_shadows_hue == 200 and adj.mix_red_hue == 30
+    c.effect_sliders["grade_balance"].slider.setValue(-40)
+    assert _wait(qapp, lambda: settings.value("effects/grade_balance", type=float) == -40)
+    win.close()
