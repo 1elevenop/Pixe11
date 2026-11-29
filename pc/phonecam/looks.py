@@ -437,6 +437,20 @@ def _resize_gray(img: np.ndarray, w: int, h: int) -> np.ndarray:
     return scaler.reformat(frame, width=w, height=h, interpolation="BILINEAR").to_ndarray()
 
 
+@dataclass
+class FrameFx:
+    """One frame's optical-effect inputs (LookProcessor.frame_params)."""
+    glow_y: np.ndarray | None  # (h/8, w/8) uint8 screen-blend amount, or None
+    push_u: np.ndarray | None  # (h/8, w/8) uint8, 128 = no chroma push
+    push_v: np.ndarray | None
+    sharpen_k: int  # unsharp amount x256 (0 = off)
+    vignette: float  # 0 = off
+    noise: np.ndarray | None  # (h+64, w+64) int16 grain in code values
+    chroma_noise: np.ndarray | None  # (h/2+64, w/2+64) int16
+    offsets: tuple[int, int, int, int]  # grain (x, y) and chroma grain (x, y) offsets, 0..63
+    grain_weight: np.ndarray  # (256,) int16, x256, by luma
+
+
 class LookProcessor:
     """Applies one look at a given strength to NV12 frames (one frame at a time per processor:
     the pipeline's worker thread). Full-frame maps (glow, sharpen blur) are computed once per
@@ -487,25 +501,40 @@ class LookProcessor:
             self._effects(out, w, h)
         return out
 
-    def _effects(self, out: np.ndarray, w: int, h: int) -> None:
-        y = out[:h]
-        uv = out[h:h + h // 2].reshape(h // 2, w // 2, 2)
-        glow_y = push_u = push_v = None
-        if self._glow or self._halation:
-            glow_y, push_u, push_v = self._glow_maps(y, w, h)
-        blur = None
-        if self._sharpen:
-            blur = _resize_gray(_resize_gray(y, max(2, w // 2), max(2, h // 2)), w, h).astype(np.int16)
-        gain = self._vignette_gain(w, h) if self._vignette else None
+    def frame_params(self, y: np.ndarray, w: int, h: int) -> FrameFx:
+        """Everything the per-pixel step needs for this frame: the small (1/8 size) glow maps,
+        the grain textures and this frame's random grain offsets. Used by the CPU path below and
+        by the GPU path (gpu.py), so both draw exactly the same effect."""
+        glow = self._glow_small(y, w, h) if (self._glow or self._halation) else (None, None, None)
         noise = self._noise(w, h) if self._grain else None
         chroma_k = int(self._chroma_grain / self._grain * 256) if (noise is not None and self._chroma_grain) else 0
         ox, oy, cx, cy = (int(v) for v in self._rng.integers(0, 64, 4))
-        sharpen_k = int(self._sharpen * 256)
+        return FrameFx(glow_y=glow[0], push_u=glow[1], push_v=glow[2], sharpen_k=int(self._sharpen * 256),
+                       vignette=self._vignette, noise=noise,
+                       chroma_noise=self._chroma_noise(w, h, chroma_k) if chroma_k else None,
+                       offsets=(ox, oy, cx, cy), grain_weight=self._grain_weight)
+
+    def _effects(self, out: np.ndarray, w: int, h: int) -> None:
+        y = out[:h]
+        uv = out[h:h + h // 2].reshape(h // 2, w // 2, 2)
+        fx = self.frame_params(y, w, h)
+        glow_y = push_u = push_v = None
+        if fx.glow_y is not None:
+            glow_y = _resize_gray(fx.glow_y, w, h)
+            push_u, push_v = (None if m is None else _resize_gray(m, w // 2, h // 2).astype(np.int16) - 128
+                              for m in (fx.push_u, fx.push_v))
+        blur = None
+        if fx.sharpen_k:
+            blur = _resize_gray(_resize_gray(y, max(2, w // 2), max(2, h // 2)), w, h).astype(np.int16)
+        gain = self._vignette_gain(w, h) if fx.vignette else None
+        noise = fx.noise
+        ox, oy, cx, cy = fx.offsets
+        sharpen_k = fx.sharpen_k
         rows = h // 2  # stripes on chroma rows so luma and chroma stay aligned
         threads = min(_MAX_THREADS, os.cpu_count() or 1) if w * h >= 640 * 360 else 1
         bounds = [rows * i // threads for i in range(threads + 1)]
 
-        cnoise = self._chroma_noise(w, h, chroma_k) if chroma_k else None
+        cnoise = fx.chroma_noise
 
         # 16-bit, in-place arithmetic: every product below fits (255*255, 255*256, 127*256).
         def stripe(r0: int, r1: int) -> None:
@@ -554,9 +583,9 @@ class LookProcessor:
         for f in futures:
             f.result()
 
-    def _glow_maps(self, y: np.ndarray, w: int, h: int):
-        """Full-res luma add map (uint8, for a screen blend) and chroma push maps (int32 at
-        chroma resolution, or None) for the glow/bloom and the halation."""
+    def _glow_small(self, y: np.ndarray, w: int, h: int):
+        """Glow/bloom and halation at 1/8 size: the luma add map (uint8, for a screen blend) and
+        the chroma push maps (uint8, 128 = no push, or None). Scaled up to full size by the caller."""
         e = self.look.effects
         sw, sh = max(8, w // 8), max(8, h // 8)
         small = _resize_gray(y, sw, sh).astype(np.float32) / 255
@@ -578,14 +607,9 @@ class LookProcessor:
             add_y += hal * 0.35
             push_v += hal * 0.55   # red
             push_u -= hal * 0.18   # toward orange rather than magenta
-        glow_y = _resize_gray(np.clip(add_y * 255, 0, 255).astype(np.uint8), w, h)
-        maps = []
-        for push in (push_u, push_v):
-            if not np.any(push):
-                maps.append(None)
-                continue
-            scaled = _resize_gray(np.clip(push * 127 + 128, 0, 255).astype(np.uint8), w // 2, h // 2)
-            maps.append(scaled.astype(np.int16) - 128)
+        glow_y = np.clip(add_y * 255, 0, 255).astype(np.uint8)
+        maps = [np.clip(push * 127 + 128, 0, 255).astype(np.uint8) if np.any(push) else None
+                for push in (push_u, push_v)]
         return glow_y, maps[0], maps[1]
 
     def _chroma_noise(self, w: int, h: int, k: int) -> np.ndarray:

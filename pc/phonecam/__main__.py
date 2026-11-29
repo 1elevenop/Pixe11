@@ -16,7 +16,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from . import theme
+from . import gpu, theme
 from .ui import MainWindow
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -57,6 +57,7 @@ def main() -> int:
     app.setOrganizationName("PhoneCam")
     app.setApplicationName("EyeX1")  # settings stay under PhoneCam (QSettings in ui.py), so nothing is lost
     theme.apply(app)
+    gpu.prepare()  # the look's optical effects run on the GPU when OpenGL 3.3 is there (else the CPU)
     settings = QSettings(args.settings, QSettings.Format.IniFormat) if args.settings else None
     window = MainWindow(settings=settings)
     window.show()

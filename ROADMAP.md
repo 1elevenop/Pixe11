@@ -41,7 +41,7 @@ Colour sliders cost nothing extra per frame; spatial effects (blur, grain, lens�
   a slider change shows after ~0.3 s (60 ms wait + ~0.25 s bake on a worker thread; latest change wins);
   with colour mix and grading in use the bake is ~0.45 s; it is still one table pass per frame
   (3.2–4.5 ms at 1080p depending on the run)
-- ❌ 1080p60 with a look: the look's optical effects alone (~15 ms) fill the 16.7 ms frame budget → speed step 4 (GPU)
+- ❌ 1080p60 with a look: ~10 ms output path + ~5 ms decode + ~2 ms camera BGR is right at the 16.7 ms budget → speed step 4b
 
 **A. Basic light & tone**
 - ✅ 1 Exposure · ✅ 2 Contrast · ✅ 3 Highlights · ✅ 4 Shadows · ✅ 5 Whites · ✅ 6 Blacks
@@ -83,7 +83,15 @@ Each costs time on every frame on the CPU; GPU (speed step 4 below) brings each 
   (was 0.25–0.45 s), look strength ~0.14 s, LUT strength 0.05–0.17 s (0.44 s while a look is on: the look
   has to re-run on the new LUT colours), new look ~0.5 s (was 1.2 s)
 - ✅ 3 Preview: already ≤960 px wide and ≤30 fps (1.6 ms); no cheaper option without a worse preview
-- ❌ 4 GPU (OpenGL via PySide6, no new dependency) for the look's optical effects and section C
+- ✅ 4a GPU for the look's optical effects (`pc/phonecam/gpu.py`, OpenGL 3.3 via PySide6, no new dependency):
+  glow blend, sharpen, vignette, grain and colour push as shaders; CPU fallback if there is no GPU or a GL
+  error (status bar shows "GPU effects"). Same result as the CPU within 2 code values. Look effects per
+  1080p frame 8–15 ms → 1.7–5 ms; whole output path with LUT + look + effects 18.8 → 10.1 ms
+  (20.9 → 14.6 ms with mirror on); at 2160p look effects 55–62 ms → 3–5 ms. Checked in a packaged build
+  (log: "GPU ready")
+- ❌ 4b GPU for the rest: transform, colour table and the camera's NV12→BGR in the same GPU pass, the glow
+  maps too (what is left on the CPU: ~4 ms colour table, ~3 ms mirror/rotate, ~2 ms BGR, ~3 ms glow maps)
+- ❌ 4c Section C's new spatial sliders written as GPU shaders from the start
 - ❌ 5 Re-measure decode on a real phone stream (d3d11va 4.8 ms incl. copy vs software 1.7 ms on a test clip)
 - Measured before (1080p, this PC): decode 4.8 · transform 2.5–2.9 · LUT 3.1 · look 13.5–14.8 ·
   effects 2.8 · camera NV12→BGR 1.8 · preview 1.9 → worst case ~32 ms/frame

@@ -26,6 +26,7 @@ import numpy as np
 
 from .audio import AudioOut
 from .decoder import Decoder
+from . import gpu
 from .lut import NV12Tables
 from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
@@ -73,6 +74,9 @@ class Pipeline:
         self._vcam = vcam if vcam is not None else VirtualCamOutput()
         self._audio = audio if audio is not None else AudioOut(AUDIO_DEVICE)
         self._decoder_factory = decoder_factory
+        self._gpu_local = threading.local()  # each worker thread's gpu.GpuEffects (GL contexts are per thread)
+        self._gpu_failed = False  # a GL error switches the look effects to the CPU for this session
+        self._gpu_used = False  # the last frame's look effects ran on the GPU
 
         self.on_preview: Callable[[np.ndarray], None] = _noop
         self.on_stats: Callable[[dict], None] = _noop
@@ -250,6 +254,12 @@ class Pipeline:
     # -- decode thread ----------------------------------------------------
 
     def _decode_loop(self) -> None:
+        try:
+            self._decode_frames()
+        finally:
+            self._gpu_release()
+
+    def _decode_frames(self) -> None:
         decoder = self._decoder_factory()
         decoder_key: tuple | None = None  # (codec, width, height) the decoder is open for
         fps = 30
@@ -300,6 +310,7 @@ class Pipeline:
             self._run_source(source, fps)
         finally:
             source.close()
+            self._gpu_release()
 
     def _run_source(self, source, fps: int) -> None:
         interval = 1.0 / max(1, fps)
@@ -374,8 +385,32 @@ class Pipeline:
             buf, changed, owned = colour.apply(buf, w, h), True, True  # a new buffer of our own
         look = self._look
         if look is not None and not (w % 2 or h % 2):
-            buf, changed = look.apply(buf, w, h, owned=owned), True
+            buf, changed = self._look_effects(look, buf, w, h, owned), True
         return buf, w, h, changed
+
+    def _look_effects(self, look, buf: np.ndarray, w: int, h: int, owned: bool) -> np.ndarray:
+        """The look's optical effects on the GPU when there is one (gpu.py), else on the CPU."""
+        if gpu.available() and not self._gpu_failed and look.has_effects:
+            try:
+                g = getattr(self._gpu_local, "effects", None)
+                if g is None:
+                    g = self._gpu_local.effects = gpu.GpuEffects()
+                out = g.apply(look, buf, w, h)
+                self._gpu_used = True
+                return out
+            except Exception as e:
+                log.exception("GPU effects failed; using the CPU from now on")
+                self._gpu_failed = True
+                self._message(f"GPU effects stopped ({e}); using the CPU instead")
+        self._gpu_used = False
+        return look.apply(buf, w, h, owned=owned)
+
+    def _gpu_release(self) -> None:
+        """Close this thread's GL context (end of a worker thread)."""
+        g = getattr(self._gpu_local, "effects", None)
+        if g is not None:
+            g.close()
+            self._gpu_local.effects = None
 
     def _send_vcam(self, out: tuple[np.ndarray, int, int, bool], fps: int, last_error: str) -> str:
         """Send to the virtual camera; returns the current error text ("" when fine).
@@ -418,6 +453,7 @@ class Pipeline:
             "fps": round(fps, 1),
             "mbps": round(mbps, 2),
             "hw": bool(hw),
+            "gpu": self._gpu_used and self._look is not None,
             "vcam": vcam,
             "audio": AUDIO_DEVICE if self._audio_ok else self._audio_error,
         }

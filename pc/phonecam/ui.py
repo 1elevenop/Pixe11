@@ -547,9 +547,9 @@ class MainWindow(QMainWindow):
         self.mbps_label.setText(f"{s.get('mbps', 0):.1f} Mbit/s")
         if "source" in s:
             self.mbps_label.setText("")
-            self.decode_label.setText(s["source"])
+            self.decode_label.setText(s["source"] + (" · GPU effects" if s.get("gpu") else ""))
         else:
-            self.decode_label.setText("HW decode" if s.get("hw") else "SW decode")
+            self.decode_label.setText(("HW decode" if s.get("hw") else "SW decode") + (" · GPU effects" if s.get("gpu") else ""))
         if "battery" in s:
             self.battery_label.setText(f"Battery {s['battery']}%" + (" (charging)" if s.get("charging") else ""))
         if "temp_c" in s:
