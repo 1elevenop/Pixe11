@@ -27,6 +27,10 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
 ### 2. Android 9+ on any phone ❌
 - ✅ Already built for Android 9+ (minSdk 28), any CPU type, no root
 - ✅ Installs and opens on Samsung Galaxy S25 Ultra, Android 17 (2026-11-29; streaming not tested yet)
+- ✅ S25 Ultra: both telephotos. Samsung's logical back camera only ever switches to the ultrawide, main and
+  3× lens when zoomed (measured: never the 5× even at 10×), so the phone now also lists hidden lenses ("0:6",
+  "0:7") streamed by requesting the physical lens; the PC shows them as "Tele 3×" / "Tele 5×" (verified on the
+  phone: lens 7 active, picture a 5× view). Hidden lenses have fixed zoom and no tap-to-focus yet
 - ❌ Test streaming on other phones (Samsung, Pixel/AOSP, other Xiaomi; Android 9, 12, 14/15)
 - ❌ Handle phones without HEVC / with weak encoders gracefully (verify fallbacks on a low-end device)
 - ❌ Release build: signed APK (keystore), versioning, install guide for sideloading

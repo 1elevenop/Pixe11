@@ -31,6 +31,7 @@ import dev.phonecam.camera.availableCodecs
 import dev.phonecam.camera.helloJson
 import dev.phonecam.camera.previewSize
 import dev.phonecam.camera.readCameraCaps
+import dev.phonecam.camera.lensCharacteristics
 import dev.phonecam.camera.withDefaultFirst
 import dev.phonecam.camera.sizeCaps
 import dev.phonecam.media.AudioCapture
@@ -312,7 +313,7 @@ class StreamService : Service() {
         cameras = caps.associateBy { it.id }
         cameraId = caps.firstOrNull()?.id ?: cameraId
         defaultCameraId = cameraId
-        previewSize = previewSize(cameraManager.getCameraCharacteristics(cameraId), cfg)
+        previewSize = previewSize(lensCharacteristics(cameraManager, cameraId), cfg)
         controls = ControlHandler(
             cameras[cameraId] ?: CameraCaps(cameraId),
             onSettings = { camera.applySettings(it) },
@@ -480,7 +481,7 @@ class StreamService : Service() {
             server.setConfig(cfg.toJson(cameraId))
             return true
         }
-        val ch = cameraManager.getCameraCharacteristics(id)
+        val ch = lensCharacteristics(cameraManager, id)
         val chosen = if (switching) next.fitTo(sizeCaps(ch, next.mime), codecs)
                      else next.takeIf { it.validate(sizeCaps(ch, it.mime), codecs) == null }
         if (chosen == null) {

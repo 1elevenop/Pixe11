@@ -36,6 +36,10 @@ data class CameraCaps(
     val shutterNs: LongRange? = null,
     /** LENS_INFO_MINIMUM_FOCUS_DISTANCE when > 0 (null = fixed focus). */
     val focusMinDiopters: Double? = null,
+    /** What the PC shows for this camera ("Tele 5×", "Front"); empty = the PC falls back to id + facing. */
+    val label: String = "",
+    /** Field of view as a 35 mm-equivalent focal length in mm (null = unknown); used to name lenses. */
+    val focalEq35: Double? = null,
     // ---- phone-side only ----
     /** CONTROL_ZOOM_RATIO usable (API 30+ with CONTROL_ZOOM_RATIO_RANGE); else SCALER_CROP_REGION. */
     val zoomRatioControl: Boolean = false,
@@ -67,6 +71,7 @@ data class CameraCaps(
         .put("ev", JSONArray().put(evMin).put(evMax))
         .put("ev_step", (evStep * 10_000).roundToLong() / 10_000.0)
         .put("manual_wb", manualWb)
+        .apply { if (label.isNotEmpty()) put("label", label) }
 
     private fun round3(v: Double) = (v * 1000).roundToLong() / 1000.0
 

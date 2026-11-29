@@ -60,7 +60,8 @@ class CameraController(
     // Camera-thread confined.
     private var wanted: Wanted? = null
     private var device: CameraDevice? = null
-    private var openingId: String? = null      // openCamera() issued, onOpened/onError pending
+    private var openingId: String? = null      // openCamera() issued, onOpened/onError pending (full lens id)
+    private var deviceLens: String? = null     // the lens id ([LensId]) the open device streams
     private var sessionGen = 0                 // bumps per session request; stale callbacks ignored
     private var settings = CameraSettings()    // latest wanted settings
     private var session: CameraCaptureSession? = null   // configured and streaming `sessionWanted`
@@ -126,7 +127,7 @@ class CameraController(
         sessionGen++
         session = null   // superseded: no more settings re-issues into it
         val dev = device
-        if (dev != null && (w == null || dev.id != w.id)) closeDevice()   // synchronous teardown
+        if (dev != null && (w == null || deviceLens != w.id)) closeDevice()   // synchronous teardown (also on a lens change)
         if (w == null) return
         val open = device
         when {
@@ -139,6 +140,7 @@ class CameraController(
     private fun closeDevice() {
         val dev = device ?: return
         device = null
+        deviceLens = null
         session = null
         try { dev.close() } catch (e: Exception) { log("camera close: $e") }
         log("camera ${dev.id} closed")
@@ -147,16 +149,16 @@ class CameraController(
     @SuppressLint("MissingPermission")   // the service only runs once CAMERA is granted
     private fun openDevice(id: String) {
         try {
-            val ch = manager.getCameraCharacteristics(id)
+            val ch = lensCharacteristics(manager, id)
             characteristics = ch
-            caps = capsCache.getOrPut(id) { cameraCaps(id, ch) }
+            caps = capsCache.getOrPut(id) { capsFor(id, ch) }
             autoIso = null
             autoExposureNs = null
             autoGains = null
             autoTransform = null
             log("opening camera $id (sensor orientation ${ch.get(CameraCharacteristics.SENSOR_ORIENTATION)})")
             openingId = id
-            manager.openCamera(id, deviceCallback, handler)
+            manager.openCamera(LensId.parse(id).logical, deviceCallback, handler)
         } catch (e: Exception) {
             openingId = null
             log("openCamera($id) failed: $e")
@@ -165,14 +167,16 @@ class CameraController(
 
     private val deviceCallback = object : CameraDevice.StateCallback() {
         override fun onOpened(dev: CameraDevice) {
+            val opened = openingId
             openingId = null
             val w = wanted
-            if (w == null || w.id != dev.id) {
+            if (w == null || w.id != opened) {
                 dev.close()
                 if (w != null) openDevice(w.id)
                 return
             }
             device = dev
+            deviceLens = opened
             log("camera ${dev.id} opened")
             createSession(dev, w)
         }
@@ -195,7 +199,7 @@ class CameraController(
     }
 
     private fun lost(dev: CameraDevice) {
-        if (openingId == dev.id) openingId = null
+        if (openingId?.let { LensId.parse(it).logical } == dev.id) openingId = null
         if (device === dev) {
             device = null
             session = null
@@ -207,7 +211,10 @@ class CameraController(
         val gen = ++sessionGen
         try {
             val request = requestBuilder(dev, w).build()
-            val outputs = w.targets.map { OutputConfiguration(it) }
+            val physical = LensId.parse(w.id).physical
+            val outputs = w.targets.map { s ->
+                OutputConfiguration(s).also { if (physical != null) it.setPhysicalCameraId(physical) }
+            }
             val cfg = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(s: CameraCaptureSession) {
@@ -233,6 +240,10 @@ class CameraController(
                     }
                 })
             cfg.sessionParameters = request
+            if (physical != null && Build.VERSION.SDK_INT >= 29) {
+                val ok = try { dev.isSessionConfigurationSupported(cfg) } catch (e: Exception) { log("lens check: $e"); null }
+                log("camera ${dev.id} lens $physical: session supported = $ok")
+            }
             dev.createCaptureSession(cfg)
         } catch (e: Exception) {
             // The old session may still own the old surfaces: drop the device so it lets go of them.

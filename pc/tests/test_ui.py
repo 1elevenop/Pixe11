@@ -785,3 +785,16 @@ def test_phone_battery_shows_in_the_source_card(qapp, settings):
     assert label.isHidden()
     win._connected = False
     win.close()
+
+
+def test_camera_list_uses_the_phones_lens_names(qapp):
+    from phonecam.controls import ControlPanel, camera_label
+
+    assert camera_label({"id": "0:7", "facing": "back", "label": "Tele 5×"}) == "Tele 5×"
+    assert camera_label({"id": "1", "facing": "front"}) == "1 (front)"  # an older phone: no label
+    assert camera_label({"id": "2", "label": "  "}) == "2"
+    panel = ControlPanel()
+    cams = [{"id": "0", "facing": "back", "label": "Back", "zoom": [0.6, 10]},
+            {"id": "0:7", "facing": "back", "label": "Tele 5×", "zoom": [1, 1]}]
+    panel.set_hello({"cameras": cams, "codecs": ["h264"]})
+    assert [panel.camera_combo.itemText(i) for i in range(panel.camera_combo.count())] == ["Back", "Tele 5×"]

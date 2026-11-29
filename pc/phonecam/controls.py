@@ -131,6 +131,15 @@ def _form(card: Card) -> QFormLayout:
     return form
 
 
+def camera_label(cam: dict) -> str:
+    """The phone's name for a camera or lens ("Tele 5×"), else "<id> (<facing>)" as older phones send."""
+    label = cam.get("label")
+    if isinstance(label, str) and label.strip():
+        return label.strip()
+    facing = cam.get("facing")
+    return f"{cam.get('id')} ({facing})" if facing else str(cam.get("id"))
+
+
 def _set_items_enabled(combo: QComboBox | Segmented, enabled: Callable[[int], bool]) -> None:
     model = combo.model()
     for i in range(combo.count()):
@@ -493,8 +502,7 @@ class ControlPanel(QWidget):
             cameras = (hello or {}).get("cameras")
             self._cameras = [c for c in cameras if isinstance(c, dict)] if isinstance(cameras, list) else []
             for cam in self._cameras:
-                facing = cam.get("facing")
-                self.camera_combo.addItem(f"{cam.get('id')} ({facing})" if facing else str(cam.get("id")))
+                self.camera_combo.addItem(camera_label(cam))
             self._reset_stream_widgets()
         finally:
             self._loading = False

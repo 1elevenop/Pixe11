@@ -17,8 +17,53 @@ fun buildHello(manager: CameraManager, log: (String) -> Unit = {}): JSONObject {
     return helloJson(withDefaultFirst(readCameraCaps(manager, codecs, log)), codecs)
 }
 
-/** [CameraCaps] of every backward-compatible camera; a camera whose characteristics fail is skipped. */
-fun readCameraCaps(manager: CameraManager, codecs: List<String>, log: (String) -> Unit = {}): List<CameraCaps> =
+/**
+ * [CameraCaps] of every backward-compatible camera, then the hidden lenses of logical multi-cameras
+ * that are not public cameras themselves ("0:7"; see [LensId]). A camera whose characteristics fail
+ * is skipped. Phones without logical multi-cameras list exactly their public cameras.
+ */
+fun readCameraCaps(manager: CameraManager, codecs: List<String>, log: (String) -> Unit = {}): List<CameraCaps> {
+    val public = publicCameraCaps(manager, codecs, log)
+    return labelLenses(withDefaultFirst(public), hiddenLensCaps(manager, public.map { it.id }, codecs, log))
+}
+
+/** For a camera id from HELLO: a hidden lens's caps for "0:7", the camera's own otherwise. */
+fun capsFor(id: String, ch: CameraCharacteristics, codecs: List<String> = availableCodecs()): CameraCaps =
+    if (LensId.parse(id).physical != null) lensCaps(id, ch, codecs) else cameraCaps(id, ch, codecs)
+
+/**
+ * A hidden lens streamed through its logical camera: its own sizes and controls, but no zoom and
+ * no metering regions yet (zoom and regions are the logical camera's, in its coordinates).
+ */
+fun lensCaps(id: String, ch: CameraCharacteristics, codecs: List<String> = availableCodecs()): CameraCaps =
+    cameraCaps(id, ch, codecs).copy(zoomMin = 1.0, zoomMax = 1.0, zoomRatioControl = false,
+        maxAfRegions = 0, maxAeRegions = 0, activeWidth = 0, activeHeight = 0)
+
+private fun hiddenLensCaps(manager: CameraManager, publicIds: List<String>, codecs: List<String>,
+                           log: (String) -> Unit): List<CameraCaps> {
+    if (Build.VERSION.SDK_INT < 28) return emptyList()
+    val out = mutableListOf<CameraCaps>()
+    for (logical in publicIds) {
+        val ch = try { manager.getCameraCharacteristics(logical) } catch (e: Exception) { continue }
+        val caps = ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
+        if (CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA !in caps) continue
+        for (physical in ch.physicalCameraIds) {
+            if (physical in publicIds) continue
+            val id = "$logical:$physical"
+            try {
+                val pch = manager.getCameraCharacteristics(physical)
+                out += lensCaps(id, pch, codecs).also {
+                    log("lens $id: focal=${pch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList()} caps=$it")
+                }
+            } catch (e: Exception) {
+                log("lens $id skipped: $e")
+            }
+        }
+    }
+    return out
+}
+
+private fun publicCameraCaps(manager: CameraManager, codecs: List<String>, log: (String) -> Unit): List<CameraCaps> =
     manager.cameraIdList.mapNotNull { id ->
         try {
             val ch = manager.getCameraCharacteristics(id)
@@ -76,6 +121,8 @@ fun cameraCaps(id: String, ch: CameraCharacteristics, codecs: List<String> = ava
         shutterNs = if (manualSensor && exposure != null && exposure.lower > 0)
             exposure.lower..exposure.upper.coerceIn(exposure.lower, MAX_ADVERTISED_EXPOSURE_NS) else null,
         focusMinDiopters = minFocus.takeIf { it > 0f }?.toDouble(),
+        focalEq35 = focalEq35(ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull(),
+            ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.let { it.width to it.height }),
         zoomRatioControl = ratioRange != null,
         afAuto = CameraMetadata.CONTROL_AF_MODE_AUTO in af,
         afContinuousVideo = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO in af,
