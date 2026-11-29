@@ -1,7 +1,7 @@
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from phonecam import theme
 from phonecam.widgets import Segmented
@@ -49,3 +49,40 @@ def test_segmented_behaves_like_the_combo_api(qapp):
 
     seg._group.button(0).click()  # a user click selects and emits
     assert seg.currentIndex() == 0 and seen[-1] == 0
+
+
+def test_card_tab_shows_name_and_toggles_collapse(qapp):
+    from phonecam.widgets import Card
+
+    card = Card(3, "Virtual camera")
+    assert card.key == "virtual_camera" and card.is_expanded()
+    assert card.tab.text().startswith("03  Virtual camera")
+    seen = []
+    card.toggled.connect(seen.append)
+    card.tab.click()  # hidden widget: no animation, settles at once
+    assert not card.is_expanded() and card.frame.isHidden() and seen == [False]
+    assert card.tab.property("expanded") is False and card.tab.text().endswith("+")
+    card.set_expanded(False)
+    assert seen == [False]  # no signal without a change
+    card.tab.click()
+    assert card.is_expanded() and not card.frame.isHidden() and seen == [False, True]
+
+
+def test_card_animates_height_when_shown(qapp):
+    from PySide6.QtTest import QTest
+
+    from phonecam.widgets import QWIDGETSIZE_MAX, Card
+
+    card = Card(1, "Source")
+    for _ in range(5):
+        card.body.addWidget(QPushButton("x"))
+    card.show()
+    qapp.processEvents()
+    card.set_expanded(False)
+    assert card.frame.isVisible() and card._anim.state() == card._anim.State.Running
+    QTest.qWait(theme.MOTION["enter"] + 150)
+    assert card.frame.isHidden() and card.frame.maximumHeight() == QWIDGETSIZE_MAX
+    card.set_expanded(True)
+    QTest.qWait(theme.MOTION["enter"] + 150)
+    assert card.frame.isVisible() and card.frame.maximumHeight() == QWIDGETSIZE_MAX
+    card.close()

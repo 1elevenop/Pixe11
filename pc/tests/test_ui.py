@@ -599,3 +599,23 @@ def test_look_button_shows_the_ampersand(qapp):
 
     panel = ControlPanel()
     assert panel.look_buttons["bw"].text() == "Black && White Film"  # displays as "Black & White Film"
+
+
+def test_cards_are_numbered_collapsible_and_remembered(qapp, settings):
+    win, _ = make_window(settings)
+    cards = win.cards()
+    assert [c.index for c in cards] == list(range(1, 8))
+    assert [c.title for c in cards] == ["Source", "Virtual camera", "Stream", "Camera", "Output", "Looks", "LUT"]
+    assert all(c.is_expanded() for c in cards)  # default open
+    cards[3].tab.click()
+    cards[6].tab.click()
+    assert settings.value("cards/camera", type=bool) is False
+    win.close()
+
+    win2, _ = make_window(settings)
+    states = {c.key: c.is_expanded() for c in win2.cards()}
+    assert states["camera"] is False and states["lut"] is False
+    assert sum(states.values()) == 5
+    win2.cards()[3].tab.click()
+    assert settings.value("cards/camera", type=bool) is True
+    win2.close()

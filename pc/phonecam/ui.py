@@ -233,6 +233,7 @@ class MainWindow(QMainWindow):
                              + 2 * scroll.frameWidth())
         layout.addWidget(scroll)
         self.setCentralWidget(central)
+        self._restore_cards()
         self._build_status_bar()
         self._update_buttons()
         self.set_vcam_enabled(self._settings.value("vcam/enabled", True, type=bool))
@@ -245,6 +246,16 @@ class MainWindow(QMainWindow):
         self._browser.start()
 
     # -- construction ---------------------------------------------------
+
+    def cards(self) -> list[Card]:
+        return sorted(self.centralWidget().findChildren(Card), key=lambda card: card.index)
+
+    def _restore_cards(self) -> None:
+        """Open/closed state of every card, remembered under `cards/<key>` (default open)."""
+        for card in self.cards():
+            name = f"cards/{card.key}"
+            card.set_expanded(self._settings.value(name, True, type=bool), animate=False)
+            card.toggled.connect(lambda on, name=name: self._settings.setValue(name, on))
 
     def _build_left(self) -> QWidget:
         wrap = QWidget()

@@ -18,11 +18,11 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
 
 ## Next
 
-### 1. Collapsible cards (PC) ❌
-- ❌ Put the card name in the tab next to the number (e.g. `01 Source`) instead of a separate title inside the card
-- ❌ Make every card a dropdown: click the tab/header to collapse or expand, with a smooth height animation (150–200 ms, Epoch motion)
-- ❌ Remember which cards are open between runs
-- ❌ Tests: toggle state, persistence; screenshot check
+### 1. Collapsible cards (PC) ✅
+- ✅ Put the card name in the tab next to the number (e.g. `01 Source`) instead of a separate title inside the card
+- ✅ Make every card a dropdown: click the tab/header to collapse or expand, with a smooth height animation (150–200 ms, Epoch motion)
+- ✅ Remember which cards are open between runs
+- ✅ Tests: toggle state, persistence; screenshot check (PC suite 333 passed)
 
 ### 2. Android 9+ on any phone ❌
 - ✅ Already built for Android 9+ (minSdk 28), any CPU type, no root

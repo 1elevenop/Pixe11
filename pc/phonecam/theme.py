@@ -37,6 +37,7 @@ COLORS = {
 RADIUS = {"control": 8, "card": 12, "sheet": 16}
 SPACE = {"xs": 4, "s": 8, "m": 12, "l": 16, "xl": 20, "xxl": 24}
 TEXT = {"small": 12, "body": 14, "large": 16, "title": 20, "display": 28}
+MOTION = {"press": 150, "enter": 200}  # ms; one curve (OutCubic)
 SANS = "Geist"
 MONO = "Geist Mono"
 
@@ -92,15 +93,22 @@ QScrollArea {{ border: none; }}
 *[mono="true"] {{ font-family: "{MONO}"; }}
 
 /* cards with an index tab */
-QLabel[role="tab"] {{
+QPushButton[role="tab"] {{
     font-family: "{MONO}";
     font-size: {t["small"]}px;
+    font-weight: 400;
     color: {c["on_accent"]};
     background: {c["tab"]};
+    border: 1px solid {c["tab"]};
+    border-radius: 0;
     border-top-left-radius: {r["control"]}px;
     border-top-right-radius: {r["control"]}px;
     padding: 2px {s["m"]}px;
+    min-height: 0;
 }}
+QPushButton[role="tab"][expanded="false"] {{ border-radius: {r["control"]}px; }}
+QPushButton[role="tab"]:hover {{ background: #ffffff; border-color: #ffffff; }}
+QPushButton[role="tab"]:focus {{ border-color: {c["tab"]}; text-decoration: underline; }}
 QFrame[role="card"] {{
     background: {c["surface"]};
     border: 1px solid {c["border"]};

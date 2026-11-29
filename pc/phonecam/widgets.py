@@ -1,7 +1,7 @@
 """Epoch building blocks: a card with an index tab, and a segmented control."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -13,18 +13,28 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .theme import SPACE, set_props
+from .theme import MOTION, SPACE, set_props
+
+QWIDGETSIZE_MAX = 16777215
 
 
 class Card(QWidget):
-    """`01` index tab over a surface card with a title; put content in `body` (a QVBoxLayout)."""
+    """`01 Source` index tab over a surface card; put content in `body` (a QVBoxLayout).
+    Clicking the tab collapses or expands the card with a short height animation."""
+
+    toggled = Signal(bool)  # True = expanded; emitted on user clicks and set_expanded changes
 
     def __init__(self, index: int, title: str, parent: QWidget | None = None):
         super().__init__(parent)
+        self.index = index
+        self.title = title
+        self._expanded = True
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        self.tab = set_props(QLabel(f"{index:02d}"), role="tab")
+        self.tab = set_props(QPushButton(), role="tab", expanded=True)
+        self.tab.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tab.clicked.connect(lambda: self.set_expanded(not self._expanded))
         tab_row = QHBoxLayout()
         tab_row.setContentsMargins(SPACE["xxl"], 0, 0, 0)
         tab_row.addWidget(self.tab)
@@ -35,8 +45,46 @@ class Card(QWidget):
         self.body = QVBoxLayout(self.frame)
         self.body.setContentsMargins(SPACE["l"], SPACE["m"], SPACE["l"], SPACE["l"])
         self.body.setSpacing(SPACE["s"])
-        self.title = set_props(QLabel(title), role="title")
-        self.body.addWidget(self.title)
+        self._anim = QPropertyAnimation(self.frame, b"maximumHeight", self)
+        self._anim.setDuration(MOTION["enter"])
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.finished.connect(self._settle)
+        self._update_tab()
+
+    @property
+    def key(self) -> str:
+        """Stable settings key, e.g. `virtual_camera`."""
+        return "_".join(self.title.lower().split())
+
+    def is_expanded(self) -> bool:
+        return self._expanded
+
+    def set_expanded(self, on: bool, animate: bool = True) -> None:
+        on = bool(on)
+        if on == self._expanded:
+            return
+        self._expanded = on
+        self._update_tab()
+        self._anim.stop()
+        if animate and self.isVisible():
+            start = self.frame.height() if self.frame.isVisible() else 0
+            self.frame.setMaximumHeight(start)
+            self.frame.show()
+            self._anim.setStartValue(start)
+            self._anim.setEndValue(self.frame.sizeHint().height() if on else 0)
+            self._anim.start()
+        else:
+            self._settle()
+        self.toggled.emit(on)
+
+    def _settle(self) -> None:
+        self.frame.setMaximumHeight(QWIDGETSIZE_MAX)
+        self.frame.setVisible(self._expanded)
+
+    def _update_tab(self) -> None:
+        self.tab.setText(f"{self.index:02d}  {self.title}  {'−' if self._expanded else '+'}")
+        self.tab.setToolTip("Collapse" if self._expanded else "Expand")
+        set_props(self.tab, expanded=self._expanded)
 
     def add(self, item: QWidget | QLayout) -> None:
         if isinstance(item, QLayout):
