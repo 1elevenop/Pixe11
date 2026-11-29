@@ -765,3 +765,23 @@ def test_look_at_zero_strength_keeps_the_sliders(qapp, settings):
     fx = win._pipeline._look.look.effects
     assert fx.vignette > 0 and fx.glow == 0  # the slider's vignette, none of the look's glow
     win.close()
+
+
+def test_phone_battery_shows_in_the_source_card(qapp, settings):
+    win, _ = make_window(settings)
+    win.show()
+    label = win.phone_battery_label
+    assert label.isHidden()
+    win._connected = True
+    win._on_stats({"fps": 30, "mbps": 8, "hw": True, "battery": 85, "charging": True})
+    assert not label.isHidden() and label.text() == "Phone battery 85% · charging"
+    assert label.property("role") != "error"
+    win._on_stats({"fps": 30, "mbps": 8, "hw": True, "battery": 15, "charging": False})
+    assert label.text() == "Phone battery 15% · low" and label.property("role") == "error"
+    win._on_stats({"fps": 30, "mbps": 8, "hw": True, "battery": 15, "charging": True})
+    assert label.property("role") != "error"  # charging: no warning
+    win._on_stats({"fps": 25, "source": "Webcam"})  # a local source has no phone battery: line stays as it was
+    win._on_state("stopped")
+    assert label.isHidden()
+    win._connected = False
+    win.close()

@@ -52,6 +52,7 @@ from .theme import ASSETS_DIR, mono, qcolor, set_props
 from .widgets import Card, Segmented
 
 log = logging.getLogger("phonecam.ui")
+LOW_BATTERY = 20  # % at or below which the phone battery line turns red (when not charging)
 
 APP_NAME = "EyeX1"
 DEFAULT_PORT = 4747
@@ -335,7 +336,11 @@ class MainWindow(QMainWindow):
         self.state_label.setWordWrap(True)
         self.message_label = set_props(QLabel(), role="error")
         self.message_label.setWordWrap(True)
+        self.phone_battery_label = mono(QLabel())  # the connected phone's battery, under the state
+        self.phone_battery_label.hide()
+        self.phone_battery_label.setWordWrap(True)
         lay.addWidget(self.state_label)
+        lay.addWidget(self.phone_battery_label)
         lay.addWidget(self.message_label)
         self._label_buttons()
         return box
@@ -421,6 +426,8 @@ class MainWindow(QMainWindow):
         self.mbps_label.setText("-- Mbit/s")
         self.decode_label.setText("")
         self.battery_label.setText("Battery --")
+        if hasattr(self, "phone_battery_label"):
+            self.phone_battery_label.hide()
         self.temp_label.setText("-- C")
         self.vcam_label.setText("Virtual camera: --")
         self.audio_label.setText("Mic: --")
@@ -560,10 +567,19 @@ class MainWindow(QMainWindow):
             self.decode_label.setText(("HW decode" if s.get("hw") else "SW decode") + (" · GPU effects" if s.get("gpu") else ""))
         if "battery" in s:
             self.battery_label.setText(f"Battery {s['battery']}%" + (" (charging)" if s.get("charging") else ""))
+            self._show_phone_battery(int(s["battery"]), bool(s.get("charging")))
         if "temp_c" in s:
             self.temp_label.setText(f"{float(s['temp_c']):.1f} C")
         self.vcam_label.setText(f"Virtual camera: {s.get('vcam', '--')}")
         self.audio_label.setText(f"Mic: {s.get('audio', '--')}")
+
+    def _show_phone_battery(self, pct: int, charging: bool) -> None:
+        """'Phone battery 85% · charging' in the Source card; red at LOW_BATTERY % or less when not charging."""
+        low = pct <= LOW_BATTERY and not charging
+        text = f"Phone battery {pct}%" + (" · charging" if charging else " · low" if low else "")
+        set_props(self.phone_battery_label, role="error" if low else "")
+        self.phone_battery_label.setText(text)
+        self.phone_battery_label.show()
 
     def _on_message(self, text: str, error: bool = True) -> None:
         """Status message under Connect: problems in the danger colour, information in text-2."""
