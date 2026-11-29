@@ -127,3 +127,24 @@ so the first frame after it costs ~8 ms instead of ~24 ms.
 Notes: exposure depends on the source; grain size and roughness are separate controls; some effects
 need overlays (light leaks, dust, borders); tone curve, HSL, colour grading and RGB calibration give the
 most refined results.
+
+### 4. Next round (requested 2026-11-29) ❌
+1. ❌ Hardware acceleration on/off: a toggle so the user decides whether EyeX1 uses the GPU (today automatic, or
+   `EYEX1_NO_GPU=1`)
+2. ❌ Merge the Output and Camera cards into one
+3. ❌ Merge the Looks and LUT cards into one
+4. ❌ Effect presets: save the Effects card's slider settings as named presets in the app, apply them any time,
+   and export/import them as files
+5. ❌ Sources: videos and GIFs as well as still images
+6. ❌ Smoother effect and zoom changes (ease between old and new values instead of jumping)
+7. ❌ Output quality: let the user lower the virtual camera's output to 720p (independent of the source size)
+8. ❌ Phone, card 02: switch off sending the phone's audio (camera only, less load on the phone)
+9. ❌ Phone, card 02: switch off sending the phone's camera (mic only, less load on the phone)
+10. ❌ Phone mic hard to find in Windows: it arrives as "CABLE Output (VB-Audio Virtual Cable)", not under an
+    EyeX1/Samsung name (checked 2026-11-29: EyeX1 plays into "CABLE Input"; the "Galaxy S25 Ultra Hands-Free"
+    mic is the phone's Bluetooth link). Options: show the device name in the app + a short guide, rename the
+    endpoint, or an own "EyeX1 Microphone" driver
+11. ❌ Settings icon at the bottom-right of the PC window: accent colour picker (red by default, any colour)
+    and a Dark/Light theme switch
+12. ❌ Usage timer: a small timer starts when the camera, the mic or both are in use, so the user sees how
+    long; log the last 100 durations. PC: in the bottom-right settings; phone: in card 02

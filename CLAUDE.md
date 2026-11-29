@@ -1,0 +1,103 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+EyeX1 turns an Android phone (or a PC webcam, or a still image) into a Windows virtual camera named
+**EyeX1**. The phone streams H.264/HEVC + mic over Wi-Fi; the PC app decodes, applies transform /
+colour / effects, and feeds the EyeX1 DirectShow camera (video) and VB-Cable (audio).
+
+- `android/`: Kotlin phone app (Camera2, MediaCodec, foreground service). Package `dev.phonecam`, minSdk 28, no third-party libraries.
+- `pc/`: Python 3.14 + PySide6 Windows app, managed with uv. Package `phonecam`.
+- `pc/native/eyex1-cam/`: the virtual camera driver (fork of softcam, C++).
+- `protocol.md`: the wire protocol (TCP 4747, mDNS `_phonecam._tcp`). `protocol/vectors.json`: shared test vectors checked by both `pc/tests/test_protocol.py` and `android/.../net/ProtocolTest.kt`.
+- The project was called PhoneCam. Code identifiers, the QSettings store (`PhoneCam/PhoneCam`) and the protocol keep that name on purpose; only user-facing text says EyeX1.
+
+`ROADMAP.md` is the living plan: ✅ done / ❌ not done. Update its marks (and add new items and measured numbers) in the same change as the work.
+
+## Commands
+
+PC (run from `pc/`):
+
+```
+uv sync
+uv run python -m phonecam                     # run from source (--connect HOST[:PORT] --code 1234, --settings F.ini, --log F)
+uv run pytest -q                              # full suite (~1 min)
+uv run pytest -q tests/test_effects.py -k name   # one file / one test
+uv run python -m tools.bench_pipeline         # per-stage ms of the 1080p output chain
+uv run python tools/fake_phone.py --port 4747  # a fake phone speaking the protocol
+uv run python tools/probe_phone.py HOST CODE   # connect to a real phone, print HELLO/CONFIG, decode N s
+uv run pyinstaller --noconfirm phonecam.spec  # packaged build -> pc/dist/EyeX1/EyeX1.exe
+```
+
+Android (run from `android/`): `gradlew.bat testDebugUnitTest --offline`, `gradlew.bat assembleDebug --offline`,
+then `adb install -r app\build\outputs\apk\debug\app-debug.apk`. Reinstalling restarts the phone app and
+drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.phonecam.camera.LensTest"`.
+
+Driver (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (UAC; `-Uninstall` removes it).
+
+Notes:
+- The packaged exe logs to `%LOCALAPPDATA%\EyeX1\eyex1.log`.
+- The Desktop/Start-menu shortcuts (`pc\tools\make_shortcut.ps1`) point at `pc\dist\EyeX1\EyeX1.exe` of the checkout they were made from.
+- PyInstaller cannot replace the build while `EyeX1.exe` is running.
+- The UI tests use Qt's `offscreen` platform, which has no OpenGL. So `tests/test_gpu.py` runs the GPU check in a subprocess with `QT_QPA_PLATFORM=windows`, and skips on machines without OpenGL 3.3.
+- `EYEX1_NO_GPU=1` forces the CPU path.
+
+## PC architecture
+
+The output chain per frame (`pipeline.Pipeline._transformed`, same for phone and local sources):
+
+```
+decode (d3d11va) -> nv12_transform (mirror/flip/rotate, + phone auto-rotate)
+  -> Zoom & Pan crop/rescale (effects.zoom_crop / pipeline.nv12_zoom)
+  -> ONE colour table          (colour.ColourBaker: LUT -> look colour -> effects colour sliders)
+  -> optical effects           (looks.LookProcessor: glow/halation/leaks -> clarity -> sharpen -> vignette -> grain;
+                                GPU via gpu.GpuEffects, CPU fallback)
+  -> vcam.send (NV12 -> BGR24) + preview (<=960 px wide, <=30 fps)
+```
+
+Frames stay **NV12 end to end**; nothing converts to RGB per frame on the CPU.
+
+**Colour is baked, not computed per frame.** `lut.Nv12Lut` bakes any `apply_rgb(rgb)` function into a
+table indexed by (U, V quantised to 6 bits, Y at 8 bits); `NV12Tables.apply` is two gathers, threaded in
+stripes.
+- A fast bake evaluates the function only at `lut.knot_rgb()` (81 luma knots, denser in the shadows) and interpolates. It's within 2 code values of the exact bake, which a test guards.
+- `colour.ColourBaker` composes LUT, then look grade, then `effects.grade`, into one table. It caches the raw LUT and look results, so a slider change re-runs only what it affects.
+- Bakes run on worker threads in `ui.py` with latest-wins (`_update_colour`). A state equal to the current one is skipped.
+
+**Effects sliders** (`effects.py`): `SLIDERS` drives everything (UI rows in `controls.py`, QSettings keys
+`effects/<key>`, `Adjustments` fields).
+- **Colour sliders** (tone, colour, colour mix, colour grading) go into the colour table.
+- **Spatial sliders** (`spatial=True`: grain, glow, vignette, zoom, ...) never touch the colour table. `effects.film_effects` merges them with the selected look's own `looks.Effects` (look effects scaled by look strength, sliders added on top).
+- `Adjustments.colour_part()` is what the colour state sees.
+- Every slider defaults to 0 = off. Units follow the user's recipe table in ROADMAP (exposure in stops; Vignette negative = darker).
+- Sliders whose values come per band or region (colour mix, colour grading) use `controls.BandPicker`.
+
+**Looks** (`looks.py`): each of the 11 looks is a colour function (baked into the colour table) plus `Effects`.
+- `LookProcessor.frame_params` prepares one frame's small inputs: the 1/8-size glow and leak maps, the grain textures and the random offsets.
+- The CPU path (`_effects`, integer maths, striped) and the GPU path (`gpu.py`, two GLSL 3.3 fragment shaders through PySide6's QtOpenGL) both consume `frame_params`, and must stay within ~3 code values of each other; `test_gpu.py` checks it.
+- Grain and vignette textures live in shared module caches. `ui._update_film` builds and `warm()`s a new processor off the video thread, so the first frame after a change doesn't stall.
+
+**GPU rules**:
+- `gpu.prepare()` runs once on the GUI thread (offscreen surface plus a probe context).
+- Each worker thread creates its own `GpuEffects` (GL contexts are per thread) and releases it when the thread ends (`Pipeline._gpu_release`).
+- Any GL error makes the pipeline switch to the CPU for the session.
+
+**Threading** (`pipeline.py` docstring has the detail):
+- Phone: a reader thread feeds a bounded queue, and a decode thread does the rest.
+- Local sources: one source thread.
+- `on_*` callbacks are called from worker threads. `ui.py` marshals them to Qt through a `QObject` bridge of signals, and drops ones that arrive after Disconnect.
+
+**UI**:
+- The Epoch design language. Every colour, spacing, radius and motion value is a token in `theme.py`; don't hard-code colours elsewhere. Geist fonts are bundled in `phonecam/fonts`.
+- Cards (`widgets.Card`) are numbered and collapsible, and their open state is remembered.
+
+## Phone ↔ PC protocol
+
+- Framing is `type:u8 | len:u32 BE | payload`.
+- Every change must stay backward compatible: new JSON keys are optional on both sides, and `protocol.md` documents every one.
+- HELLO lists `cameras`, each with optional `label`.
+- A camera `id` is either a public Camera2 id (`"0"`) or a hidden physical lens of a logical multi-camera, `"<logical>:<physical>"` (`"0:7"`). The phone streams a hidden lens by opening the logical camera and calling `setPhysicalCameraId` on every output (`camera/Lens.kt`, `CameraController.createSession`).
+- This exists because Samsung's logical camera never switches to some lenses on zoom (the S25 Ultra's 5× periscope).
+- The PC treats ids as opaque strings.
