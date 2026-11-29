@@ -28,8 +28,12 @@ class Slider:
     band: str = ""  # colour mix: which colour band (the card shows one band's sliders at a time)
     prop: str = ""  # colour mix: "hue", "sat" or "lum"
     suffix: str = ""  # e.g. "°" for an angle (shown without a sign)
+    spatial: bool = False  # works on pixels by position (grain, glow, zoom, ...), not baked into the colour table
+    zero_label: str = ""  # shown instead of 0 (e.g. "Auto")
 
     def fmt(self, value: float) -> str:
+        if not value and self.zero_label:
+            return self.zero_label
         if self.suffix:
             return f"{value:.0f}{self.suffix}"
         if self.lo >= 0:
@@ -67,7 +71,27 @@ SLIDERS += [Slider(f"grade_{region}_{prop}", label, lo, hi, 1, "Colour grading",
             for region, _name in GRADE_REGIONS
             for prop, label, lo, hi, suffix in (("hue", "Hue", 0, 360, "°"), ("sat", "Saturation", 0, 100, ""),
                                                 ("lum", "Luminance", -100, 100, ""))]
+# Film, detail and frame effects: per-frame passes (looks.LookProcessor on the GPU or CPU, and the
+# zoom in the transform). Units follow the recipe table where it has them: Vignette negative =
+# darker corners (-5..-20 in the recipes), Grain 12..45 = light..heavy, Grain size 20..30 = medium.
+# Grain size 0 = automatic (the look's own size, or medium without a look).
+SLIDERS += [Slider(key, label, lo, hi, 1, section, spatial=True) for key, label, lo, hi, section in [
+    ('fx_grain', 'Grain', 0, 100, 'Film & light'),
+    ('fx_grain_size', 'Grain size', 0, 100, 'Film & light'),
+    ('fx_glow', 'Glow', 0, 100, 'Film & light'),
+    ('fx_halation', 'Halation', 0, 100, 'Film & light'),
+    ('fx_light_leaks', 'Light leaks', 0, 100, 'Film & light'),
+    ('fx_vignette', 'Vignette', -100, 100, 'Film & light'),
+    ('fx_sharpen', 'Sharpen', 0, 100, 'Detail'),
+    ('fx_clarity', 'Clarity', -100, 100, 'Detail'),
+    ('fx_chromatic_aberration', 'Chromatic aberration', 0, 100, 'Detail'),
+    ('fx_zoom', 'Zoom', 0, 100, 'Frame'),
+    ('fx_pan_x', 'Pan X', -100, 100, 'Frame'),
+    ('fx_pan_y', 'Pan Y', -100, 100, 'Frame'),
+]]
+SLIDERS = [replace(sl, zero_label="Auto") if sl.key == "fx_grain_size" else sl for sl in SLIDERS]
 SLIDERS_BY_KEY = {s.key: s for s in SLIDERS}
+SPATIAL_KEYS = frozenset(s.key for s in SLIDERS if s.spatial)
 
 
 @dataclass(frozen=True)
@@ -120,10 +144,30 @@ class Adjustments:
     grade_global_hue: float = 0.0
     grade_global_sat: float = 0.0
     grade_global_lum: float = 0.0
+    fx_grain: float = 0.0
+    fx_grain_size: float = 0.0
+    fx_glow: float = 0.0
+    fx_halation: float = 0.0
+    fx_light_leaks: float = 0.0
+    fx_vignette: float = 0.0
+    fx_sharpen: float = 0.0
+    fx_clarity: float = 0.0
+    fx_chromatic_aberration: float = 0.0
+    fx_zoom: float = 0.0
+    fx_pan_x: float = 0.0
+    fx_pan_y: float = 0.0
 
     @property
     def is_identity(self) -> bool:
         return not any(getattr(self, f.name) for f in fields(self))
+
+    def colour_part(self) -> Adjustments:
+        """Only the colour sliders (what goes into the colour table); the spatial ones at 0."""
+        return replace(self, **{k: 0.0 for k in SPATIAL_KEYS})
+
+    @property
+    def has_spatial(self) -> bool:
+        return any(getattr(self, k) for k in SPATIAL_KEYS)
 
     def with_value(self, key: str, value: float) -> Adjustments:
         s = SLIDERS_BY_KEY[key]
@@ -314,3 +358,73 @@ def bake(a: Adjustments) -> NV12Tables | None:
     if a.is_identity:
         return None
     return Nv12Lut(_GradeFn(grade(a)), "Effects").tables(1.0)
+
+
+# -- film, detail and frame sliders combined with the look ------------------------------------
+
+GRAIN_MAX = 0.047  # Grain 100 (the B&W look's 0.021 is about the recipe's 45)
+GLOW_MAX = 0.6
+HALATION_MAX = 1.0
+VIGNETTE_MAX = 0.8  # Vignette -100 (darker corners)
+SHARPEN_MAX = 1.0
+CLARITY_MAX = 0.35  # stronger shows dark halos around edges
+ABERRATION_MAX = 0.008  # radial scale of the colour planes: ~4 chroma px (8 px) at the 1080p edges
+ZOOM_MAX = 3.0
+
+
+def film_effects(look, look_strength: float, adj: Adjustments):
+    """The optical effects for a frame: the look's own (scaled by its strength) plus the sliders
+    on top, as one looks.Effects; None when there are none. Without a look the sliders still work."""
+    e = look.effects if (look is not None and look_strength > 0) else looks.Effects()
+    s = look_strength if look is not None else 0.0
+    look_grain = e.grain * s
+    slider_grain = adj.fx_grain / 100 * GRAIN_MAX
+    grain = look_grain + slider_grain
+    chroma_grain = (look_grain * e.chroma_grain + slider_grain * 0.25) / grain if grain else 0.0
+    if adj.fx_grain_size:
+        grain_size = 0.5 + adj.fx_grain_size / 100 * 3.0  # 25 = 1.25 px at 1080p (medium)
+    else:
+        grain_size = e.grain_size if look_grain else 1.2
+    look_glow = e.glow * s
+    fx = looks.Effects(
+        grain=grain, grain_size=grain_size, chroma_grain=chroma_grain,
+        vignette=e.vignette * s - adj.fx_vignette / 100 * VIGNETTE_MAX,
+        glow=look_glow + adj.fx_glow / 100 * GLOW_MAX,
+        glow_threshold=e.glow_threshold if look_glow else 0.6,
+        glow_radius=e.glow_radius if look_glow else 0.03,
+        glow_tint=e.glow_tint if look_glow else (0.0, 0.0),
+        halation=e.halation * s + adj.fx_halation / 100 * HALATION_MAX,
+        halation_threshold=e.halation_threshold,
+        sharpen=e.sharpen * s + adj.fx_sharpen / 100 * SHARPEN_MAX,
+        clarity=adj.fx_clarity / 100 * CLARITY_MAX,
+        chromatic_aberration=adj.fx_chromatic_aberration / 100 * ABERRATION_MAX,
+        light_leaks=adj.fx_light_leaks / 100 * 0.75,
+    )
+    on = (fx.grain, fx.vignette, fx.glow, fx.halation, fx.sharpen, fx.clarity, fx.chromatic_aberration, fx.light_leaks)
+    return fx if any(on) else None
+
+
+def film_processor(look, look_strength: float, adj: Adjustments, seed: int | None = None):
+    """A looks.LookProcessor for film_effects (colour is in the colour table), or None."""
+    fx = film_effects(look, look_strength, adj)
+    if fx is None:
+        return None
+    name = look.name if (look is not None and look_strength > 0) else "Effects"
+    key = look.key if (look is not None and look_strength > 0) else "effects"
+    return looks.LookProcessor(looks.Look(key, name, _no_grade, fx), 1.0, seed=seed, colour=False)
+
+
+def _no_grade(rgb):
+    return rgb
+
+
+def zoom_crop(adj: Adjustments, w: int, h: int) -> tuple[int, int, int, int] | None:
+    """(x, y, cw, ch) of the region Zoom & Pan show (even numbers, inside the frame), or None at 1x."""
+    if not adj.fx_zoom:
+        return None
+    z = 1 + adj.fx_zoom / 100 * (ZOOM_MAX - 1)
+    cw = max(2, int(w / z) // 2 * 2)
+    ch = max(2, int(h / z) // 2 * 2)
+    x = round((w - cw) / 2 * (1 + adj.fx_pan_x / 100)) // 2 * 2
+    y = round((h - ch) / 2 * (1 + adj.fx_pan_y / 100)) // 2 * 2
+    return min(max(0, x), w - cw), min(max(0, y), h - ch), cw, ch

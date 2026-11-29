@@ -43,11 +43,12 @@ void main() {  // one triangle that covers the whole target
 }
 """
 
-# luma: screen-blend glow -> unsharp mask -> vignette -> grain, as looks.LookProcessor._effects
+# luma: screen-blend glow (+ light leak) -> clarity -> unsharp mask -> vignette -> grain,
+# as looks.LookProcessor._effects
 _LUMA = """#version 330 core
 uniform sampler2D yTex, glowTex, noiseTex, weightTex;
 uniform int useGlow, useNoise;
-uniform float sharpenK, vignette;
+uniform float sharpenK, clarityK, vignette;
 uniform ivec2 size, noiseOff;
 out vec4 o;
 float px(float v) { return floor(v * 255.0 + 0.5); }
@@ -56,16 +57,22 @@ void main() {
     vec2 uv = (vec2(p) + 0.5) / vec2(size);
     float acc = px(texelFetch(yTex, p, 0).r);
     if (useGlow == 1) acc += floor((255.0 - acc) * px(texture(glowTex, uv).r) / 256.0);
-    if (sharpenK > 0.0) {
-        acc += floor((acc - px(textureLod(yTex, uv, 1.0).r)) * sharpenK / 256.0);
+    if (clarityK != 0.0) {
+        float a = acc / 255.0;
+        float mid = floor(clamp(4.0 * a * (1.0 - a), 0.0, 1.0) * 256.0 + 0.5);
+        acc += floor((acc - px(textureLod(yTex, uv, 3.0).r)) * clarityK * mid / 65536.0);
         acc = clamp(acc, 0.0, 255.0);
     }
-    if (vignette > 0.0) {
+    if (sharpenK > 0.0) {
+        acc += clamp(floor((acc - px(textureLod(yTex, uv, 1.0).r)) * sharpenK / 256.0), -255.0, 255.0);
+        acc = clamp(acc, 0.0, 255.0);
+    }
+    if (vignette != 0.0) {
         vec2 aspect = vec2(size) / float(max(size.x, size.y));
         float r = length((uv * 2.0 - 1.0) * aspect) / length(aspect);
         float t = clamp((r - 0.32) / 0.68, 0.0, 1.0);
         float gain = floor((1.0 - vignette * t * t * (3.0 - 2.0 * t)) * 256.0 + 0.5);
-        acc = floor(acc * gain / 256.0);
+        acc = clamp(floor(acc * gain / 256.0), 0.0, 255.0);
     }
     if (useNoise == 1) {
         float w = texelFetch(weightTex, ivec2(int(acc), 0), 0).r;
@@ -75,17 +82,29 @@ void main() {
 }
 """
 
-# chroma: glow/halation colour push + colour grain
+# chroma: chromatic aberration (radial plane shift) -> glow/halation/leak colour push -> colour grain
 _CHROMA = """#version 330 core
 uniform sampler2D uvTex, puTex, pvTex, cnoiseTex;
 uniform int usePu, usePv, useCn;
+uniform float aberration;
 uniform ivec2 size, offU, offV;
 out vec4 o;
 float px(float v) { return floor(v * 255.0 + 0.5); }
+ivec2 scaled(ivec2 p, float s) {  // the same nearest sample as looks._aberration_maps
+    vec2 half_ = vec2(size) / 2.0;
+    vec2 q = floor((vec2(p) + 0.5 - half_) * s + half_ - 0.5 + 0.5);
+    return ivec2(clamp(q, vec2(0.0), vec2(size) - 1.0));
+}
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec2 uv = (vec2(p) + 0.5) / vec2(size);
-    vec2 c = vec2(px(texelFetch(uvTex, p, 0).r), px(texelFetch(uvTex, p, 0).g));
+    vec2 c;
+    if (aberration != 0.0) {
+        c = vec2(px(texelFetch(uvTex, scaled(p, 1.0 + aberration), 0).r),
+                 px(texelFetch(uvTex, scaled(p, 1.0 - aberration), 0).g));
+    } else {
+        c = vec2(px(texelFetch(uvTex, p, 0).r), px(texelFetch(uvTex, p, 0).g));
+    }
     if (usePu == 1) c.x += px(texture(puTex, uv).r) - 128.0;
     if (usePv == 1) c.y += px(texture(pvTex, uv).r) - 128.0;
     if (useCn == 1) {
@@ -266,8 +285,8 @@ class GpuEffects:
             fx = proc.frame_params(y, w, h)
         cw, ch = w // 2, h // 2
         out = np.empty_like(frame)
-        sharpen = fx.sharpen_k > 0
-        self._texture("y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, y, linear=True, mipmaps=sharpen)
+        mips = fx.sharpen_k > 0 or fx.clarity_k != 0
+        self._texture("y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, y, linear=True, mipmaps=mips)
         self._texture("uv", cw, ch, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, uv)
         self._texture("out_y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None)
         self._texture("out_uv", cw, ch, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
@@ -294,6 +313,7 @@ class GpuEffects:
             self._bind(prog, 2, "noiseTex", "noise")
             self._bind(prog, 3, "weightTex", "weight")
         f.glUniform1f(prog.uniformLocation("sharpenK"), float(fx.sharpen_k))
+        f.glUniform1f(prog.uniformLocation("clarityK"), float(fx.clarity_k))
         f.glUniform1f(prog.uniformLocation("vignette"), float(fx.vignette))
         f.glUniform2i(prog.uniformLocation("size"), w, h)
         f.glUniform2i(prog.uniformLocation("noiseOff"), ox, oy)
@@ -313,6 +333,7 @@ class GpuEffects:
         if flags["useCn"]:
             self._bind(prog, 3, "cnoiseTex", "cnoise")
         f.glUniform2i(prog.uniformLocation("size"), cw, ch)
+        f.glUniform1f(prog.uniformLocation("aberration"), float(fx.aberration))
         f.glUniform2i(prog.uniformLocation("offU"), cx, cy)
         f.glUniform2i(prog.uniformLocation("offV"), (cx + 31) % 64, (cy + 17) % 64)
         self._draw(prog, "out_uv", cw, ch, GL_RG, out[h:])

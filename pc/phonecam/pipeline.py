@@ -48,6 +48,25 @@ def _noop(*_args) -> None:
     pass
 
 
+def nv12_zoom(buf: np.ndarray, w: int, h: int, crop: tuple[int, int, int, int]) -> np.ndarray:
+    """Cut the (x, y, cw, ch) region out of an NV12 frame and scale it back to w x h (swscale bilinear),
+    so the virtual camera keeps its size."""
+    x, y, cw, ch = crop
+    region = np.empty((ch * 3 // 2, cw), np.uint8)
+    region[:ch] = buf[y:y + ch, x:x + cw]
+    region[ch:] = buf[h + y // 2:h + (y + ch) // 2, x:x + cw]
+    frame = av.VideoFrame.from_ndarray(region, format="nv12")
+    return frame.reformat(width=w, height=h, format="nv12", interpolation="BILINEAR").to_ndarray()
+
+
+def unzoom(x: float, y: float, crop: tuple[int, int, int, int] | None, w: int, h: int) -> tuple[float, float]:
+    """A point on the zoomed output (0..1) as a point on the unzoomed output (0..1)."""
+    if crop is None:
+        return x, y
+    cx, cy, cw, ch = crop
+    return (cx + x * cw) / w, (cy + y * ch) / h
+
+
 def preview_to_stream(x: float, y: float, mirror: bool, flip: bool, rotate: int) -> tuple[float, float]:
     """Map a normalized point in the displayed (transformed) frame back to the phone's
     stream frame, inverting nv12_transform's mirror -> flip -> clockwise rotate."""
@@ -77,6 +96,8 @@ class Pipeline:
         self._gpu_local = threading.local()  # each worker thread's gpu.GpuEffects (GL contexts are per thread)
         self._gpu_failed = False  # a GL error switches the look effects to the CPU for this session
         self._gpu_used = False  # the last frame's look effects ran on the GPU
+        self._zoom = (0.0, 0.0, 0.0)  # Effects card Zoom, Pan X, Pan Y (-100..100 / 0..100)
+        self.output_size: tuple[int, int] | None = None  # (w, h) of the last output frame
 
         self.on_preview: Callable[[np.ndarray], None] = _noop
         self.on_stats: Callable[[dict], None] = _noop
@@ -191,6 +212,17 @@ class Pipeline:
     def set_auto_rotate(self, on: bool) -> None:
         """On: the phone's STATUS rotation is added to the manual rotation (see effective_transform)."""
         self._auto_rotate = bool(on)
+
+    def set_zoom(self, zoom: float, pan_x: float, pan_y: float) -> None:
+        """Effects card Zoom (0..100 = 1x..3x) and Pan X / Pan Y (-100..100)."""
+        self._zoom = (float(zoom), float(pan_x), float(pan_y))
+
+    def zoom_crop(self, w: int, h: int) -> tuple[int, int, int, int] | None:
+        """The region of a w x h output frame that Zoom & Pan show, or None at 1x."""
+        from .effects import Adjustments, zoom_crop
+
+        z, px, py = self._zoom
+        return zoom_crop(Adjustments(fx_zoom=z, fx_pan_x=px, fx_pan_y=py), w, h) if z else None
 
     def set_colour(self, tables: NV12Tables | None) -> None:
         """The output's colour table (colour.ColourBaker: LUT + look colour + effects colour);
@@ -379,6 +411,10 @@ class Pipeline:
         mirror, flip, rotate = self.effective_transform()
         buf, w, h = nv12_transform(frame.to_ndarray(), frame.width, frame.height, mirror, flip, rotate)
         changed = bool(mirror or flip or rotate)
+        self.output_size = (w, h)
+        crop = self.zoom_crop(w, h)
+        if crop is not None:  # after mirror/rotate, so pan moves the way the picture looks
+            buf, changed = nv12_zoom(buf, w, h, crop), True
         colour = self._colour
         owned = False
         if colour is not None and not (w % 2 or h % 2):

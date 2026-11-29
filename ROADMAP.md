@@ -52,11 +52,18 @@ Colour sliders cost nothing extra per frame; spatial effects (blur, grain, lens�
 
 **C. Spatial effects (trimmed 2026-11-29: one slider per job, chosen to be visible on a webcam)**
 Each costs time on every frame on the CPU; GPU (speed step 4 below) brings each under ~1 ms.
-- ❌ Sharpen (engine exists in looks) · ❌ Clarity (texture + clarity in one)
-- ❌ Glow, with a Halation option (bloom, diffusion, soft focus in one; engines exist in looks)
-- ❌ Grain amount + size (engine exists) · ❌ Vignette (engine exists)
-- ❌ Chromatic aberration (fringing in one) · ❌ Light leaks (one overlay texture)
-- ❌ Zoom & frame: digital zoom, pan, aspect ratio (makes frames cheaper, not dearer)
+Built 2026-11-29 as sections "Film & light", "Detail" and "Frame" of card 08; they add to the selected look's own
+effects (and work with no look); GPU and CPU paths, same result within 3 code values.
+Cost per 1080p frame at 100 (GPU / CPU): Grain 1.6 / 8.9 ms · Glow 3.8 / 6.5 · Halation 4.9 / 7.4 ·
+Light leaks 2.2 / 7.1 · Vignette 1.7 / 4.3 · Sharpen 1.8 / 10.1 · Clarity 1.7 / 12.0 · Chromatic aberration 1.6 / 4.8 ·
+all together 6.2 / 39.6 ms · Zoom 1.7 ms. A slider change is prepared off the video thread (~0.1 s),
+so the first frame after it costs ~8 ms instead of ~24 ms.
+- ✅ Sharpen · ✅ Clarity (negative softens)
+- ✅ Glow · ✅ Halation (its own slider instead of an option)
+- ✅ Grain + Grain size (0 = Auto) · ✅ Vignette (negative = darker corners, like the recipes)
+- ✅ Chromatic aberration · ✅ Light leaks (drift slowly along the top edge)
+- ✅ Zoom & frame: Zoom (up to 3×), Pan X, Pan Y; tap-to-focus follows the zoom
+- ❌ Aspect ratio (not built: video apps crop to their own shape; would need letterboxing)
 
 **Dropped from the old 54-item list (and why)**
 - RGB calibration, tone/RGB/red/green/blue curves, fade, matte: the LUT, tone sliders and Blacks do this

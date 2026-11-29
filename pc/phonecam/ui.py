@@ -43,10 +43,10 @@ from PySide6.QtWidgets import (
 from .controls import ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
 from .colour import ColourBaker, ColourState
-from .effects import SLIDERS, Adjustments
-from .looks import LOOKS_BY_KEY, LookProcessor
+from .effects import SLIDERS, Adjustments, film_processor
+from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
-from .pipeline import Pipeline, preview_to_stream
+from .pipeline import Pipeline, preview_to_stream, unzoom
 from .sources import ImageSource, WebcamSource, list_webcams
 from .theme import ASSETS_DIR, mono, qcolor, set_props
 from .widgets import Card, Segmented
@@ -96,6 +96,7 @@ class _Bridge(QObject):
     state = Signal(str)
     phones = Signal(object)
     colour_ready = Signal(int, object, bool)  # (request number, NV12Tables or None, failed?)
+    film_ready = Signal(int, object)  # (request number, looks.LookProcessor or None)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -192,6 +193,7 @@ class MainWindow(QMainWindow):
         self._bridge.state.connect(self._on_state)
         self._bridge.phones.connect(self._on_phones)
         self._bridge.colour_ready.connect(self._on_colour_ready)
+        self._bridge.film_ready.connect(self._on_film_ready)
         self._pipeline.on_preview = self._bridge.post_preview
         self._pipeline.on_stats = self._bridge.stats.emit
         self._pipeline.on_message = self._bridge.message.emit
@@ -224,6 +226,11 @@ class MainWindow(QMainWindow):
         self._colour_baker = ColourBaker()
         self._colour_request = 0
         self._colour_busy = False
+        self._colour_target: ColourState | None = None  # the colours on the video (or being baked)
+        self._film_request = 0
+        self._film_busy = False
+        self._film_pending = False
+        self._film_target: tuple | None = None
         self._colour_pending = False
         self._restoring = True  # no colour bakes until every saved setting is back (one bake at the end)
         self.controls.lut_load_requested.connect(self._choose_lut)
@@ -256,6 +263,7 @@ class MainWindow(QMainWindow):
         self.controls.set_effects(saved)
         self._restoring = False
         self._update_colour()  # one bake for the restored LUT, look and effects together
+        self._update_film()
 
         self._browser = browser_factory(self._bridge.phones.emit)
         self._browser.start()
@@ -598,6 +606,9 @@ class MainWindow(QMainWindow):
         if not self.controls.focus_point_enabled():
             return
         # The preview shows the output, so invert what was really applied (incl. the phone's rotation).
+        size = self._pipeline.output_size
+        if size is not None:  # undo Zoom & Pan first, then the rotation and mirroring
+            x, y = unzoom(x, y, self._pipeline.zoom_crop(*size), *size)
         sx, sy = preview_to_stream(x, y, *self._pipeline.effective_transform())
         self._send_control({"cmd": "focus_point", "x": round(sx, 4), "y": round(sy, 4)})
 
@@ -612,19 +623,63 @@ class MainWindow(QMainWindow):
     # -- looks ----------------------------------------------------------
 
     def select_look(self, key: str) -> None:
-        """Use the built-in look `key` ("" = none). Its colour joins the output's colour table
-        (re-baked on a worker thread); its optical effects (glow, grain, ...) apply at once."""
+        """Use the built-in look `key` ("" = none). Its colour joins the output's colour table and
+        its optical effects (glow, grain, ...) join the Effects card's: both prepared on worker threads."""
         look = LOOKS_BY_KEY.get(key)
         self._settings.setValue("look/key", key if look else "")
-        strength = self.controls.look_strength_pct() / 100
-        if look is None or strength == 0:
-            self._pipeline.set_look(None)
-            self.controls.set_look(key if look else "")
-        else:
-            proc = LookProcessor(look, strength, colour=False)
-            self._pipeline.set_look(proc if proc.has_effects else None)
+        if look is not None and self.controls.look_strength_pct() > 0:
             self.controls.set_look(key, status=f"Preparing {look.name}...")
+        else:
+            self.controls.set_look(key if look else "")
         self._update_colour()
+        self._update_film()
+
+    # -- film, detail and frame effects (the look's + the Effects card's, per frame) ------------
+
+    def _update_film(self) -> None:
+        """Build the per-frame effects processor (look + sliders) on a worker thread and warm its
+        grain/vignette textures for the current frame size, so swapping it in never stalls the
+        video. One at a time; changes meanwhile are folded into one follow-up."""
+        if self._restoring:
+            return
+        adj = self.controls.effects()
+        z = (adj.fx_zoom, adj.fx_pan_x, adj.fx_pan_y)
+        self._pipeline.set_zoom(*z)  # instant: no preparation needed
+        look = LOOKS_BY_KEY.get(self.controls.look_key())
+        strength = self.controls.look_strength_pct() / 100
+        target = (look.key if look else None, strength, adj)
+        if target == self._film_target and not self._film_pending:
+            return
+        self._film_request += 1
+        if self._film_busy:
+            self._film_pending = True
+            return
+        self._film_busy, self._film_target = True, target
+        request, size = self._film_request, self._pipeline.output_size
+
+        def work() -> None:
+            try:
+                proc = film_processor(look, strength, adj)
+                if proc is not None and size is not None:
+                    proc.warm(*size)
+            except Exception:
+                log.exception("effects processor failed")
+                proc = None
+            try:
+                self._bridge.film_ready.emit(request, proc)
+            except RuntimeError:  # the window closed meanwhile
+                pass
+
+        threading.Thread(target=work, name="eyex1-film", daemon=True).start()
+
+    def _on_film_ready(self, request: int, proc) -> None:
+        self._film_busy = False
+        if request == self._film_request:
+            self._pipeline.set_look(proc)
+        if self._film_pending:
+            self._film_pending = False
+            self._film_target = None
+            self._update_film()
 
     # -- colour (LUT + look colour + effects colour, one table) ----------------
 
@@ -633,7 +688,7 @@ class MainWindow(QMainWindow):
         return ColourState(cube=self._cube, cube_id=f"{self._cube_loads}:{self._cube_name}",
                            lut_strength=self.controls.lut_strength_pct() / 100,
                            look=look, look_strength=self.controls.look_strength_pct() / 100,
-                           adj=self.controls.effects())
+                           adj=self.controls.effects().colour_part())
 
     def _update_colour(self) -> None:
         """Re-bake the output's colour table from the current LUT, look and effects (~0.1-0.4 s on a
@@ -641,8 +696,11 @@ class MainWindow(QMainWindow):
         bake, so dragging a slider never queues stale work. The old colours stay until it is ready."""
         if self._restoring:
             return
-        self._colour_request += 1
         state = self._colour_state()
+        if state == self._colour_target and not self._colour_pending:
+            return  # e.g. only a film/frame slider moved: the colours are already right
+        self._colour_request += 1
+        self._colour_target = state
         if state.is_identity:
             self._colour_pending = False
             self._pipeline.set_colour(None)
@@ -676,15 +734,18 @@ class MainWindow(QMainWindow):
                 self._on_message("The colours could not be prepared (see the log).")
         if self._colour_pending:
             self._colour_pending = False
+            self._colour_target = None
             self._update_colour()
 
     # -- effects ----------------------------------------------------------
 
     def apply_effects(self, adj: Adjustments) -> None:
-        """Save the slider values and bake them into the output's colour table."""
+        """Save the slider values; colour sliders go into the colour table, the others into the
+        per-frame effects (only what changed is prepared again)."""
         for sl in SLIDERS:
             self._settings.setValue(f"effects/{sl.key}", getattr(adj, sl.key))
         self._update_colour()
+        self._update_film()
 
     def _on_look_strength(self, pct: int) -> None:
         self._settings.setValue("look/strength", pct)

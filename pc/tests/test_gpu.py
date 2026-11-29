@@ -34,6 +34,19 @@ def work():
         out = g.apply(looks.LookProcessor(looks.LOOKS_BY_KEY[k], 1.0, seed=5, colour=False), frame, W, H)
         d = np.abs(cpu.astype(int) - out.astype(int))
         res[k] = {"max": int(d.max()), "mean": float(d.mean()), "same": float((d == 0).mean())}
+    from phonecam.effects import Adjustments, film_processor
+    sliders = {"grain": dict(fx_grain=100, fx_grain_size=60), "glow": dict(fx_glow=100), "halation": dict(fx_halation=100),
+               "leaks": dict(fx_light_leaks=100), "vignette_dark": dict(fx_vignette=-100),
+               "vignette_light": dict(fx_vignette=100), "sharpen": dict(fx_sharpen=100),
+               "clarity": dict(fx_clarity=100), "soften": dict(fx_clarity=-100),
+               "aberration": dict(fx_chromatic_aberration=100)}
+    for name, kw in sliders.items():
+        for look_key in (None, "cinestill800t"):
+            look = looks.LOOKS_BY_KEY.get(look_key) if look_key else None
+            cpu = film_processor(look, 1.0, Adjustments(**kw), seed=5).apply(frame, W, H)
+            out = g.apply(film_processor(look, 1.0, Adjustments(**kw), seed=5), frame, W, H)
+            d = np.abs(cpu.astype(int) - out.astype(int))
+            res[f"slider:{name}:{look_key}"] = {"max": int(d.max()), "mean": float(d.mean()), "same": float((d == 0).mean())}
     try:
         g.apply(looks.LookProcessor(looks.LOOKS_BY_KEY["bw"], 1.0), frame[:-2], W, H)
         res["bad_shape"] = "accepted"
@@ -72,6 +85,16 @@ def test_gpu_matches_the_cpu_for_every_look(gpu_results):
         # sharpening blurs with the GPU's half-size mipmap instead of swscale: a code value off here and there
         assert r["same"] > (0.85 if look.effects.sharpen else 0.98), (look.key, r)
         assert r["mean"] < 0.2, (look.key, r)
+
+
+def test_gpu_matches_the_cpu_for_every_effects_slider(gpu_results):
+    found = {k: v for k, v in gpu_results.items() if k.startswith("slider:")}
+    assert len(found) == 20
+    print({k: (v["max"], round(v["mean"], 3), round(v["same"], 3)) for k, v in found.items()})
+    for key, r in found.items():
+        blurred = any(n in key for n in ("sharpen", "clarity", "soften"))  # mipmap vs swscale blur
+        assert r["max"] <= (6 if blurred else 3), (key, r)
+        assert r["mean"] < (0.5 if blurred else 0.2), (key, r)
 
 
 def test_gpu_rejects_a_wrong_frame_shape(gpu_results):

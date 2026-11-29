@@ -573,16 +573,21 @@ def test_looks_card_selects_in_background_and_is_remembered(qapp, settings):
         assert len(win.controls.look_buttons) == 12  # None + 11 looks
         win.controls.look_buttons["cinestill800t"].click()
         assert "Preparing CineStill 800T" in win.controls.look_note.text()
-        assert win._pipeline._look is not None and win._pipeline._look.name == "CineStill 800T"
+        assert pump(qapp, lambda: win._pipeline._look is not None and not win._film_busy, 10)
+        assert win._pipeline._look.name == "CineStill 800T"
         assert pump(qapp, lambda: win._pipeline._colour is not None and not win._colour_busy, 10)
         assert win.controls.look_note.text().startswith("Tungsten teal")
         win.controls.set_look_strength_pct(0)
         win._on_look_strength(0)  # 0 % = off, no processing at all
-        assert win._pipeline._look is None
+        assert pump(qapp, lambda: not win._film_busy, 10) and win._pipeline._look is None
         assert pump(qapp, lambda: not win._colour_busy, 10) and win._pipeline._colour is None
         win.controls.set_look_strength_pct(60)
         win._on_look_strength(60)
-        assert pump(qapp, lambda: win._pipeline._look is not None and win._pipeline._look.strength == 0.6, 10)
+        from phonecam.looks import LOOKS_BY_KEY
+
+        full = LOOKS_BY_KEY["cinestill800t"].effects.grain
+        assert pump(qapp, lambda: win._pipeline._look is not None and not win._film_busy
+                    and abs(win._pipeline._look.look.effects.grain - 0.6 * full) < 1e-9, 10)
     finally:
         win.close()
     win, _ = make_window(settings)
@@ -590,7 +595,7 @@ def test_looks_card_selects_in_background_and_is_remembered(qapp, settings):
         assert win.controls.look_key() == "cinestill800t" and win.controls.look_strength_pct() == 60
         assert pump(qapp, lambda: win._pipeline._look is not None, 10)
         win.controls.look_buttons[""].click()
-        assert win._pipeline._look is None
+        assert pump(qapp, lambda: not win._film_busy, 10) and win._pipeline._look is None
     finally:
         win.close()
     assert settings.value("look/key") == ""
@@ -724,4 +729,39 @@ def test_grading_regions_are_separate_from_colour_mix(qapp, settings):
     assert adj.grade_shadows_sat == 0 and adj.grade_shadows_hue == 200 and adj.mix_red_hue == 30
     c.effect_sliders["grade_balance"].slider.setValue(-40)
     assert _wait(qapp, lambda: settings.value("effects/grade_balance", type=float) == -40)
+    win.close()
+
+
+def test_film_sliders_work_without_a_look_and_skip_the_colour_bake(qapp, settings):
+    win, _ = make_window(settings)
+    c = win.controls
+    win._pipeline.output_size = (64, 36)
+    requests = win._colour_request  # after start-up
+    c.effect_sliders["fx_grain"].slider.setValue(50)
+    c.effect_sliders["fx_vignette"].slider.setValue(-40)
+    assert _wait(qapp, lambda: win._pipeline._look is not None and not win._film_busy)
+    fx = win._pipeline._look.look.effects
+    assert fx.grain > 0 and fx.vignette > 0  # negative slider = darker corners
+    assert win._pipeline._colour is None and win._colour_request == requests  # no colour work for film sliders
+    assert settings.value("effects/fx_grain", type=float) == 50
+    c.effect_sliders["fx_zoom"].slider.setValue(50)
+    c.effect_sliders["fx_pan_x"].slider.setValue(100)
+    assert _wait(qapp, lambda: win._pipeline._zoom[0] == 50)
+    crop = win._pipeline.zoom_crop(1920, 1080)
+    assert crop[0] + crop[2] == 1920  # panned fully right
+    c.effects_reset_button.click()
+    assert _wait(qapp, lambda: win._pipeline._look is None and not win._film_busy)
+    assert win._pipeline.zoom_crop(1920, 1080) is None
+    win.close()
+
+
+def test_look_at_zero_strength_keeps_the_sliders(qapp, settings):
+    win, _ = make_window(settings)
+    win.controls.look_buttons["dreamy"].click()
+    win.controls.set_look_strength_pct(0)
+    win._on_look_strength(0)
+    win.controls.effect_sliders["fx_vignette"].slider.setValue(-50)
+    assert _wait(qapp, lambda: win._pipeline._look is not None and not win._film_busy)
+    fx = win._pipeline._look.look.effects
+    assert fx.vignette > 0 and fx.glow == 0  # the slider's vignette, none of the look's glow
     win.close()

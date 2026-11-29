@@ -215,6 +215,9 @@ class Effects:
     halation: float = 0.0       # red-orange glow around strong highlights (CineStill)
     halation_threshold: float = 0.78
     sharpen: float = 0.0        # unsharp mask amount (digital cameras)
+    clarity: float = 0.0        # mid-tone local contrast (a wide unsharp mask); negative softens
+    chromatic_aberration: float = 0.0  # colour fringes toward the corners: radial chroma shift (fraction of the frame)
+    light_leaks: float = 0.0    # a warm leak drifting along the frame edge
 
 
 @dataclass(frozen=True)
@@ -444,6 +447,8 @@ class FrameFx:
     push_u: np.ndarray | None  # (h/8, w/8) uint8, 128 = no chroma push
     push_v: np.ndarray | None
     sharpen_k: int  # unsharp amount x256 (0 = off)
+    clarity_k: int  # mid-tone local contrast x256 (negative softens; 0 = off)
+    aberration: float  # radial colour-plane shift (0 = off)
     vignette: float  # 0 = off
     noise: np.ndarray | None  # (h+64, w+64) int16 grain in code values
     chroma_noise: np.ndarray | None  # (h/2+64, w/2+64) int16
@@ -472,10 +477,12 @@ class LookProcessor:
         self._glow = e.glow * s
         self._halation = e.halation * s
         self._sharpen = e.sharpen * s
+        self._clarity = e.clarity * s
+        self._aberration = e.chromatic_aberration * s
+        self._leaks = e.light_leaks * s
+        self._frame = 0  # drives the light leak's drift (a frame counter, so runs are repeatable)
         self._rng = np.random.default_rng(seed)
         self._lock = threading.Lock()
-        self._vig_cache: dict[tuple[int, int], np.ndarray] = {}
-        self._noise_cache: dict[tuple[int, int], np.ndarray] = {}
         # grain by luma, x256: strongest in the mid-tones, weakest in deep shadow and highlight
         y = np.arange(256, dtype=np.float32) / 255
         self._grain_weight = np.round((np.clip(4 * y * (1 - y), 0, 1) ** 0.7 * 0.85 + 0.15) * 256).astype(np.int16)
@@ -486,7 +493,20 @@ class LookProcessor:
 
     @property
     def has_effects(self) -> bool:
-        return bool(self._glow or self._halation or self._sharpen or self._vignette or self._grain)
+        return bool(self._glow or self._halation or self._sharpen or self._vignette or self._grain
+                    or self._clarity or self._aberration or self._leaks)
+
+    def warm(self, w: int, h: int) -> None:
+        """Build this processor's grain and vignette textures for frames of w x h now (they are
+        shared caches), so its first frame on the video thread does not stall."""
+        if w % 2 or h % 2 or not self.has_effects:
+            return
+        self.frame_params(np.full((h, w), 128, np.uint8), w, h)
+        self._frame -= 1
+        if self._vignette:
+            self._vignette_gain(w, h)
+        if self._aberration:
+            _aberration_maps(w // 2, h // 2, self._aberration)
 
     def apply(self, frame: np.ndarray, w: int, h: int, owned: bool = False) -> np.ndarray:
         """`owned`: the caller gives `frame` away, so the optical effects may draw on it in place
@@ -505,11 +525,13 @@ class LookProcessor:
         """Everything the per-pixel step needs for this frame: the small (1/8 size) glow maps,
         the grain textures and this frame's random grain offsets. Used by the CPU path below and
         by the GPU path (gpu.py), so both draw exactly the same effect."""
-        glow = self._glow_small(y, w, h) if (self._glow or self._halation) else (None, None, None)
+        glow = self._glow_small(y, w, h) if (self._glow or self._halation or self._leaks) else (None, None, None)
+        self._frame += 1
         noise = self._noise(w, h) if self._grain else None
         chroma_k = int(self._chroma_grain / self._grain * 256) if (noise is not None and self._chroma_grain) else 0
         ox, oy, cx, cy = (int(v) for v in self._rng.integers(0, 64, 4))
         return FrameFx(glow_y=glow[0], push_u=glow[1], push_v=glow[2], sharpen_k=int(self._sharpen * 256),
+                       clarity_k=int(round(self._clarity * 256)), aberration=self._aberration,
                        vignette=self._vignette, noise=noise,
                        chroma_noise=self._chroma_noise(w, h, chroma_k) if chroma_k else None,
                        offsets=(ox, oy, cx, cy), grain_weight=self._grain_weight)
@@ -525,8 +547,16 @@ class LookProcessor:
                               for m in (fx.push_u, fx.push_v))
         blur = None
         if fx.sharpen_k:
-            blur = _resize_gray(_resize_gray(y, max(2, w // 2), max(2, h // 2)), w, h).astype(np.int16)
+            blur = _resize_gray(_resize_gray(y, max(2, w // 2), max(2, h // 2)), w, h).astype(np.int32)
+        wide = None
+        if fx.clarity_k:
+            wide = _resize_gray(_resize_gray(y, max(2, w // 8), max(2, h // 8)), w, h).astype(np.int32)
         gain = self._vignette_gain(w, h) if fx.vignette else None
+        if fx.aberration:  # shift the colour planes radially (whole plane first: stripes read across rows)
+            (uy, ux), (vy, vx) = _aberration_maps(w // 2, h // 2, fx.aberration)
+            src = uv.copy()
+            uv[:, :, 0] = src[uy, ux, 0]
+            uv[:, :, 1] = src[vy, vx, 1]
         noise = fx.noise
         ox, oy, cx, cy = fx.offsets
         sharpen_k = fx.sharpen_k
@@ -536,7 +566,10 @@ class LookProcessor:
 
         cnoise = fx.chroma_noise
 
-        # 16-bit, in-place arithmetic: every product below fits (255*255, 255*256, 127*256).
+        clarity_k = fx.clarity_k
+
+        # 16-bit, in-place arithmetic where every product fits (255*255, 127*256); sharpen, clarity
+        # and a brightening vignette (gain > 256) can exceed 16 bits, so those use 32 bits.
         def stripe(r0: int, r1: int) -> None:
             a, b = 2 * r0, 2 * r1
             acc = y[a:b].astype(np.int16)
@@ -547,16 +580,26 @@ class LookProcessor:
                 np.multiply(t16, glow_y[a:b], out=t16)
                 np.right_shift(t16, 8, out=t16)
                 acc += tmp
+            if wide is not None:  # clarity: wide unsharp mask, weighted toward the mid-tones
+                d = acc.astype(np.int32) - wide[a:b]
+                d *= clarity_k
+                d *= _MID_WEIGHT[acc]
+                d >>= 16
+                acc += d.astype(np.int16)
+                np.clip(acc, 0, 255, out=acc)
             if blur is not None:
-                np.subtract(acc, blur[a:b], out=tmp)
-                np.multiply(tmp, sharpen_k, out=tmp)
-                np.right_shift(tmp, 8, out=tmp)
-                acc += tmp
+                d = acc.astype(np.int32) - blur[a:b]
+                d *= sharpen_k
+                d >>= 8
+                np.clip(d, -255, 255, out=d)
+                acc += d.astype(np.int16)
                 np.clip(acc, 0, 255, out=acc)
             if gain is not None:
-                a16 = acc.view(np.uint16)
-                np.multiply(a16, gain[a:b], out=a16)
-                np.right_shift(a16, 8, out=a16)
+                g32 = acc.astype(np.int32)
+                g32 *= gain[a:b]
+                g32 >>= 8
+                np.clip(g32, 0, 255, out=g32)
+                acc[...] = g32
             if noise is not None:
                 np.take(self._grain_weight, acc, out=tmp)  # weight by brightness
                 np.multiply(tmp, noise[oy + a:oy + b, ox:ox + w], out=tmp)
@@ -588,7 +631,7 @@ class LookProcessor:
         the chroma push maps (uint8, 128 = no push, or None). Scaled up to full size by the caller."""
         e = self.look.effects
         sw, sh = max(8, w // 8), max(8, h // 8)
-        small = _resize_gray(y, sw, sh).astype(np.float32) / 255
+        small = _resize_gray(y, sw, sh).astype(np.float32) / 255 if (self._glow or self._halation) else None
         add_y = np.zeros((sh, sw), np.float32)
         push_u = np.zeros((sh, sw), np.float32)
         push_v = np.zeros((sh, sw), np.float32)
@@ -607,24 +650,38 @@ class LookProcessor:
             add_y += hal * 0.35
             push_v += hal * 0.55   # red
             push_u -= hal * 0.18   # toward orange rather than magenta
+        if self._leaks:  # a warm light leak drifting slowly along the top edge (~30 s cycle at 30 fps)
+            t = self._frame / 900.0
+            yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
+            cx = (0.15 + 0.7 * (0.5 + 0.5 * np.sin(2 * np.pi * t))) * sw
+            cy = (-0.05 + 0.15 * np.sin(2 * np.pi * t * 0.7)) * sh
+            r = 0.45 * max(sw, sh)
+            leak = np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * r * r)) * self._leaks
+            add_y += leak * 0.45
+            push_v += leak * 0.55  # red-orange
+            push_u -= leak * 0.35
         glow_y = np.clip(add_y * 255, 0, 255).astype(np.uint8)
         maps = [np.clip(push * 127 + 128, 0, 255).astype(np.uint8) if np.any(push) else None
                 for push in (push_u, push_v)]
         return glow_y, maps[0], maps[1]
 
     def _chroma_noise(self, w: int, h: int, k: int) -> np.ndarray:
-        key = (w, h, "c")
-        tex = self._noise_cache.get(key)
+        r = self._grain_radius(h)
+        key = ("c", w, h, r, round(self._grain, 5), k)
+        with _tex_lock:
+            tex = _tex_cache.get(key)
         if tex is None:
             # dye clouds are softer than silver grain: blur, renormalise, then scale
-            n = _box_blur(self._noise(w, h).astype(np.float32), 1, passes=2)
-            n *= float(self._grain * 255) / (n.std() + 1e-6)
+            base = _soft_noise(w, h, r)
+            n = base * float(self._grain * 255)
             tex = np.clip(np.round(n * k / 256), -127, 127).astype(np.int16)
-            self._noise_cache[key] = tex
+            _cache_put(key, tex)
         return tex
 
     def _vignette_gain(self, w: int, h: int) -> np.ndarray:
-        gain = self._vig_cache.get((w, h))
+        key = ("v", w, h, round(self._vignette, 5))
+        with _tex_lock:
+            gain = _tex_cache.get(key)
         if gain is None:
             yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
             m = max(w, h)
@@ -633,20 +690,85 @@ class LookProcessor:
             r = np.sqrt(nx * nx + ny * ny) / np.sqrt((w / m) ** 2 + (h / m) ** 2)  # 1 at the corners
             t = np.clip((r - 0.32) / (1.0 - 0.32), 0, 1)
             fall = t * t * (3 - 2 * t)  # smoothstep
-            gain = np.round((1 - self._vignette * fall) * 256).astype(np.uint16)
-            self._vig_cache[(w, h)] = gain
+            gain = np.round((1 - self._vignette * fall) * 256).astype(np.int32)  # > 256 = brighter corners
+            _cache_put(key, gain)
         return gain
+
+    def _grain_radius(self, h: int) -> int:
+        return max(0, round(self.look.effects.grain_size * h / 1080 - 0.75))
 
     def _noise(self, w: int, h: int) -> np.ndarray:
         """Grain texture (h+64, w+64) int16, already scaled to the look's amplitude in code
         values (std = grain * 255); a random 0..63 offset per frame makes it move."""
-        tex = self._noise_cache.get((w, h))
+        r = self._grain_radius(h)
+        key = ("n", w, h, r, round(self._grain, 5))
+        with _tex_lock:
+            tex = _tex_cache.get(key)
         if tex is None:
-            r = max(0, round(self.look.effects.grain_size * h / 1080 - 0.75))
             n = _base_noise(w, h, r)
             tex = np.clip(np.round(n * (self._grain * 255)), -127, 127).astype(np.int16)
-            self._noise_cache[(w, h)] = tex
+            _cache_put(key, tex)
         return tex
+
+
+_tex_cache: dict[tuple, np.ndarray] = {}  # grain / vignette textures shared by all processors
+_tex_lock = threading.Lock()
+_TEX_CACHE_MAX = 12
+
+
+def _cache_put(key: tuple, arr: np.ndarray) -> None:
+    with _tex_lock:
+        if len(_tex_cache) >= _TEX_CACHE_MAX:
+            _tex_cache.pop(next(iter(_tex_cache)))  # oldest first
+        _tex_cache[key] = arr
+
+
+_soft_bases: dict[tuple[int, int, int], np.ndarray] = {}
+
+
+def _soft_noise(w: int, h: int, r: int) -> np.ndarray:
+    """The chroma grain's softer, unit-variance base field (shared like _base_noise)."""
+    key = (w, h, r)
+    with _noise_lock:
+        n = _soft_bases.get(key)
+    if n is None:
+        n = _box_blur(_base_noise(w, h, r).astype(np.float32), 1, passes=2)
+        n = n / (n.std() + 1e-6)
+        with _noise_lock:
+            if len(_soft_bases) > 4:
+                _soft_bases.clear()
+            _soft_bases[key] = n
+    return n
+
+
+_ab_cache: dict[tuple, tuple] = {}
+_ab_lock = threading.Lock()
+
+
+def _aberration_maps(cw: int, ch: int, amount: float):
+    """Source (row, col) index maps for the U and V planes (cw x ch): V (red) is magnified and U
+    (blue) shrunk around the centre by `amount`, nearest sample (the GPU does the same)."""
+    key = (cw, ch, round(amount, 6))
+    with _ab_lock:
+        maps = _ab_cache.get(key)
+    if maps is None:
+        yy, xx = np.mgrid[0:ch, 0:cw].astype(np.float32)
+        out = []
+        for scale in (1 + amount, 1 - amount):  # U, V
+            sx = (xx + 0.5 - cw / 2) * scale + cw / 2 - 0.5
+            sy = (yy + 0.5 - ch / 2) * scale + ch / 2 - 0.5
+            out.append((np.clip(np.floor(sy + 0.5), 0, ch - 1).astype(np.intp),
+                        np.clip(np.floor(sx + 0.5), 0, cw - 1).astype(np.intp)))
+        maps = tuple(out)
+        with _ab_lock:
+            if len(_ab_cache) > 4:
+                _ab_cache.clear()
+            _ab_cache[key] = maps
+    return maps
+
+
+# clarity works on the mid-tones: weight x256 by luma (0 at black and white, 256 at mid grey)
+_MID_WEIGHT = np.round(np.clip(4 * (np.arange(256) / 255) * (1 - np.arange(256) / 255), 0, 1) * 256).astype(np.int32)
 
 
 _noise_bases: dict[tuple[int, int, int], np.ndarray] = {}
