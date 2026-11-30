@@ -148,3 +148,13 @@ most refined results.
     and a Dark/Light theme switch
 12. ❌ Usage timer: a small timer starts when the camera, the mic or both are in use, so the user sees how
     long; log the last 100 durations. PC: in the bottom-right settings; phone: in card 02
+13. ❌ EyeX1 in WhatsApp and the Windows Camera app (requested 2026-11-30): they list only Media Foundation
+    cameras, and EyeX1 is a DirectShow filter. Add a Media Foundation virtual camera (`MFCreateVirtualCamera`,
+    Windows 11). Plan: `docs/superpowers/plans/2026-11-30-mf-virtual-camera.md`. Until then, WhatsApp Web in
+    Chrome/Edge sees EyeX1
+    - ❌ Phase 0: checks (WhatsApp is MF-only, do DirectShow apps see an MF camera, shared buffer across
+      the Frame Server's session 0, Session vs System lifetime)
+    - ❌ Phase 1: test-pattern camera visible in the Camera app and WhatsApp
+    - ❌ Phase 2: real NV12 frames through a shared buffer (drops the NV12→BGR step)
+    - ❌ Phase 3: build/install/uninstall scripts and the app's Start/Stop button
+    - ❌ Phase 4: exactly one EyeX1 in every app, a real WhatsApp call; Windows 10 keeps DirectShow
