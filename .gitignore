@@ -26,3 +26,9 @@ pc/vcam/
 
 # Rendered looks gallery (tools/looks_gallery.py)
 looks-gallery/
+
+# EyeX1 Media Foundation camera build output and NuGet packages
+pc/native/eyex1-mfcam/x64/
+pc/native/eyex1-mfcam/src/x64/
+pc/native/eyex1-mfcam/packages/
+pc/native/eyex1-mfcam/src/eyex1mfcam/

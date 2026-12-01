@@ -153,7 +153,7 @@ most refined results.
     Windows 11). Plan: `docs/superpowers/plans/2026-11-30-mf-virtual-camera.md`. Until then, WhatsApp Web in
     Chrome/Edge sees EyeX1
     - ✅ Phase 0 (2026-12-02): a test MF camera plays in the Camera app and WhatsApp; DirectShow apps see it
-      too (as "<name> (Windows Virtual Camera)", so Windows 11 needs only the MF camera); the media source
+      too (as "<name> (Windows Virtual Camera)", so Windows 11 probably needs only the MF camera; checked with ffmpeg only); the media source
       must create the `Global\` buffer (unelevated apps can't); System lifetime, registered by the installer
     - ❌ Phase 1: test-pattern camera visible in the Camera app and WhatsApp
     - ❌ Phase 2: real NV12 frames through a shared buffer (drops the NV12→BGR step)

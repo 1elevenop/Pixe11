@@ -21,7 +21,7 @@ than write the COM interfaces from memory.
    OBS and Chrome. The answer decides phase 4: if yes, the MF camera can replace the softcam filter on
    Windows 11 (softcam stays for Windows 10, where `MFCreateVirtualCamera` doesn't exist); if no, both
    stay and must not show up as two identical "EyeX1" entries.
-3. ✅ **Who creates the shared frame buffer.** The DLL runs in the Frame Server service (session 0, LOCAL
+3. ½ **Who creates the shared frame buffer.** The DLL runs in the Frame Server service (session 0, LOCAL
    SERVICE), not in the app's session. softcam's mapping and mutex names are per-session, so the service
    can't see them. `Global\` names need `SeCreateGlobalPrivilege`, which (to verify) an unelevated app
    lacks but LOCAL SERVICE has. Likely answer: the media source creates `Global\EyeX1...` objects with a
@@ -39,17 +39,19 @@ A small console registrar (`MFCreateVirtualCamera` + `Start`, hold, `Remove`) re
 
 1. ✅ The MF camera "EyeX1 Test" shows the moving pattern in the Windows Camera app (it negotiated NV12) and in
    WhatsApp (Settings → Video & voice), which is a WebView2 app. So an MF camera fixes WhatsApp.
-2. ✅ DirectShow apps see it too: ffmpeg `-f dshow` lists "EyeX1 Test (Windows Virtual Camera)" and captures
+2. ✅ (provisional: ffmpeg only; check Zoom, OBS, Chrome and Teams in Phase 4) DirectShow apps see it too: ffmpeg `-f dshow` lists "EyeX1 Test (Windows Virtual Camera)" and captures
    moving frames. Windows adds the " (Windows Virtual Camera)" suffix. On Windows 11 the softcam filter would
    be a second, duplicate EyeX1, so Phase 4 should drop it there and keep it for Windows 10.
-3. ✅ (first half) An unelevated user can't create `Global\` objects (`MemoryMappedFile.CreateNew("Global\…")`
+3. ½ (first half tested) An unelevated user can't create `Global\` objects (`MemoryMappedFile.CreateNew("Global\…")`
    → access denied). So the media source, running as LOCAL SERVICE in Frame Server, has to create the
    `Global\EyeX1…` mapping and events with a DACL that lets interactive users (IU) read and write, and the app
-   opens them. The second half (the app opening the source's objects) gets checked in Phase 1's DLL.
+   opens them. `sc qprivs FrameServer` is empty (no trimmed privilege list), so LOCAL SERVICE keeps
+   SeCreateGlobalPrivilege. The second half (the app opening the source's objects) gets checked in Phase 1's DLL.
 4. ✅ System lifetime: `MFCreateVirtualCamera(System, AllUsers)` + `Start` fails unelevated (0x80070005) and
    leaves nothing behind, so it belongs in `install_vcam.ps1` (admin), the same install-once model as today.
    With Session lifetime, killing the registering process removes the device cleanly with no stale entry.
-   Decision: **System**, registered and removed by the install script.
+   Decision: **System**, registered and removed by the install script. This is untested until the first Phase 1
+   install creates a System camera elevated.
 
 Also found:
 - The sample doesn't pace its frames: it produced 223–501 fps. EyeX1's source must pace to the negotiated rate.
