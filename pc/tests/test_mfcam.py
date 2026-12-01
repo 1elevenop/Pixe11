@@ -18,7 +18,7 @@ _names = itertools.count()
 class FakeSource:
     """Creates the buffer the way the media source does and reads back what the app wrote."""
 
-    def __init__(self, req=(1920, 1080, 30), magic=0x45595832, version=1):
+    def __init__(self, req=(1920, 1080, 30), magic=0x45595832, version=2):
         k = ctypes.WinDLL("kernel32", use_last_error=True)
         k.CreateFileMappingW.restype = ctypes.c_void_p
         k.CreateFileMappingW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
@@ -95,18 +95,18 @@ def test_no_buffer_yet_is_a_quiet_no_op_with_throttled_retries(monkeypatch):
     assert out.device == MF_IDLE
 
 
-def test_writes_frames_in_order_into_alternating_slots(source):
+def test_writes_frames_in_order_around_the_ring(source):
     out = MFOutput(mapping=source.name)
     out.send(nv12(1920, 1080, y=10, uv=20), 1920, 1080, 30)
     out.send(nv12(1920, 1080, y=30, uv=40), 1920, 1080, 30)
-    a, b = source.slot(1), source.slot(0)  # frame 1 -> slot 1, frame 2 -> slot 0
+    a, b = source.slot(1), source.slot(2)  # frame n -> slot n % 4
     assert (a["id"], b["id"]) == (1, 2)
     assert a["seq"] % 2 == 0 and b["seq"] % 2 == 0 and a["seq"] > 0
     assert (a["w"], a["h"]) == (1920, 1080)
     assert (a["y"] == 10).all() and (a["uv"] == 20).all()
     assert (b["y"] == 30).all() and (b["uv"] == 40).all()
     assert 0 < a["qpc"] <= b["qpc"]
-    assert int(source.u32[13]) == 0 and int(source.u32[14]) == 2  # latest slot, frame_id
+    assert int(source.u32[13]) == 2 and int(source.u32[14]) == 2  # latest slot, frame_id
     assert int(source.u32[12]) == os.getpid()
 
 
@@ -120,7 +120,7 @@ def test_follows_the_requested_size_with_letterbox(source):
 
     source.request(1920, 1080, 30)
     out.send(nv12(1440, 1080, y=200, uv=90), 1440, 1080, 30)  # 4:3 into 16:9: black bars left and right
-    s = source.slot(0)
+    s = source.slot(2)
     assert (s["w"], s["h"]) == (1920, 1080)
     assert (s["y"][:, :200] == 16).all() and (s["y"][:, -200:] == 16).all()
     assert (s["uv"][:, :200] == 128).all()
@@ -136,7 +136,7 @@ def test_strided_and_odd_sized_frames(source):
     assert (s["y"] == 77).all() and (s["uv"] == 33).all()
 
     out.send(nv12(1281, 721), 1281, 721, 30)  # odd edges are cropped before scaling
-    assert source.slot(0)["w"] == 1920
+    assert source.slot(2)["w"] == 1920
 
 
 def test_wrong_layout_is_left_alone():

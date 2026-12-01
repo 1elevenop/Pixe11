@@ -26,7 +26,7 @@ static const CLSID CLSID_EYEX1_MF = { 0x31ce3e79,0xfa45,0x4445,{0xac,0x75,0xa9,0
 typedef HRESULT(STDAPICALLTYPE* GetClassObjectFn)(REFCLSID, REFIID, LPVOID*);
 
 // SharedFrames.h layout (version 1)
-constexpr UINT32 HEADER_SIZE = 4096, SLOT_SIZE = 1920 * 1080 * 3 / 2, TOTAL_SIZE = HEADER_SIZE + 2 * SLOT_SIZE;
+constexpr UINT32 HEADER_SIZE = 4096, SLOT_SIZE = 1920 * 1080 * 3 / 2, SLOTS = 4, TOTAL_SIZE = HEADER_SIZE + SLOTS * SLOT_SIZE;
 enum : UINT32 { OFF_REQ_W = 20, OFF_REQ_H = 24, OFF_SERVED = 32, OFF_REPEATS = 36, OFF_GAPS = 40,
     OFF_LATEST = 52, OFF_FRAME_ID = 56, OFF_SLOTS = 64, SLOT_HDR = 32 };
 constexpr BYTE APP_UV = 200; // the app's frames have UV = 200; the no-signal frame is grey (UV ~128)
@@ -177,7 +177,7 @@ int wmain(int argc, wchar_t** argv)
             QueryPerformanceCounter(&t0);
             for (UINT32 n = 0; !stop; n++)
             {
-                WriteFrame(nextId % 2, w, h, nextId);
+                WriteFrame(nextId % SLOTS, w, h, nextId);
                 nextId++;
                 const LONGLONG due = t0.QuadPart + (LONGLONG)(n + 1) * f.QuadPart / fps;
                 do { Sleep(1); QueryPerformanceCounter(&now); } while (now.QuadPart < due && !stop);
@@ -216,7 +216,7 @@ int wmain(int argc, wchar_t** argv)
         UINT32 w = U32(OFF_REQ_W), h = U32(OFF_REQ_H);
         Reader r{ reader, w, h };
         wprintf(L"untrusted input at %ux%u\n", w, h);
-        WriteFrame(nextId % 2, w, h, nextId); nextId++;
+        WriteFrame(nextId % SLOTS, w, h, nextId); nextId++;
         r.Read(); // fetched before the write
         Check(r.Read() == 1, L"a valid frame is served");
         WriteFrame(1, w / 2, h / 2, nextId++);      // wrong size
@@ -228,9 +228,26 @@ int wmain(int argc, wchar_t** argv)
         for (int i = 0; i < 5; i++) { int v = r.Read(); app += v == 1; err += v < 0; }
         Check(!err && !app, L"bad index / odd seq / wrong size: no-signal, no crash");
         U32(OFF_SLOTS + 0 * SLOT_HDR) += 1;         // back to even
-        WriteFrame(nextId % 2, w, h, nextId); nextId++;
+        WriteFrame(nextId % SLOTS, w, h, nextId); nextId++;
         r.Read(); // fetched before the write
         Check(r.Read() == 1, L"recovers on the next valid frame");
+
+        // a burst: 3 frames at once are served one per tick, in order, none skipped
+        r.Read();
+        UINT32 gaps0 = U32(OFF_GAPS);
+        for (int i = 0; i < 3; i++) { WriteFrame(nextId % SLOTS, w, h, nextId); nextId++; }
+        app = 0;
+        for (int i = 0; i < 4; i++) app += r.Read() == 1;
+        Check(app == 4 && U32(OFF_GAPS) == gaps0, L"a burst of 3 frames: served in order, no gap");
+
+        // frames that waited longer than 2.5 frame periods are skipped, not served late
+        r.Read();
+        gaps0 = U32(OFF_GAPS);
+        for (int i = 0; i < 3; i++) { WriteFrame(nextId % SLOTS, w, h, nextId); nextId++; }
+        Sleep(200);
+        WriteFrame(nextId % SLOTS, w, h, nextId); nextId++;
+        r.Read(); r.Read();
+        Check(U32(OFF_GAPS) - gaps0 == 3, L"old frames behind a burst are skipped (latency stays low)");
         wprintf(L"  counters: served %u, repeats %u, gaps %u\n", U32(OFF_SERVED), U32(OFF_REPEATS), U32(OFF_GAPS));
     }
 

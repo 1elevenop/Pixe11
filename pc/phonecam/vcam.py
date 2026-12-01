@@ -143,14 +143,15 @@ class VirtualCamOutput:
 # docs/superpowers/plans/2026-11-30-mf-virtual-camera.md ("Shared buffer design").
 
 MF_INSTALLED_DLL = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "EyeX1" / "mf" / "eyex1mfcam.dll"
-MF_MAPPING = "Global\\EyeX1MF_Frames_v1"
+MF_MAPPING = "Global\\EyeX1MF_Frames_v2"
 MF_DEVICE = "EyeX1 (Windows camera)"
 MF_IDLE = "EyeX1 (no app using it)"
 _MF_MAGIC = 0x45595832  # 'EYX2'
-_MF_VERSION = 1
+_MF_VERSION = 2
 _MF_HEADER = 4096
 _MF_SLOT = 1920 * 1080 * 3 // 2
-_MF_TOTAL = _MF_HEADER + 2 * _MF_SLOT
+_MF_SLOTS = 4  # a ring: the camera serves frames in order, absorbing bursts
+_MF_TOTAL = _MF_HEADER + _MF_SLOTS * _MF_SLOT
 # u32 indexes into the header
 _H_MAGIC, _H_VERSION, _H_TOTAL = 0, 1, 2
 _H_REQ_W, _H_REQ_H, _H_REQ_FPS, _H_SERVED = 5, 6, 7, 8
@@ -265,7 +266,7 @@ class MFOutput:
         # order matters (the source checks it): seq odd -> planes -> size/id/qpc -> seq even -> frame_id -> latest
         self._frame_id = (self._frame_id + 1) & 0xFFFFFFFF or 1
         fid = self._frame_id
-        slot = fid % 2
+        slot = fid % _MF_SLOTS
         s = (64 + _SLOT_HDR_BYTES * slot) // 4
         m.u32[s] = (int(m.u32[s]) | 1)  # odd: being written
         base = _MF_HEADER + slot * _MF_SLOT

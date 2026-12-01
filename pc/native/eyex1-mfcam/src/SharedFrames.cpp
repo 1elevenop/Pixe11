@@ -102,6 +102,7 @@ void SharedFrames::SetRequest(UINT32 width, UINT32 height, UINT32 fps)
 	}
 	_width = width;
 	_height = height;
+	_fps = fps ? fps : 30;
 	_haveLast = false;
 	_servedLast = false;
 	// frames already in the buffer were written before this (re)start: only later ones count as live
@@ -119,8 +120,8 @@ void SharedFrames::SetRequest(UINT32 width, UINT32 height, UINT32 fps)
 }
 
 // Copies slot `slot` into _last when it holds a complete frame of the requested size whose id is `want`
-// (or, with want == 0, any id other than the last one taken).
-bool SharedFrames::TryCopy(UINT32 slot, UINT32 want)
+// (or, with want == 0, any id other than the last one taken), and, with maxAge, written at most maxAge ago.
+bool SharedFrames::TryCopy(UINT32 slot, UINT32 want, LONGLONG maxAge)
 {
 	if (slot >= SLOTS)
 		return false;
@@ -139,6 +140,8 @@ bool SharedFrames::TryCopy(UINT32 slot, UINT32 want)
 		return false; // old size, or garbage
 	if (want ? id != want : id == _lastId)
 		return false;
+	if (maxAge && Now() - qpc > maxAge)
+		return false; // waited too long behind a burst: skip it rather than add delay
 
 	const size_t size = (size_t)width * height * 3 / 2; // <= SLOT_SIZE: SetRequest bounds the size
 	_scratch.resize(size);
@@ -160,14 +163,23 @@ bool SharedFrames::TryCopy(UINT32 slot, UINT32 want)
 	return true;
 }
 
-// The app writes frame n into slot n % 2. Serving the next frame in order when it is there (rather than
-// always the latest) turns the two slots into a one-frame jitter buffer: when the app and the client run
-// at the same rate on different clocks, frames are neither skipped nor repeated.
+// The app writes frame n into slot n % SLOTS. Serving frames in order (rather than always the latest)
+// turns the ring into a jitter buffer: when the app's frames arrive in bursts, or the app and the client
+// run at the same rate on different clocks, frames are neither skipped nor repeated. A frame that has waited
+// more than 2.5 frame periods is skipped, so a burst never adds lasting delay.
 void SharedFrames::TakeNext()
 {
-	if (_haveLast && TryCopy((_lastId + 1) % SLOTS, _lastId + 1))
-		return;
-	TryCopy(Get(OFF_LATEST), 0);
+	const UINT32 newest = Get(OFF_FRAME_ID);
+	if (_haveLast && newest > _lastId && newest - _lastId <= SLOTS)
+	{
+		const LONGLONG maxAge = _qpcFreq * 5 / (2 * _fps);
+		for (UINT32 want = _lastId + 1; want <= newest; want++)
+		{
+			if (TryCopy(want % SLOTS, want, maxAge))
+				return;
+		}
+	}
+	TryCopy(Get(OFF_LATEST), 0, 0);
 }
 
 bool SharedFrames::Read(BYTE* nv12)

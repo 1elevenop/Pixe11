@@ -7,14 +7,14 @@
 namespace SharedFramesLayout
 {
 	constexpr UINT32 MAGIC = 'EYX2';
-	constexpr UINT32 VERSION = 1;
+	constexpr UINT32 VERSION = 2;
 	constexpr UINT32 HEADER_SIZE = 4096;
 	constexpr UINT32 MAX_WIDTH = 1920;
 	constexpr UINT32 MAX_HEIGHT = 1080;
 	constexpr UINT32 SLOT_SIZE = MAX_WIDTH * MAX_HEIGHT * 3 / 2;
-	constexpr UINT32 SLOTS = 2;
+	constexpr UINT32 SLOTS = 4; // a ring: absorbs bursts of up to 3 frames from the app
 	constexpr UINT32 TOTAL_SIZE = HEADER_SIZE + SLOTS * SLOT_SIZE;
-	constexpr const wchar_t* DEFAULT_NAME = L"Global\\EyeX1MF_Frames_v1";
+	constexpr const wchar_t* DEFAULT_NAME = L"Global\\EyeX1MF_Frames_v2";
 
 	// byte offsets of the u32 fields
 	enum : UINT32
@@ -47,12 +47,12 @@ public:
 private:
 	UINT32 Get(UINT32 offset) const;
 	void Set(UINT32 offset, UINT32 value);
-	bool TryCopy(UINT32 slot, UINT32 want);
+	bool TryCopy(UINT32 slot, UINT32 want, LONGLONG maxAge);
 	void TakeNext();
 
 	HANDLE _map = nullptr;
 	BYTE* _view = nullptr;
-	UINT32 _width = 0, _height = 0;
+	UINT32 _width = 0, _height = 0, _fps = 30;
 	std::vector<BYTE> _last;     // last good frame at the requested size
 	std::vector<BYTE> _scratch;  // copy target, swapped into _last when the copy was not torn
 	bool _haveLast = false;
