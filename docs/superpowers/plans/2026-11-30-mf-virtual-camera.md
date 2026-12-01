@@ -154,6 +154,22 @@ change and existing Zoom setups keep working until Phase 4. When the mapping doe
 opened the camera), `send` retries the open at most every 0.5 s and is otherwise a no-op, not an error
 (device text "EyeX1 (no app using it)"). A wrong magic or version means close the mapping and reopen it later.
 
+### Phase 2 results (2026-12-02)
+
+- ✅ Through the real Frame Server (ffmpeg client and a Python sender): 210 frames sent, 210 served, 0 gaps,
+  1 repeat. Captures show the app's frames, and the "No video" frame before the sender started.
+- ✅ Colour: the media types declare BT.709, limited range (`MF_MT_YUV_MATRIX`, `MF_MT_VIDEO_NOMINAL_RANGE`,
+  primaries, transfer), matching `pc/phonecam/lut.py`. The Camera app and the app preview match by eye on a
+  saturated green. Found along the way (pre-existing, not the Windows camera): the preview and the DirectShow
+  camera convert NV12→RGB with swscale's default BT.601.
+- Phone run, 5 min (Redmi Note 8 Pro, H.264 1080p30, a look on, the Windows Camera app at 1920×1080@30,
+  `tools/mfcam_stats.py 30 300`): 9,000 served (30.0 fps), the phone delivered 8,877 (29.6 fps), 142 repeats,
+  **18 gaps** (0.2 %). Drift explains none of them (the phone was the slower side): they come from phone
+  frames arriving in bursts, where 3 frames land within one 33 ms tick and 2 slots hold only one extra. So the
+  done criterion "no dropped frames" isn't fully met; a deeper ring (4 slots) is Phase 2b. `uv run pytest -q`:
+  397 passed, 2 skipped.
+- The app's `vcam/enabled` setting was off on this PC. With it off, neither camera gets frames.
+
 Phase 4 checklist addition: Zoom, OBS, Teams and Discord must take NV12 through the Windows bridge once
 softcam is gone. If one doesn't, add a YUY2 or RGB32 type converted in the source.
 

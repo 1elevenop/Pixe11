@@ -21,6 +21,12 @@ static HRESULT AddVideoType(std::vector<wil::com_ptr_nothrow<IMFMediaType>>& typ
 	MFSetAttributeRatio(type.get(), MF_MT_FRAME_RATE, fps, 1);
 	type->SetUINT32(MF_MT_AVG_BITRATE, (UINT32)((UINT64)width * height * (nv12 ? 12 : 32) * fps));
 	MFSetAttributeRatio(type.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+	// what the EyeX1 pipeline produces (pc/phonecam/lut.py): BT.709, limited range. Without these a client
+	// guesses, and some guess BT.601.
+	type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+	type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+	type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+	type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
 	types.push_back(type);
 	return S_OK;
 }
