@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SharedFrames.h"
+
 struct MediaStream : winrt::implements<MediaStream, CBaseAttributes<IMFAttributes>, IMFMediaStream2, IKsControl>
 {
 public:
@@ -48,25 +50,21 @@ private:
 	}
 #endif
 
-	HRESULT EnsureGenerator();
 	void PaceFrame();
-	void OpenProbe();
-	void CloseProbe();
+	HRESULT FillSample(IMFSample* sample);
 
 	winrt::slim_mutex  _lock;
 	MF_STREAM_STATE _state;
-	// recreated when the negotiated frame size changes (EyeX1 offers 1080p and 720p)
-	std::unique_ptr<FrameGenerator> _generator;
-	wil::com_ptr_nothrow<IUnknown> _d3dManager;
 	wil::com_ptr_nothrow<IMFMediaType> _type;
 	UINT _width = 1920;
 	UINT _height = 1080;
 	UINT _fps = 30;
 	LONGLONG _nextDue = 0; // QPC tick when the next frame is due
 	LONGLONG _qpcFreq = 0;
-	// Phase 1 probe: a Global\ mapping created here (LOCAL SERVICE) and opened by the app (unelevated)
-	HANDLE _probeMap = nullptr;
-	struct EyeX1Probe* _probe = nullptr;
+	SharedFrames _frames;           // what the EyeX1 app sends
+	std::vector<BYTE> _frame;       // the frame read from it
+	std::vector<BYTE> _noSignal;    // shown when the app sends nothing; NV12 at the negotiated size
+	UINT _noSignalWidth = 0, _noSignalHeight = 0;
 	GUID _format;
 	wil::com_ptr_nothrow<IMFStreamDescriptor> _descriptor;
 	wil::com_ptr_nothrow<IMFMediaEventQueue> _queue;

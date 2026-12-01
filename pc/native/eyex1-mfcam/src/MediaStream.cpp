@@ -7,20 +7,6 @@
 #include "MediaStream.h"
 #include "MediaSource.h"
 
-// Phase 1 probe layout (Global\EyeX1MF_Probe). Phase 2 replaces it with the real frame buffer.
-struct EyeX1Probe
-{
-	DWORD magic;          // 'EYX1'
-	DWORD version;        // 1
-	DWORD sourcePid;
-	DWORD width, height, fps;
-	volatile LONG frames; // incremented by the source per frame served
-	volatile LONG appWrites; // incremented by the app, read back by nobody yet (proves write access)
-};
-static const wchar_t* PROBE_NAME = L"Global\\EyeX1MF_Probe";
-// SYSTEM, LOCAL SERVICE and interactive users get full access; Frame Server runs as LOCAL SERVICE
-static const wchar_t* PROBE_SDDL = L"D:(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;IU)";
-
 static HRESULT AddVideoType(std::vector<wil::com_ptr_nothrow<IMFMediaType>>& types, REFGUID subtype, UINT width, UINT height, UINT fps)
 {
 	wil::com_ptr_nothrow<IMFMediaType> type;
@@ -55,16 +41,13 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
 
 	RETURN_IF_FAILED(MFCreateEventQueue(&_queue));
 
-	// NV12 first (the PC pipeline is NV12 end to end), RGB32 for clients that want it.
+	// NV12 only: the app's pipeline is NV12 end to end and the frames are copied as they are.
 	// 1080p and 720p, each at 30 and 60 fps. The first entry is the default.
 	std::vector<wil::com_ptr_nothrow<IMFMediaType>> list;
-	for (auto& subtype : { MFVideoFormat_NV12, MFVideoFormat_RGB32 })
-	{
-		RETURN_IF_FAILED(AddVideoType(list, subtype, 1920, 1080, 30));
-		RETURN_IF_FAILED(AddVideoType(list, subtype, 1920, 1080, 60));
-		RETURN_IF_FAILED(AddVideoType(list, subtype, 1280, 720, 30));
-		RETURN_IF_FAILED(AddVideoType(list, subtype, 1280, 720, 60));
-	}
+	RETURN_IF_FAILED(AddVideoType(list, MFVideoFormat_NV12, 1920, 1080, 30));
+	RETURN_IF_FAILED(AddVideoType(list, MFVideoFormat_NV12, 1920, 1080, 60));
+	RETURN_IF_FAILED(AddVideoType(list, MFVideoFormat_NV12, 1280, 720, 30));
+	RETURN_IF_FAILED(AddVideoType(list, MFVideoFormat_NV12, 1280, 720, 60));
 	auto types = wil::make_unique_cotaskmem_array<wil::com_ptr_nothrow<IMFMediaType>>(list.size());
 	for (size_t i = 0; i < list.size(); i++)
 	{
@@ -79,20 +62,6 @@ HRESULT MediaStream::Initialize(IMFMediaSource* source, int index)
 	RETURN_IF_FAILED(handler->SetCurrentMediaType(types[0]));
 	_type = list[0];
 
-	return S_OK;
-}
-
-// (Re)creates the frame generator when there is none yet or the frame size changed.
-HRESULT MediaStream::EnsureGenerator()
-{
-	if (_generator && _generator->Width() == _width && _generator->Height() == _height)
-		return S_OK;
-
-	_generator = std::make_unique<FrameGenerator>();
-	if (_d3dManager)
-	{
-		RETURN_IF_FAILED(_generator->SetD3DManager(_d3dManager.get(), _width, _height));
-	}
 	return S_OK;
 }
 
@@ -122,51 +91,6 @@ void MediaStream::PaceFrame()
 	_nextDue += period;
 }
 
-void MediaStream::OpenProbe()
-{
-	if (_probe)
-		return;
-
-	wil::unique_hlocal_security_descriptor sd;
-	if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(PROBE_SDDL, SDDL_REVISION_1, wil::out_param_ptr<PSECURITY_DESCRIPTOR*>(sd), nullptr))
-	{
-		WINTRACE(L"MediaStream probe: SDDL failed %u", GetLastError());
-		return;
-	}
-	SECURITY_ATTRIBUTES sa{ sizeof(sa), sd.get(), FALSE };
-	_probeMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(EyeX1Probe), PROBE_NAME);
-	if (!_probeMap)
-	{
-		// expected outside Frame Server (an unelevated test harness has no SeCreateGlobalPrivilege)
-		WINTRACE(L"MediaStream probe: CreateFileMapping failed %u", GetLastError());
-		return;
-	}
-	_probe = (EyeX1Probe*)MapViewOfFile(_probeMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(EyeX1Probe));
-	if (!_probe)
-	{
-		CloseHandle(_probeMap);
-		_probeMap = nullptr;
-		return;
-	}
-	_probe->magic = 'EYX1';
-	_probe->version = 1;
-	_probe->sourcePid = GetCurrentProcessId();
-}
-
-void MediaStream::CloseProbe()
-{
-	if (_probe)
-	{
-		UnmapViewOfFile(_probe);
-		_probe = nullptr;
-	}
-	if (_probeMap)
-	{
-		CloseHandle(_probeMap);
-		_probeMap = nullptr;
-	}
-}
-
 HRESULT MediaStream::Start(IMFMediaType* type)
 {
 	RETURN_HR_IF(MF_E_SHUTDOWN, !_queue || !_allocator);
@@ -183,10 +107,13 @@ HRESULT MediaStream::Start(IMFMediaType* type)
 	_fps = den ? max(1u, num / den) : 30;
 	WINTRACE(L"MediaStream::Start format: %s %ux%u@%u", GUID_ToStringW(_format).c_str(), _width, _height, _fps);
 
-	// at this point, set D3D manager may have not been called
-	// so we want to create a D2D1 renter target anyway
-	RETURN_IF_FAILED(EnsureGenerator());
-	RETURN_IF_FAILED(_generator->EnsureRenderTarget(_width, _height));
+	RETURN_HR_IF(MF_E_INVALIDMEDIATYPE, _format != MFVideoFormat_NV12);
+	if (_noSignalWidth != _width || _noSignalHeight != _height)
+	{
+		RETURN_IF_FAILED(FrameGenerator::RenderNoSignal(_width, _height, _noSignal));
+		_noSignalWidth = _width;
+		_noSignalHeight = _height;
+	}
 
 	if (_state != MF_STREAM_STATE_STOPPED)
 	{
@@ -195,16 +122,56 @@ HRESULT MediaStream::Start(IMFMediaType* type)
 	}
 	RETURN_IF_FAILED(_allocator->InitializeSampleAllocator(10, _type.get()));
 	_nextDue = 0;
-	OpenProbe();
-	if (_probe)
-	{
-		_probe->width = _width;
-		_probe->height = _height;
-		_probe->fps = _fps;
-	}
+	_frames.Open(); // no-op once open; failing only means no-signal
+	_frames.SetRequest(_width, _height, _fps);
 	RETURN_IF_FAILED(_queue->QueueEventParamVar(MEStreamStarted, GUID_NULL, S_OK, nullptr));
 	_state = MF_STREAM_STATE_RUNNING;
 	return S_OK;
+}
+
+// The newest app frame, or the no-signal frame, into the sample's NV12 buffer (which may have a wider pitch).
+HRESULT MediaStream::FillSample(IMFSample* sample)
+{
+	const size_t frameSize = (size_t)_width * _height * 3 / 2;
+	if (_frame.size() != frameSize)
+	{
+		_frame.resize(frameSize);
+	}
+	const BYTE* src = _frames.Read(_frame.data()) ? _frame.data() : _noSignal.data();
+	RETURN_HR_IF(E_UNEXPECTED, _noSignal.size() != frameSize);
+
+	wil::com_ptr_nothrow<IMFMediaBuffer> buffer;
+	RETURN_IF_FAILED(sample->GetBufferByIndex(0, &buffer));
+	wil::com_ptr_nothrow<IMF2DBuffer2> buffer2D;
+	RETURN_IF_FAILED(buffer->QueryInterface(IID_PPV_ARGS(&buffer2D)));
+	BYTE* scanline = nullptr;
+	BYTE* start = nullptr;
+	LONG pitch = 0;
+	DWORD length = 0;
+	RETURN_IF_FAILED(buffer2D->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &pitch, &start, &length));
+	HRESULT hr = S_OK;
+	// plane height from the buffer: allocators may pad the Y plane below the picture
+	const DWORD planeRows = pitch > 0 ? (DWORD)(length * 2 / 3 / pitch) : 0;
+	if (pitch < (LONG)_width || planeRows < _height || (size_t)pitch * planeRows * 3 / 2 > length)
+	{
+		hr = E_UNEXPECTED;
+	}
+	else
+	{
+		for (UINT y = 0; y < _height; y++)
+		{
+			CopyMemory(scanline + (size_t)y * pitch, src + (size_t)y * _width, _width);
+		}
+		BYTE* uv = scanline + (size_t)pitch * planeRows;
+		const BYTE* srcUV = src + (size_t)_width * _height;
+		for (UINT y = 0; y < _height / 2; y++)
+		{
+			CopyMemory(uv + (size_t)y * pitch, srcUV + (size_t)y * _width, _width);
+		}
+	}
+	buffer2D->Unlock2D();
+	RETURN_IF_FAILED(hr);
+	return buffer->SetCurrentLength(length);
 }
 
 HRESULT MediaStream::Stop()
@@ -233,17 +200,14 @@ HRESULT MediaStream::SetD3DManager(IUnknown* manager)
 {
 	RETURN_HR_IF_NULL(E_POINTER, manager);
 
-	// comment these lines to force CPU usage
-	RETURN_IF_FAILED(_allocator->SetDirectXManager(manager));
-	_d3dManager = manager;
-	_generator.reset(); // rebuilt on the GPU path at the current size
-	RETURN_IF_FAILED(EnsureGenerator());
+	// Frames are copied on the CPU from the shared buffer, so samples stay in system memory
+	// (Frame Server has not offered a D3D manager to any client tested so far anyway).
 	return S_OK;
 }
 
 void MediaStream::Shutdown()
 {
-	CloseProbe();
+	_frames.Close();
 	if (_queue)
 	{
 		LOG_IF_FAILED_MSG(_queue->Shutdown(), "Queue shutdown failed");
@@ -330,21 +294,13 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
 	winrt::slim_lock_guard lock(_lock);
 	RETURN_HR_IF(MF_E_SHUTDOWN, !_allocator || !_queue);
 
-	RETURN_HR_IF(MF_E_NOT_INITIALIZED, !_generator);
-
 	PaceFrame();
 	wil::com_ptr_nothrow<IMFSample> sample;
 	RETURN_IF_FAILED(_allocator->AllocateSample(&sample));
 	RETURN_IF_FAILED(sample->SetSampleTime(MFGetSystemTime()));
 	RETURN_IF_FAILED(sample->SetSampleDuration(10000000LL / _fps));
-
-	// generate frame
-	wil::com_ptr_nothrow<IMFSample> outSample;
-	RETURN_IF_FAILED(_generator->Generate(sample.get(), _format, &outSample));
-	if (_probe)
-	{
-		InterlockedIncrement(&_probe->frames);
-	}
+	RETURN_IF_FAILED(FillSample(sample.get()));
+	auto outSample = sample;
 
 	if (pToken)
 	{
@@ -358,7 +314,7 @@ STDMETHODIMP MediaStream::RequestSample(IUnknown* pToken)
 STDMETHODIMP MediaStream::SetStreamState(MF_STREAM_STATE value)
 {
 	WINTRACE(L"MediaStream::SetStreamState current:%u value:%u", _state, value);
-	if (_state = value)
+	if (_state == value) // upstream had `=` here, which made every call a no-op returning S_OK
 		return S_OK;
 	switch (value)
 	{

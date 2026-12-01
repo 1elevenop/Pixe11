@@ -99,6 +99,64 @@ Also found:
   Frame Server gave both clients (Camera app and dshow) no D3D manager. Frames arrive as NV12 from the shared
   buffer, so drop that path rather than keep code nothing has tested.
 
+### Shared buffer design (Phase 2)
+
+`Global\EyeX1MF_Frames_v1`: created by the media source (inside Frame Server; Phase 0.3), DACL SY/LS/IU, a fixed
+size: a 4 KB header plus 2 slots of 1920×1080 NV12 (6,224,896 bytes). The app opens it with ctypes
+(`OpenFileMappingW` + `MapViewOfFile`; no DLL needed) and keeps its handle, so the mapping outlives a source
+instance; a new source instance gets the same object back (`ERROR_ALREADY_EXISTS`, which ignores the size
+and DACL passed). The layout version is in the **name**, so a reinstalled DLL with a new layout never inherits
+an old object from an app still running. `EYEX1_MF_MAPPING` overrides the name (a `Local\` name for tests).
+
+Header (u32, offsets in bytes):
+- source writes: 0 `magic` 'EYX2', 4 `version` 1, 8 `total_size`, 12 `header_size` 4096, 16 `slot_size`,
+  20 `req_width`, 24 `req_height`, 28 `req_fps` (the type the client negotiated), 32 `served`, 36 `repeats`
+  (the same frame served again), 40 `gaps` (`frame_id` jumped by more than 1), 44 `source_pid`
+- app writes: 48 `app_pid`, 52 `latest` (slot 0/1), 56 `frame_id` (+1 per published frame, frame n goes to
+  slot n % 2); slot i header at 64 + 32·i: `seq` (odd while writing), `width`, `height`, `frame_id`, then
+  u64 `qpc` at +16 (QueryPerformanceCounter when written: one clock for all processes; Python's
+  `perf_counter` uses it)
+- data: slot i at `header_size + i · slot_size`, NV12 with stride = width
+
+App write order: slot `seq` odd → Y and UV planes (plane by plane) → width, height, frame_id, qpc → `seq` even →
+header `frame_id` → `latest`. The app always writes the requested size: if its frame differs it scales and
+letterboxes with swscale (usually it already matches: 1080p). So the source only copies; no scaling happens in
+the service.
+
+Source: checks the real mapped size (`VirtualQuery`) against `total_size`. Then it reads the slot's `seq` with
+acquire ordering, copies, and re-reads `seq`. It serves the next frame in order (`last_id + 1`, from its slot)
+when that frame is there, and otherwise the latest. So the two slots act as a one-frame jitter buffer: an app
+and a client at the same rate on different clocks neither skip nor repeat frames. A frame older than 1 s by its
+`qpc` gets the no-signal frame (drawn once with D2D at the negotiated size and cached as NV12). Ageing by the
+source's own clock failed in testing: after a pause with no client pulling frames, an old frame looked new. A
+`Start` drops the last good frame and ignores frames written before it. Everything the app writes is
+untrusted, because the source runs in a service and any local user can write the mapping. So it checks `latest`
+< 2, that `width`/`height` equal the request, and that `seq` is even and unchanged across the copy; anything
+else gets the last good frame, or no-signal. A forged `qpc` can only make the app's own content look fresh.
+
+"No dropped frames": with the app and the client both at 30 fps, `gaps` stays 0 over 5 minutes. At a client
+rate of 60 fps about half the frames are repeats, by design.
+
+Formats: NV12 only from Phase 2. The RGB32 types go: their only producer was the test pattern, and the
+clients tested so far (Camera app, WhatsApp, dshow/ffmpeg) all took NV12.
+
+In-process test (`eyex1mftest`, `Local\` mapping, no admin), 2026-12-02: ✅ all checks at every format:
+- no-signal before the app writes and 1 s after it stops;
+- 150/150 app frames at 30.0 / 60.0 fps, 0 gaps;
+- a bad slot index, a slot left mid-write, and a wrong size are never served, and the source recovers on the
+  next valid frame.
+`SetStreamState` is fixed (`==`). The probe mapping, the RGB32 types and the D3D generator path are gone.
+
+App side (`pc/phonecam/vcam.py`): an `MFOutput` (`send` / `close` / `device`), used when
+`%ProgramFiles%\EyeX1\mf\eyex1mfcam.dll` exists. A small fan-out object with the same interface sends each
+frame to it and to the existing softcam `VirtualCamOutput`, each failing on its own, so `pipeline.py` doesn't
+change and existing Zoom setups keep working until Phase 4. When the mapping doesn't exist yet (no client has
+opened the camera), `send` retries the open at most every 0.5 s and is otherwise a no-op, not an error
+(device text "EyeX1 (no app using it)"). A wrong magic or version means close the mapping and reopen it later.
+
+Phase 4 checklist addition: Zoom, OBS, Teams and Discord must take NV12 through the Windows bridge once
+softcam is gone. If one doesn't, add a YUY2 or RGB32 type converted in the source.
+
 - Shared buffer per Phase 0.3, carrying **NV12** (the pipeline is NV12 end to end, so the ~1.8 ms
   NV12→BGR step the current camera needs goes away).
 - Reuse softcam's frame counter, `waitForNewFrame` and watchdog logic (`softcamcore/FrameBuffer`,

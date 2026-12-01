@@ -40,6 +40,7 @@
 #include <format>
 #include <vector>
 #include <memory>
+#include <atomic>
 
 // WIL, requires "Microsoft.Windows.ImplementationLibrary" nuget
 #include "wil/result.h"

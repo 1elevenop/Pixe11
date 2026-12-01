@@ -226,6 +226,7 @@
     <ClInclude Include="framework.h" />
     <ClInclude Include="MediaSource.h" />
     <ClInclude Include="MediaStream.h" />
+    <ClInclude Include="SharedFrames.h" />
     <ClInclude Include="MFTools.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="resource.h" />
@@ -240,6 +241,7 @@
     <ClCompile Include="FrameGenerator.cpp" />
     <ClCompile Include="MediaSource.cpp" />
     <ClCompile Include="MediaStream.cpp" />
+    <ClCompile Include="SharedFrames.cpp" />
     <ClCompile Include="MFTools.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
