@@ -14,21 +14,47 @@ than write the COM interfaces from memory.
 
 ## Phase 0: checks before building (each pass/fail, write the result here)
 
-1. ❌ **WhatsApp lists Media Foundation cameras only.** Build VCamSample as is, start its camera, and check
+1. ✅ **WhatsApp lists Media Foundation cameras only.** Build VCamSample as is, start its camera, and check
    whether WhatsApp lists it. If not, stop: the cause is something else. The Windows Camera app behaves
    like WhatsApp and is the test client for later phases.
-2. ❌ **Do DirectShow apps see a Media Foundation virtual camera?** With VCamSample running, check Zoom,
+2. ✅ **Do DirectShow apps see a Media Foundation virtual camera?** With VCamSample running, check Zoom,
    OBS and Chrome. The answer decides phase 4: if yes, the MF camera can replace the softcam filter on
    Windows 11 (softcam stays for Windows 10, where `MFCreateVirtualCamera` doesn't exist); if no, both
    stay and must not show up as two identical "EyeX1" entries.
-3. ❌ **Who creates the shared frame buffer.** The DLL runs in the Frame Server service (session 0, LOCAL
+3. ✅ **Who creates the shared frame buffer.** The DLL runs in the Frame Server service (session 0, LOCAL
    SERVICE), not in the app's session. softcam's mapping and mutex names are per-session, so the service
    can't see them. `Global\` names need `SeCreateGlobalPrivilege`, which (to verify) an unelevated app
    lacks but LOCAL SERVICE has. Likely answer: the media source creates `Global\EyeX1...` objects with a
    DACL that lets interactive users write, and the app opens them. Confirm by experiment.
-4. ❌ **Session or System lifetime.** Session: the camera exists while the EyeX1 app holds it (no admin,
+4. ✅ **Session or System lifetime.** Session: the camera exists while the EyeX1 app holds it (no admin,
    but it vanishes when the app closes). System: registered once by `install_vcam.ps1` (admin), survives
    reboots, needs `Remove()` on uninstall. Pick one; System matches today's install-once behaviour.
+
+### Phase 0 results (2026-12-02, Windows 11 build 26300)
+
+VCamSample at commit `58b6d4b` builds with VS 2022 Build Tools if you pass `-p:PlatformToolset=v143`
+(upstream targets v145). This PC's NuGet config has no package sources, so restore needs nuget.org passed
+explicitly, or the two .nupkg files fetched by hand. It was registered from `C:\Program Files\EyeX1-test`.
+A small console registrar (`MFCreateVirtualCamera` + `Start`, hold, `Remove`) reported every HRESULT.
+
+1. ✅ The MF camera "EyeX1 Test" shows the moving pattern in the Windows Camera app (it negotiated NV12) and in
+   WhatsApp (Settings → Video & voice), which is a WebView2 app. So an MF camera fixes WhatsApp.
+2. ✅ DirectShow apps see it too: ffmpeg `-f dshow` lists "EyeX1 Test (Windows Virtual Camera)" and captures
+   moving frames. Windows adds the " (Windows Virtual Camera)" suffix. On Windows 11 the softcam filter would
+   be a second, duplicate EyeX1, so Phase 4 should drop it there and keep it for Windows 10.
+3. ✅ (first half) An unelevated user can't create `Global\` objects (`MemoryMappedFile.CreateNew("Global\…")`
+   → access denied). So the media source, running as LOCAL SERVICE in Frame Server, has to create the
+   `Global\EyeX1…` mapping and events with a DACL that lets interactive users (IU) read and write, and the app
+   opens them. The second half (the app opening the source's objects) gets checked in Phase 1's DLL.
+4. ✅ System lifetime: `MFCreateVirtualCamera(System, AllUsers)` + `Start` fails unelevated (0x80070005) and
+   leaves nothing behind, so it belongs in `install_vcam.ps1` (admin), the same install-once model as today.
+   With Session lifetime, killing the registering process removes the device cleanly with no stale entry.
+   Decision: **System**, registered and removed by the install script.
+
+Also found:
+- The sample doesn't pace its frames: it produced 223–501 fps. EyeX1's source must pace to the negotiated rate.
+- No VCamSample issue mentions the README's "Teams preview works but the far end sees nothing" note. Check a
+  real call in Phase 4 (WhatsApp and Teams).
 
 ## Phase 1: test-pattern camera
 
