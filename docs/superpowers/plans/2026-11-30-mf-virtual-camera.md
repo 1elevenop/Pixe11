@@ -77,7 +77,7 @@ Also found:
   - two upstream bugs fixed: a restart with a new format now sends `MEUpdatedStream` (clients used to hang),
     and the CPU path sets the buffer's current length (it used to report too little data);
   - `EYEX1_MF_TRACE=<file>` copies the trace to a file.
-- `pc/tools/build_mfcam.ps1`: builds the DLL and the tools into `pccam\mf\`, fetching the two NuGet
+- `pc/tools/build_mfcam.ps1`: builds the DLL and the tools into `pc\vcam\mf\`, fetching the two NuGet
   packages from nuget.org when missing. `pc/tools/install_mfcam.ps1 [-Uninstall]` (admin) stops Frame Server
   so no DLL stays locked, copies to `%ProgramFiles%\EyeX1\mf`, runs `regsvr32` and `eyex1mfreg install`.
 - `eyex1mftest.exe` (in process, no admin): all 8 formats ✅, with the right buffer size and 30.0/60.0 fps measured.
