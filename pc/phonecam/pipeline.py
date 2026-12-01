@@ -32,7 +32,7 @@ from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
 from .sources import SourceError
 from .transform import effective_transform, nv12_transform, status_rotation
-from .vcam import VirtualCamOutput, VirtualCamUnavailable
+from .vcam import VirtualCamOutput, VirtualCamOutputs, VirtualCamUnavailable, default_output
 
 log = logging.getLogger("phonecam.pipeline")
 
@@ -86,11 +86,11 @@ def preview_to_stream(x: float, y: float, mirror: bool, flip: bool, rotate: int)
 class Pipeline:
     def __init__(
         self,
-        vcam: VirtualCamOutput | None = None,
+        vcam: VirtualCamOutput | VirtualCamOutputs | None = None,
         audio: AudioOut | None = None,
         decoder_factory: Callable[[], Decoder] = Decoder,
     ) -> None:
-        self._vcam = vcam if vcam is not None else VirtualCamOutput()
+        self._vcam = vcam if vcam is not None else default_output()
         self._audio = audio if audio is not None else AudioOut(AUDIO_DEVICE)
         self._decoder_factory = decoder_factory
         self._gpu_local = threading.local()  # each worker thread's gpu.GpuEffects (GL contexts are per thread)
