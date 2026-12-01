@@ -164,7 +164,7 @@ most refined results.
       "No video" frame when the app sends nothing for 1 s; BT.709 limited declared. Measured, phone (Redmi Note 8
       Pro, 1080p30, a look) in the Windows Camera app for 5 min: 9,000 frames served at 30.0 fps, the phone
       delivered 29.6 fps; 18 frames skipped (0.2 %, bursts of phone frames) and 142 repeats (phone slower than
-      30). Colours match the app preview by eye. Build/test: `pc	oolsuild_mfcam.ps1`, `eyex1mftest.exe`,
+      30). Colours match the app preview by eye. Build/test: `pc\tools\build_mfcam.ps1`, `eyex1mftest.exe`,
       `tools/mfcam_stats.py`
     - ❌ Phase 2b: no skipped frames under bursty phone input (a deeper buffer than 2 slots, e.g. 4)
     - ❌ Preview and DirectShow camera convert NV12→RGB with swscale's default BT.601, but the pipeline's NV12 is
