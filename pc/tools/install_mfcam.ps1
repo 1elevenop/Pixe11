@@ -5,6 +5,8 @@
 # System-lifetime "EyeX1" camera that survives reboots. Frame Server (LOCAL SERVICE) and packaged apps load the
 # DLL, so it must live where they can read it: Program Files inherits read access for Users and
 # ALL APPLICATION PACKAGES.
+# It stops the Frame Server service (so no old DLL stays loaded), which interrupts every camera in use,
+# including a real webcam in a call.
 param([switch]$Uninstall, [string]$Log)
 $ErrorActionPreference = 'Stop'
 if ($Log) { Start-Transcript -Path $Log -Force | Out-Null }

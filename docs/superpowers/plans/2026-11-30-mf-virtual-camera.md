@@ -91,6 +91,14 @@ Also found:
 
 ## Phase 2: real frames
 
+- First, fix the upstream bug in `MediaStream::SetStreamState`: `if (_state = value)` assigns instead of
+  comparing, so `SetStreamState(RUNNING)` returns S_OK without starting. After a `STOPPED`, the next
+  `AllocateSample` fails. `eyex1mftest` doesn't call `IMFMediaStream2::SetStreamState`, so add that to it.
+  Fixed with Phase 2's first install, to avoid an extra UAC prompt.
+- The frame generator's D3D path (render to a texture, then the Video Processor MFT to NV12) has never run:
+  Frame Server gave both clients (Camera app and dshow) no D3D manager. Frames arrive as NV12 from the shared
+  buffer, so drop that path rather than keep code nothing has tested.
+
 - Shared buffer per Phase 0.3, carrying **NV12** (the pipeline is NV12 end to end, so the ~1.8 ms
   NV12→BGR step the current camera needs goes away).
 - Reuse softcam's frame counter, `waitForNewFrame` and watchdog logic (`softcamcore/FrameBuffer`,
