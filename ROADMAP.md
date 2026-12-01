@@ -155,7 +155,10 @@ most refined results.
     - ✅ Phase 0 (2026-12-02): a test MF camera plays in the Camera app and WhatsApp; DirectShow apps see it
       too (as "<name> (Windows Virtual Camera)", so Windows 11 probably needs only the MF camera; checked with ffmpeg only); the media source
       must create the `Global\` buffer (unelevated apps can't); System lifetime, registered by the installer
-    - ❌ Phase 1: test-pattern camera visible in the Camera app and WhatsApp
+    - ✅ Phase 1 (2026-12-02): `pc/native/eyex1-mfcam` (from VCamSample), built by `pc/tools/build_mfcam.ps1`,
+      installed by `pc/tools/install_mfcam.ps1` (admin, System lifetime). "EyeX1" plays a moving test pattern in
+      the Camera app and WhatsApp (NV12 1080p30); all 8 formats (NV12/RGB32, 1080p/720p, 30/60) pass the
+      in-process test at the right rate. An open WhatsApp has to be fully quit once to see a new camera
     - ❌ Phase 2: real NV12 frames through a shared buffer (drops the NV12→BGR step)
     - ❌ Phase 3: build/install/uninstall scripts and the app's Start/Stop button
     - ❌ Phase 4: exactly one EyeX1 in every app, a real WhatsApp call; Windows 10 keeps DirectShow

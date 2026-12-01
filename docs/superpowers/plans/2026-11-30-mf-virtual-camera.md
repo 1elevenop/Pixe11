@@ -84,8 +84,8 @@ Also found:
 - ✅ ffmpeg `-f dshow` through Frame Server: "EyeX1 (Windows Virtual Camera)", 1080p, exactly 30 frames/s.
 - ✅ Windows Camera app: "EyeX1" shows the moving pattern, NV12 1920×1080 at 29–30 fps. Frame Server gave the
   source no D3D manager, so it uses the CPU path.
-- WhatsApp: see ROADMAP. An already-running WhatsApp keeps its camera list until it is fully quit (it keeps
-  running in the tray).
+- ✅ WhatsApp (after a full quit and restart): "EyeX1 (Windows Virtual Camera)" is listed and shows the moving
+  pattern. An already-running WhatsApp keeps its camera list until it is fully quit (it keeps running in the tray).
 - The elevated ffmpeg also lists softcam's "EyeX1" next to "EyeX1 (Windows Virtual Camera)". That's the
   duplicate Phase 4 has to remove.
 
