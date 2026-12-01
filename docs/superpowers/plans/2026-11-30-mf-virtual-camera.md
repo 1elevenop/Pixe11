@@ -101,19 +101,19 @@ Also found:
 
 ### Shared buffer design (Phase 2)
 
-`Global\EyeX1MF_Frames_v1`: created by the media source (inside Frame Server; Phase 0.3), DACL SY/LS/IU, a fixed
-size: a 4 KB header plus 2 slots of 1920×1080 NV12 (6,224,896 bytes). The app opens it with ctypes
+`Global\EyeX1MF_Frames_v2`: created by the media source (inside Frame Server; Phase 0.3), DACL SY/LS/IU, a fixed
+size: a 4 KB header plus 4 slots of 1920×1080 NV12 (12,445,696 bytes; v1 had 2 slots). The app opens it with ctypes
 (`OpenFileMappingW` + `MapViewOfFile`; no DLL needed) and keeps its handle, so the mapping outlives a source
 instance; a new source instance gets the same object back (`ERROR_ALREADY_EXISTS`, which ignores the size
 and DACL passed). The layout version is in the **name**, so a reinstalled DLL with a new layout never inherits
 an old object from an app still running. `EYEX1_MF_MAPPING` overrides the name (a `Local\` name for tests).
 
 Header (u32, offsets in bytes):
-- source writes: 0 `magic` 'EYX2', 4 `version` 1, 8 `total_size`, 12 `header_size` 4096, 16 `slot_size`,
+- source writes: 0 `magic` 'EYX2', 4 `version` 2, 8 `total_size`, 12 `header_size` 4096, 16 `slot_size`,
   20 `req_width`, 24 `req_height`, 28 `req_fps` (the type the client negotiated), 32 `served`, 36 `repeats`
   (the same frame served again), 40 `gaps` (`frame_id` jumped by more than 1), 44 `source_pid`
-- app writes: 48 `app_pid`, 52 `latest` (slot 0/1), 56 `frame_id` (+1 per published frame, frame n goes to
-  slot n % 2); slot i header at 64 + 32·i: `seq` (odd while writing), `width`, `height`, `frame_id`, then
+- app writes: 48 `app_pid`, 52 `latest` (slot 0–3), 56 `frame_id` (+1 per published frame, frame n goes to
+  slot n % 4); slot i header at 64 + 32·i: `seq` (odd while writing), `width`, `height`, `frame_id`, then
   u64 `qpc` at +16 (QueryPerformanceCounter when written: one clock for all processes; Python's
   `perf_counter` uses it)
 - data: slot i at `header_size + i · slot_size`, NV12 with stride = width
@@ -124,14 +124,15 @@ letterboxes with swscale (usually it already matches: 1080p). So the source only
 the service.
 
 Source: checks the real mapped size (`VirtualQuery`) against `total_size`. Then it reads the slot's `seq` with
-acquire ordering, copies, and re-reads `seq`. It serves the next frame in order (`last_id + 1`, from its slot)
-when that frame is there, and otherwise the latest. So the two slots act as a one-frame jitter buffer: an app
-and a client at the same rate on different clocks neither skip nor repeat frames. A frame older than 1 s by its
+acquire ordering, copies, and re-reads `seq`. It serves frames in order (`last_id + 1`, … up to the newest, from their slots)
+and otherwise the latest. So the four slots act as a jitter buffer: bursts of up to 3 frames, and an app and
+a client at the same rate on different clocks, neither skip nor repeat frames. A frame that has waited over
+2.5 frame periods is skipped, so a burst never adds lasting delay. A frame older than 1 s by its
 `qpc` gets the no-signal frame (drawn once with D2D at the negotiated size and cached as NV12). Ageing by the
 source's own clock failed in testing: after a pause with no client pulling frames, an old frame looked new. A
 `Start` drops the last good frame and ignores frames written before it. Everything the app writes is
 untrusted, because the source runs in a service and any local user can write the mapping. So it checks `latest`
-< 2, that `width`/`height` equal the request, and that `seq` is even and unchanged across the copy; anything
+< 4, that `width`/`height` equal the request, and that `seq` is even and unchanged across the copy; anything
 else gets the last good frame, or no-signal. A forged `qpc` can only make the app's own content look fresh.
 
 "No dropped frames": with the app and the client both at 30 fps, `gaps` stays 0 over 5 minutes. At a client
@@ -166,7 +167,12 @@ opened the camera), `send` retries the open at most every 0.5 s and is otherwise
   `tools/mfcam_stats.py 30 300`): 9,000 served (30.0 fps), the phone delivered 8,877 (29.6 fps), 142 repeats,
   **18 gaps** (0.2 %). Drift explains none of them (the phone was the slower side): they come from phone
   frames arriving in bursts, where 3 frames land within one 33 ms tick and 2 slots hold only one extra. So the
-  done criterion "no dropped frames" isn't fully met; a deeper ring (4 slots) is Phase 2b. `uv run pytest -q`:
+  done criterion "no dropped frames" wasn't fully met, hence Phase 2b.
+- ✅ Phase 2b, the 4-slot ring (layout v2): `eyex1mftest` adds two checks, both pass: a burst of 3 frames is
+  served in order with no gap, and frames that waited behind a burst are skipped. The same 5-min phone run:
+  9,000 served (30.0 fps), 8,857 from the phone, 148 repeats, **0 gaps for 4 minutes**, then 5 during one
+  upstream stall (the app logged "decoder behind: dropped 4 queued packets" at 03:24:03 and 03:24:04,
+  inside that 30 s window). Those 5 are the latency cap working, not camera loss. `uv run pytest -q`:
   397 passed, 2 skipped.
 - The app's `vcam/enabled` setting was off on this PC. With it off, neither camera gets frames.
 

@@ -160,13 +160,16 @@ most refined results.
       the Camera app and WhatsApp (NV12 1080p30); all 8 formats (NV12/RGB32, 1080p/720p, 30/60) pass the
       in-process test at the right rate. An open WhatsApp has to be fully quit once to see a new camera
     - ✅ Phase 2 (2026-12-02): the app's NV12 frames reach the Windows camera through a shared buffer the
-      camera creates (`Global\EyeX1MF_Frames_v1`; `vcam.MFOutput`, sent alongside the DirectShow camera); a
+      camera creates (`Global\EyeX1MF_Frames_v2`; `vcam.MFOutput`, sent alongside the DirectShow camera); a
       "No video" frame when the app sends nothing for 1 s; BT.709 limited declared. Measured, phone (Redmi Note 8
       Pro, 1080p30, a look) in the Windows Camera app for 5 min: 9,000 frames served at 30.0 fps, the phone
       delivered 29.6 fps; 18 frames skipped (0.2 %, bursts of phone frames) and 142 repeats (phone slower than
       30). Colours match the app preview by eye. Build/test: `pc\tools\build_mfcam.ps1`, `eyex1mftest.exe`,
       `tools/mfcam_stats.py`
-    - ❌ Phase 2b: no skipped frames under bursty phone input (a deeper buffer than 2 slots, e.g. 4)
+    - ✅ Phase 2b (2026-12-02): a 4-slot ring served in order (frames that waited over 2.5 frame periods are
+      skipped, so a burst adds no lasting delay). Same 5-min phone run: 9,000 served at 30.0 fps, 8,857 from the
+      phone, **0 skipped for 4 minutes**, then 5 during one upstream stall (the app logged "decoder behind:
+      dropped 4 queued packets" at that moment); before the ring it was 18
     - ❌ Preview and DirectShow camera convert NV12→RGB with swscale's default BT.601, but the pipeline's NV12 is
       BT.709 (`lut.py`): a small hue shift there (found 2026-12-02; the Windows camera declares BT.709)
     - ❌ Phase 3: build/install/uninstall scripts and the app's Start/Stop button
