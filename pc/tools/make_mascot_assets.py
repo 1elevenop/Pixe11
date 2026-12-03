@@ -3,8 +3,10 @@
     uv run python tools/make_mascot_assets.py        (from pc/)
 
 Sources (the user's mascot, 2026-12-04):
-- head-goggles-logo.webp: THE LOGO (bunny head with whole ears, red "X1X" goggles, white lines on
-  black; the user's final version)
+- head-goggles-logo.svg: THE LOGO as a vector (bunny head with whole ears, red "X1X" goggles, white lines
+  on black): head-goggles-logo.webp (the user's final version) traced in Affinity (27 paths, colours
+  snapped to black / white / #f7040d; editable head-goggles-logo.afdesign). Assets are built from the SVG
+- head-goggles-logo.webp: the raster original of the logo
 - head-goggles-dark.webp: the first version, ears cut off at the top (not used)
 - figure-flat.webp: full-body silhouette with a white outline on black (small mascot art)
 - head-goggles-light.webp, figure-plush.webp: kept for later use, not built into anything yet
@@ -166,7 +168,7 @@ def write_ico(images: list[QImage], path: Path) -> None:
 
 def main() -> None:
     QGuiApplication.instance() or QGuiApplication([])
-    full = load("head-goggles-logo.webp")  # 1254x1254, the logo; its art spans x 276-993, y 153-1046
+    full = load("head-goggles-logo.svg")  # 1254x1254 (the SVG's view box); its art spans x 276-993, y 153-1046
     head = crop(full, 634 / 1254, 600 / 1254, 973 / 1254)  # the whole head, ears included, small margin
     figure = outside_transparent(load("figure-flat.webp"))
     # small sizes: the face only (goggles, nose, grin), so X1X stays readable at 16-32 px
