@@ -120,7 +120,11 @@ class VideoEncoder(
         val caps = info.getCapabilitiesForType(cfg.mime)
         val f = MediaFormat.createVideoFormat(cfg.mime, cfg.width, cfg.height)
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-        f.setInteger(MediaFormat.KEY_BIT_RATE, cfg.bitrateKbps * 1000)
+        // Weak encoders cap the bitrate below what the PC may ask for; give them what they can do.
+        val wantedBps = cfg.bitrateKbps * 1000
+        val bps = caps.videoCapabilities?.bitrateRange?.clamp(wantedBps) ?: wantedBps
+        if (bps != wantedBps) log("encoder ${info.name} bitrate $wantedBps -> $bps (its limit)")
+        f.setInteger(MediaFormat.KEY_BIT_RATE, bps)
         f.setInteger(MediaFormat.KEY_FRAME_RATE, cfg.fps)
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         val enc = caps.encoderCapabilities
@@ -162,7 +166,14 @@ class VideoEncoder(
 
     fun requestKeyframe() = setParam(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
 
-    fun setBitrate(kbps: Int) = setParam(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, kbps * 1000)
+    fun setBitrate(kbps: Int) {
+        val range = try {
+            codec.codecInfo.getCapabilitiesForType(cfg.mime).videoCapabilities?.bitrateRange
+        } catch (e: Exception) {
+            null
+        }
+        setParam(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, range?.clamp(kbps * 1000) ?: (kbps * 1000))
+    }
 
     private fun setParam(key: String, value: Int) {
         synchronized(lock) {

@@ -32,9 +32,23 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
   "0:7") streamed by requesting the physical lens; the PC shows them as "Tele 3×" / "Tele 5×" (verified on the
   phone: lens 7 active, picture a 5× view). Hidden lenses have fixed zoom and no tap-to-focus yet
 - ❌ Test streaming on other phones (Samsung, Pixel/AOSP, other Xiaomi; Android 9, 12, 14/15)
-- ❌ Handle phones without HEVC / with weak encoders gracefully (verify fallbacks on a low-end device)
-- ❌ Release build: signed APK (keystore), versioning, install guide for sideloading
-- ❌ Battery-optimisation guide per brand (MIUI, One UI, ColorOS)
+  - ✅ Android 10 emulator (AVD `eyex1_api29`, emulated cameras, 2026-12-03): software-only `OMX.google.h264.encoder`,
+    no HEVC (HELLO lists only h264), 1080p30 and 720p30 both stream at 29 fps with every frame decoded
+    (`tools/probe_phone.py`)
+  - ❌ Real phones: Redmi Note 8 Pro (Android 9/10), a Pixel, Android 12 and 14/15; S25 Ultra re-test of this
+    change (it was locked)
+- ✅ Phones without HEVC / with weak encoders (2026-12-03): the start config is fitted to what the default camera's
+  encoder offers (720p when 1080p is not listed); a failing config falls back to last good, then 1080p30 (or 720p)
+  for that camera, then 720p30 H.264 at 6 Mbit/s, then stops; the bitrate is clamped to the encoder's range.
+  HEVC is offered only with a hardware encoder, and the PC only asks for codecs in HELLO. Unit tests cover the
+  chain; the 720p fallback itself has not yet run on a phone that lacks 1080p
+  - ❌ Verify on a real low-end phone
+- ❌ Release build
+  - ✅ `assembleRelease` with signing from a gitignored `android/keystore.properties`; version 0.2.0 (code 2);
+    build and sideload guide: `docs/android-release.md`
+  - ❌ Create the keystore (the user's own key and password) and build the first signed APK
+- ✅ Battery-optimisation guide per brand: `docs/android-battery.md` (One UI, MIUI/HyperOS, ColorOS/OxygenOS, Pixel;
+  menu paths from general knowledge, not checked on each phone)
 
 ### 3. Live effects panel for the virtual camera (PC card `06 Effects`; `08` until 2026-12-03) — in progress
 Sliders that change the virtual camera's video in real time (not a photo editor). Order on the output:

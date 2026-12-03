@@ -11,7 +11,8 @@ sends {"cmd":"mic","on":false} after 2 s and checks everything received afterwar
 
 --stream WxH@FPS:KBPS[:CODEC] (e.g. 3840x2160@30:35000:hevc) asks the phone for that stream config,
 measures only once the phone's CONFIG confirms it (FAIL when it is rejected), and restores the default
-1080p30 H.264 16 Mbit/s afterwards (the phone keeps its stream config across clients).
+1080p30 H.264 16 Mbit/s afterwards (the phone keeps its stream config across clients; a phone whose
+encoder cannot do 1080p rejects the restore and keeps the config it started with, usually 720p).
 
 --camera ID switches to that camera (sends switch_camera) before any --stream request; the camera
 ids and their per-codec sizes/max fps from HELLO are printed at start. The camera is not switched back.

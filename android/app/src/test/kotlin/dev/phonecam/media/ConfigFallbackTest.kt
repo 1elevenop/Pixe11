@@ -1,5 +1,6 @@
 package dev.phonecam.media
 
+import dev.phonecam.camera.SizeCap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -71,5 +72,42 @@ class ConfigFallbackTest {
         assertNull(f.lastGood)
         f.succeeded(good)
         assertEquals(good, f.lastGood)
+    }
+
+    private val sizes1080 = listOf(SizeCap(1280, 720, 30), SizeCap(1920, 1080, 30))
+    private val sizes720 = listOf(SizeCap(1280, 720, 30))
+
+    @Test
+    fun defaultChainEndsWithSafe720p() {
+        val f = ConfigFallback()
+        assertEquals(defaults, f.failed(bad))
+        assertEquals(ConfigFallback.SAFE, f.failed(defaults))
+        assertNull(f.failed(ConfigFallback.SAFE))
+    }
+
+    @Test
+    fun chainForA1080pCameraIs1080pThenSafe() {
+        assertEquals(listOf(defaults, ConfigFallback.SAFE), ConfigFallback.chainFor(sizes1080, listOf("h264")))
+    }
+
+    @Test
+    fun chainForAWeakEncoderWithout1080pStartsAt720p() {
+        val chain = ConfigFallback.chainFor(sizes720, listOf("h264"))
+        assertEquals(StreamConfig(1280, 720, 30, 16000), chain[0])
+        assertEquals(ConfigFallback.SAFE, chain[1])
+        val f = ConfigFallback { chain }
+        assertEquals(chain[0], f.failed(defaults))   // the unstartable 1080p default reverts to 720p
+        assertEquals(ConfigFallback.SAFE, f.failed(chain[0]))
+        assertNull(f.failed(ConfigFallback.SAFE))
+    }
+
+    @Test
+    fun chainWithNoSizesIsJustSafe() {
+        assertEquals(listOf(ConfigFallback.SAFE), ConfigFallback.chainFor(emptyList(), listOf("h264")))
+    }
+
+    @Test
+    fun safeIsAValidH264OnlyConfig() {
+        assertNull(ConfigFallback.SAFE.validate(sizes720, listOf("h264")))
     }
 }
