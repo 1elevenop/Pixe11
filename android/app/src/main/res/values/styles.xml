@@ -54,6 +54,15 @@
         <item name="android:layout_marginStart">@dimen/space_24</item>
     </style>
 
+    <!-- Card 02 on/off rows. -->
+    <style name="Epoch.Switch">
+        <item name="android:fontFamily">@font/geist_sans</item>
+        <item name="android:textColor">@color/epoch_text</item>
+        <item name="android:textSize">@dimen/text_16</item>
+        <item name="android:thumbTint">@color/switch_thumb</item>
+        <item name="android:trackTint">@color/switch_track</item>
+    </style>
+
     <style name="Epoch.Card">
         <item name="android:background">@drawable/bg_card</item>
         <item name="android:padding">@dimen/space_16</item>

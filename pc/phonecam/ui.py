@@ -635,6 +635,10 @@ class MainWindow(QMainWindow):
             self._show_phone_battery(int(s["battery"]), bool(s.get("charging")))
         if "temp_c" in s:
             self.temp_label.setText(f"{float(s['temp_c']):.1f} C")
+        if "phone_audio" in s:
+            self.controls.set_phone_audio(bool(s["phone_audio"]))
+        if s.get("phone_video") is False:
+            self.preview.clear()  # mic only: no stale last frame
         self.vcam_label.setText(f"Virtual camera: {s.get('vcam', '--')}")
         self.audio_label.setText(f"Mic: {s.get('audio', '--')}")
 

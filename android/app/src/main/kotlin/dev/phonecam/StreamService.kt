@@ -107,6 +107,8 @@ class StreamService : Service() {
     private var defaultCameraId = "0"               // HELLO's first camera
 
     @Volatile private var encoder: VideoEncoder? = null
+    /** Card 02: what is sent. Written on the control thread (read by statusLine() on main). */
+    @Volatile private var sending = Sending()
     private val mic = MicState()   // survives until the capture exists; applied by startAudio
     @Volatile private var audio: AudioCapture? = null   // created/cleared on the control thread
     @Volatile private var hello = JSONObject()
@@ -142,7 +144,9 @@ class StreamService : Service() {
     val streaming: Boolean get() = encoder != null
 
     fun statusLine(): String = serverError ?: (when {
-        streaming -> "Streaming ${cfg.width}x${cfg.height} @ ${cfg.fps} fps"
+        streaming -> "Streaming ${cfg.width}x${cfg.height} @ ${cfg.fps} fps" + (if (audio == null) "  ·  no mic" else "")
+        server.clientConnected && audio != null -> "Streaming mic only"
+        server.clientConnected -> "Connected, sending nothing"
         else -> "Waiting for PC"
     } + failedPairings.let { n -> if (n > 0) "  ·  $n failed pairing attempt${if (n == 1) "" else "s"}" else "" })
 
@@ -155,7 +159,8 @@ class StreamService : Service() {
                 acquireLocks()
                 startStatusTicker()
                 resetCameraForNewClient()
-                startStreaming()
+                if (sending.video) startStreaming()
+                else server.setConfig(cfg.toJson(cameraId))   // the PC's stream widgets still get a CONFIG
                 startAudio()
             }
         }
@@ -210,6 +215,7 @@ class StreamService : Service() {
         code = pairingCode(this)
         failedPairings = pairingFailures(this)
         cameraManager = getSystemService(CameraManager::class.java)
+        sending = loadSending(this)
         orientationListener = object : OrientationEventListener(this) {
             // Main thread: quantised here so a busy control thread (encoder start) cannot delay it.
             override fun onOrientationChanged(degrees: Int) {
@@ -291,6 +297,30 @@ class StreamService : Service() {
     }
 
     /** Shows the camera on [surface] (sized [previewSize]) until [detachPreview]. Main thread. */
+    /**
+     * Card 02 changed (the Activity has already persisted [next]). With a PC connected, the encoder
+     * and the mic capture start or stop right away and the PC gets an extra STATUS saying so.
+     */
+    fun setSending(next: Sending) = post("sending") {
+        val prev = sending
+        if (next == prev) return@post
+        sending = next
+        log("sending video=${next.video} audio=${next.audio}")
+        if (server.clientConnected) {
+            if (next.video != prev.video) {
+                if (next.video) {
+                    fallback.newEpisode()   // like a new client: a fresh set of attempts
+                    startStreaming()
+                } else stopStreaming()
+            }
+            if (next.audio != prev.audio) if (next.audio) startAudio() else stopAudio()
+            if (statusRunning) sendStatus()
+        } else {
+            applyCameraTargets()   // no PC: only the preview follows the camera switch
+        }
+        main.post { refresh() }
+    }
+
     fun attachPreview(surface: Surface) = runSync("attach") {
         preview = surface
         applyCameraTargets()
@@ -332,6 +362,7 @@ class StreamService : Service() {
      * the config that actually ends up running, before the camera draws the first frame.
      */
     private fun startStreaming() {
+        if (!sending.video) return
         encoder?.let {   // a replacing client authed: it only needs a fresh keyframe
             it.requestKeyframe()
             return
@@ -409,6 +440,7 @@ class StreamService : Service() {
      * recording starts, so the foreground service is re-promoted to camera|microphone first.
      */
     private fun startAudio() {
+        if (!sending.audio) return
         audio?.let {   // a replacing client keeps the running capture; mic state was just reset to on
             mic.attach(it::setEnabled)
             return
@@ -451,8 +483,9 @@ class StreamService : Service() {
         main.post { refresh() }
     }
 
+    /** Camera off in card 02 closes the camera completely, preview included. */
     private fun applyCameraTargets() {
-        val targets = listOfNotNull(encoder?.inputSurface, preview)
+        val targets = if (sending.video) listOfNotNull(encoder?.inputSurface, preview) else emptyList()
         if (targets.isEmpty()) camera.close() else camera.open(cameraId, targets, cfg.fps, Size2(cfg.width, cfg.height))
     }
 
@@ -572,7 +605,7 @@ class StreamService : Service() {
         val b = batteryInfo(registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
         if (b.tempC >= HOT_C) log("battery is hot: ${b.tempC} C")
         val rotation = currentRotation()
-        server.sendJson(MsgType.STATUS, statusJson(b, fps, kbps, rotation))
+        server.sendJson(MsgType.STATUS, statusJson(b, fps, kbps, rotation, video = encoder != null, audio = audio != null))
         sentRotation = rotation
     }
 
