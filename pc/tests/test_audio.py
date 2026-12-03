@@ -124,6 +124,30 @@ def test_mic_name_is_the_full_wasapi_recording_device(monkeypatch):
     assert audio.find_device("CABLE Input", output=False) is None  # the playback side is not a mic
 
 
+def test_mic_name_after_rename_in_windows(monkeypatch):
+    devs = [
+        {"name": "CABLE Input (VB-Audio Virtual Cable)", "max_input_channels": 0, "max_output_channels": 2,
+         "hostapi": 0},
+        {"name": "EyeX1 Mic (VB-Audio Virtual Cable)", "max_input_channels": 2, "max_output_channels": 0,
+         "hostapi": 0},
+    ]
+    monkeypatch.setattr(sounddevice, "query_devices", lambda i=None, *a, **k: devs if i is None else devs[i])
+    monkeypatch.setattr(sounddevice, "query_hostapis", lambda *a, **k: [{"name": "Windows WASAPI"}])
+    assert audio.mic_name() == "EyeX1 Mic (VB-Audio Virtual Cable)"
+    assert audio.cable_present()
+
+
+def test_cable_present(monkeypatch):
+    monkeypatch.setattr(sounddevice, "query_devices", lambda *a, **k: [])
+    assert not audio.cable_present()
+
+    def boom(*a, **k):
+        raise RuntimeError("PortAudio not initialized")
+
+    monkeypatch.setattr(sounddevice, "query_devices", boom)
+    assert not audio.cable_present()
+
+
 def test_mic_name_missing_and_failure(monkeypatch):
     monkeypatch.setattr(sounddevice, "query_devices", lambda *a, **k: [])
     assert audio.mic_name() is None

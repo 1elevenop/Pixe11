@@ -80,12 +80,19 @@ def test_main_window_constructs_and_closes(qapp, settings):
 
 
 def test_mic_hint_names_the_device_to_pick(qapp, settings, monkeypatch):
+    monkeypatch.setattr(ui_mod.audio, "cable_present", lambda s: True)
     monkeypatch.setattr(ui_mod.audio, "mic_name", lambda: "CABLE Output (VB-Audio Virtual Cable)")
     win, _ = make_window(settings)
     assert '"CABLE Output (VB-Audio Virtual Cable)"' in win.mic_hint.text()
     assert "Hands-Free" in win.mic_hint.text()
+    assert win.mic_hint.property("role") == "secondary"
     win.close()
-    monkeypatch.setattr(ui_mod.audio, "mic_name", lambda: None)
+    monkeypatch.setattr(ui_mod.audio, "mic_name", lambda: None)  # name not found, but EyeX1 can still play
+    win, _ = make_window(settings)
+    assert "the VB-Cable recording device" in win.mic_hint.text()
+    assert win.mic_hint.property("role") == "secondary"
+    win.close()
+    monkeypatch.setattr(ui_mod.audio, "cable_present", lambda s: False)
     win, _ = make_window(settings)
     assert win.mic_hint.text() == ui_mod.audio.VBCABLE_MISSING
     assert win.mic_hint.property("role") == "error"

@@ -97,11 +97,22 @@ def find_output_device(substr: str = "CABLE Input") -> int | None:
     return find_device(substr, output=True)
 
 
+def cable_present(substr: str = "CABLE Input") -> bool:
+    """True when VB-Cable's playback side (where EyeX1 plays the phone mic) exists."""
+    try:
+        return find_output_device(substr) is not None
+    except Exception:
+        log.exception("could not list audio devices")
+        return False
+
+
 def mic_name() -> str | None:
     """The full name apps show for the microphone EyeX1 feeds, or None when VB-Cable is missing.
     WASAPI is preferred because MME cuts names to 31 characters."""
     try:
         idx = find_device(MIC_SUBSTR, output=False)
+        if idx is None:  # renamed in Windows Sound settings: only the "(VB-Audio Virtual Cable)" part stays
+            idx = find_device("VB-Audio Virtual Cable", output=False)
         return None if idx is None else str(sd.query_devices(idx)["name"])
     except Exception:
         log.exception("could not look up the VB-Cable microphone")
