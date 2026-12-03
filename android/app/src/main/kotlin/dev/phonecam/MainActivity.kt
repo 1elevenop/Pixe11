@@ -15,6 +15,7 @@ import android.view.SurfaceHolder
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import dev.phonecam.ui.AspectSurfaceView
@@ -32,11 +33,15 @@ import dev.phonecam.ui.AspectSurfaceView
 class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var preview: AspectSurfaceView
     private lateinit var previewHint: TextView
+    private lateinit var previewCover: View
     private lateinit var address: TextView
     private lateinit var codeView: TextView
     private lateinit var status: TextView
     private lateinit var dimOverlay: View
     private lateinit var toggle: Button
+    private lateinit var sendCamera: Switch
+    private lateinit var sendMic: Switch
+    private var sending = Sending()
     private var toggleBg = R.drawable.bg_toggle_start   // as set by the Epoch.Button.Toggle style
     private val main = Handler(Looper.getMainLooper())
     private var pending = Pending.None
@@ -78,6 +83,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         setContentView(R.layout.activity_main)
         preview = findViewById(R.id.preview)
         previewHint = findViewById(R.id.previewHint)
+        previewCover = findViewById(R.id.previewCover)
         address = findViewById(R.id.address)
         codeView = findViewById(R.id.code)
         status = findViewById(R.id.status)
@@ -88,6 +94,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         toggle.setOnClickListener { onToggle() }
         findViewById<Button>(R.id.dim).setOnClickListener { setDimmed(true) }
         dimOverlay.setOnClickListener { setDimmed(false) }
+
+        sendCamera = findViewById(R.id.sendCamera)
+        sendMic = findViewById(R.id.sendMic)
+        sending = loadSending(this)
+        renderSending()
+        sendCamera.setOnCheckedChangeListener { _, on -> onSending(sending.with(video = on)) }
+        sendMic.setOnCheckedChangeListener { _, on -> onSending(sending.with(audio = on)) }
 
         codeView.text = pairingCode(this)
         requestMissingPermissions()
@@ -189,12 +202,37 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         attached = false
     }
 
+    /** Card 02: persisted at once, applied live by a running service. */
+    private fun onSending(next: Sending) {
+        if (next != sending) {
+            sending = next
+            saveSending(this, next)
+            service?.setSending(next)
+        }
+        renderSending()
+        render()
+    }
+
+    /** The last switch still on is disabled, so both can never be off. */
+    private fun renderSending() {
+        if (sendCamera.isChecked != sending.video) sendCamera.isChecked = sending.video
+        if (sendMic.isChecked != sending.audio) sendMic.isChecked = sending.audio
+        sendCamera.isEnabled = sending.audio
+        sendMic.isEnabled = sending.video
+    }
+
     private fun render() {
         val s = service
         address.text = if (s == null) "Not running" else "${s.ip ?: "No Wi-Fi"}:${StreamService.PORT}"
         status.text = s?.statusLine() ?: "Press Start to stream"
         codeView.text = s?.code ?: pairingCode(this)   // the service rotates it after many wrong codes
-        previewHint.visibility = if (s == null) View.VISIBLE else View.GONE
+        val cameraOff = s != null && !sending.video
+        previewHint.text = if (s == null) "Press Start" else "Camera off · sending mic only"
+        previewHint.visibility = if (s != null && !cameraOff) View.GONE else View.VISIBLE
+        // Camera off: the preview surface stays attached (covered), so switching the camera back on opens
+        // one camera session for encoder + preview. Re-adding the preview right after the encoder starts
+        // makes a second session that the Qualcomm encoder does not survive (seen on the S25 Ultra).
+        previewCover.visibility = if (cameraOff) View.VISIBLE else View.GONE
         // Stopped: hide the SurfaceView so it does not keep showing the camera's last frame. Hiding
         // destroys its surface (surfaceDestroyed detaches); showing it again recreates it and re-attaches.
         val previewVis = if (s == null) View.INVISIBLE else View.VISIBLE

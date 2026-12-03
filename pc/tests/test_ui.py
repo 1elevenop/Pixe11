@@ -95,6 +95,10 @@ def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
         # fake phone's HELLO: one camera, no capabilities beyond that
         assert c.camera_combo.isEnabled() and c.camera_combo.count() == 1
         assert c.res_combo.isEnabled() and c.codec_combo.isEnabled() and c.mic_check.isEnabled()
+        c.set_phone_audio(False)  # the phone's card 02 Microphone switch is off
+        assert not c.mic_check.isEnabled() and c.mic_check.toolTip()
+        c.set_phone_audio(True)
+        assert c.mic_check.isEnabled() and not c.mic_check.toolTip()
         for w in (c.zoom, c.torch_check, c.af_lock_check, c.ae_lock_check, c.exposure, c.wb_combo,
                   c.iso_auto, c.shutter_auto, c.focus_auto, c.stab_check):
             assert not w.isEnabled()

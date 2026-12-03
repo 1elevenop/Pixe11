@@ -27,9 +27,14 @@ fun batteryInfo(level: Int, scale: Int, status: Int, tempTenthsC: Int): BatteryI
 
 /**
  * STATUS payload; `hot` appears only when the battery is at or above [HOT_C], `rotation` (see
- * [streamRotation]) once the phone's orientation is known. The PC ignores unknown keys.
+ * [streamRotation]) once the phone's orientation is known. `video` / `audio` appear (as false) only
+ * while the phone sends no video / no mic audio (card 02, or no mic permission). The PC ignores
+ * unknown keys.
  */
-fun statusJson(b: BatteryInfo, fps: Float, kbps: Int, rotation: Int? = null): JSONObject = JSONObject()
+fun statusJson(
+    b: BatteryInfo, fps: Float, kbps: Int, rotation: Int? = null,
+    video: Boolean = true, audio: Boolean = true,
+): JSONObject = JSONObject()
     .put("battery", b.percent)
     .put("charging", b.charging)
     .put("temp_c", b.tempC)
@@ -37,3 +42,5 @@ fun statusJson(b: BatteryInfo, fps: Float, kbps: Int, rotation: Int? = null): JS
     .put("bitrate_kbps", kbps)
     .also { if (b.tempC >= HOT_C) it.put("hot", true) }
     .also { if (rotation != null) it.put("rotation", rotation) }
+    .also { if (!video) it.put("video", false) }
+    .also { if (!audio) it.put("audio", false) }

@@ -36,7 +36,7 @@ fun setPairingFailures(ctx: Context, failures: Int) {
     prefs(ctx).edit().putInt(KEY_FAILURES, failures).apply()
 }
 
-private fun prefs(ctx: Context) = ctx.getSharedPreferences("phonecam", Context.MODE_PRIVATE)
+internal fun prefs(ctx: Context) = ctx.getSharedPreferences("phonecam", Context.MODE_PRIVATE)
 
 private const val KEY_CODE = "pairing_code"
 private const val KEY_FAILURES = "pairing_failures"

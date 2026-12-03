@@ -660,3 +660,54 @@ def test_nv12_zoom_scales_a_whole_frame_to_the_capped_size():
     out = nv12_zoom(buf, w, h, (0, 0, w, h), (32, 18))
     assert out.shape == (27, 32)
     assert abs(int(out[:18].mean()) - 200) <= 1 and abs(int(out[18:].mean()) - 128) <= 1
+
+
+class CountingVcam:
+    """A virtual camera output that counts close() calls."""
+
+    device = "Counting Cam"
+
+    def __init__(self):
+        self.closed = 0
+
+    def send(self, buf, w, h, fps):
+        pass
+
+    def close(self):
+        self.closed += 1
+
+
+def test_phone_camera_off_releases_vcam_once_and_reports_it(stub_client, make_pipeline):
+    """STATUS video=false / audio=false (the phone's card 02): the virtual camera is closed once,
+    not left on a frozen frame, and the stats say what the phone is not sending."""
+    cam = CountingVcam()
+    p = make_pipeline(vcam=cam, audio=FakeAudio(), decoder_factory=lambda: GatedDecoder(hold=()))
+    rec = Recorder(p)
+    p.connect("h", 1, "1234")
+    p.on_status({"battery": 50, "video": False, "audio": False})
+    p.on_status({"battery": 50, "video": False, "audio": False})  # still off: no second close
+    assert wait_for(lambda: cam.closed == 1 and rec.stats, 3.0)
+    s = rec.stats[-1]
+    assert s["phone_video"] is False and s["phone_audio"] is False
+    assert s["vcam"] == "no video (phone camera off)"
+    assert s["audio"] == "off on the phone"
+    assert cam.closed == 1
+
+    p.on_status({"battery": 50})  # both back on (keys omitted)
+    n = len(rec.stats)
+    assert wait_for(lambda: len(rec.stats) > n, 3.0)
+    s = rec.stats[-1]
+    assert s["phone_video"] is True and s["phone_audio"] is True
+    assert s["vcam"] == "Counting Cam"
+    p.on_status({"battery": 50, "video": False})  # off again: closed again
+    assert wait_for(lambda: cam.closed == 2, 3.0)
+
+
+def test_vcam_reopens_when_phone_video_comes_back(fake_phone, make_pipeline):
+    """After a STATUS video=false closed the virtual camera, the next decoded frame reopens it."""
+    opener = Opener()
+    p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: opener.frame_count() >= 5, 3.0)
+    p.on_status({"battery": 50, "video": False})  # the fake phone keeps streaming; its next STATUS has no key
+    assert wait_for(lambda: len(opener.cams) == 2 and opener.cams[1].frames, 3.0), len(opener.cams)

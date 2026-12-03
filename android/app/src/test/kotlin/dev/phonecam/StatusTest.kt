@@ -37,6 +37,18 @@ class StatusTest {
         assertFalse(j.has("rotation"))   // not known yet: omitted (the PC treats that as 0)
     }
 
+    @Test fun videoAndAudioOnlyWhenOff() {
+        val on = statusJson(BatteryInfo(80, false, 30.0), 30f, 1)
+        assertFalse(on.has("video"))
+        assertFalse(on.has("audio"))
+        val micOnly = statusJson(BatteryInfo(80, false, 30.0), 0f, 0, video = false)
+        assertFalse(micOnly.getBoolean("video"))
+        assertFalse(micOnly.has("audio"))
+        val camOnly = statusJson(BatteryInfo(80, false, 30.0), 30f, 1, audio = false)
+        assertFalse(camOnly.getBoolean("audio"))
+        assertFalse(camOnly.has("video"))
+    }
+
     @Test fun rotationWhenKnown() {
         assertEquals(90, statusJson(BatteryInfo(80, false, 30.0), 30f, 1, rotation = 90).getInt("rotation"))
         assertEquals(0, statusJson(BatteryInfo(80, false, 30.0), 30f, 1, rotation = 0).getInt("rotation"))
