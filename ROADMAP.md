@@ -170,7 +170,9 @@ most refined results.
       skipped, so a burst adds no lasting delay). Same 5-min phone run: 9,000 served at 30.0 fps, 8,857 from the
       phone, **0 skipped for 4 minutes**, then 5 during one upstream stall (the app logged "decoder behind:
       dropped 4 queued packets" at that moment); before the ring it was 18
-    - ❌ Preview and DirectShow camera convert NV12→RGB with swscale's default BT.601, but the pipeline's NV12 is
-      BT.709 (`lut.py`): a small hue shift there (found 2026-12-02; the Windows camera declares BT.709)
+    - ✅ BT.709 everywhere (2026-12-03): the preview and DirectShow camera decoded NV12 as BT.601 (`lut.py` and
+      the Windows camera use BT.709 limited), and image/webcam sources encoded RGB→NV12 as BT.601; still images
+      also came out full range. All four swscale calls now say BT.709 limited; the preview of a solid red was 21
+      code values off before
     - ❌ Phase 3: build/install/uninstall scripts and the app's Start/Stop button
     - ❌ Phase 4: exactly one EyeX1 in every app, a real WhatsApp call; Windows 10 keeps DirectShow

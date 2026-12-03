@@ -357,7 +357,8 @@ class Pipeline:
                 self._call(self.on_state, "source_failed")
                 return
             if frame.format.name != "nv12" or frame.width % 2 or frame.height % 2:
-                frame = frame.reformat(width=frame.width // 2 * 2, height=frame.height // 2 * 2, format="nv12")
+                frame = frame.reformat(width=frame.width // 2 * 2, height=frame.height // 2 * 2, format="nv12",
+                                       dst_colorspace="ITU709", dst_color_range="MPEG")
             try:
                 out = self._transformed(frame)
                 last_vcam_error = self._send_vcam(out, fps, last_vcam_error)
@@ -475,7 +476,8 @@ class Pipeline:
         pw, ph = w, h
         if w > PREVIEW_MAX_W:
             pw, ph = PREVIEW_MAX_W, max(2, round(h * PREVIEW_MAX_W / w / 2) * 2)
-        img = src.reformat(width=pw, height=ph, format="rgb24").to_ndarray()
+        img = src.reformat(width=pw, height=ph, format="rgb24", src_colorspace="ITU709",
+                           src_color_range="MPEG").to_ndarray()
         self._call(self.on_preview, img)
 
     def _emit_stats(self, fps: float, mbps: float, hw: bool, vcam_error: str) -> None:

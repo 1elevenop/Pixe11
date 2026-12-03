@@ -81,7 +81,7 @@ class ImageSource:
         except (OSError, av.FFmpegError, StopIteration) as e:
             raise SourceError(f"cannot open image {os.path.basename(self.path)}: {e}") from None
         w, h = fit_size(frame.width, frame.height)
-        self._frame = frame.reformat(width=w, height=h, format="nv12")
+        self._frame = frame.reformat(width=w, height=h, format="nv12", dst_colorspace="ITU709", dst_color_range="MPEG")
         log.info("image source %s: %dx%d", self.path, w, h)
         return self.fps
 

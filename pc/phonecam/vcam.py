@@ -67,7 +67,8 @@ class EyeX1Camera:
         self.device = CAMERA_NAME
 
     def send(self, frame_nv12: np.ndarray) -> None:
-        bgr = av.VideoFrame.from_ndarray(frame_nv12, format="nv12").reformat(format="bgr24").to_ndarray()
+        frame = av.VideoFrame.from_ndarray(frame_nv12, format="nv12")
+        bgr = frame.reformat(format="bgr24", src_colorspace="ITU709", src_color_range="MPEG").to_ndarray()
         bgr = np.ascontiguousarray(bgr)
         self._dll.scSendFrame(self._handle, bgr.ctypes.data)
 
