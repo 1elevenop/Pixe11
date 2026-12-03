@@ -337,6 +337,13 @@ class VirtualCamOutputs:
             o.close()
 
 
+def apps_hint(name: str) -> str:
+    """Where the camera shows up, for the camera card. Matches what `default_output` sends to."""
+    if MF_INSTALLED_DLL.exists():
+        return f"Shows as “{name}” in WhatsApp, the Camera app, Zoom, Meet, Teams and OBS"
+    return f"Shows as “{name}” in Zoom, Meet, Teams and OBS"
+
+
 def default_output():
     """The DirectShow camera, plus the Windows (Media Foundation) camera where it is installed."""
     if MF_INSTALLED_DLL.exists():

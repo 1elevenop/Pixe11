@@ -24,16 +24,24 @@ keep that name.)
 
 ## Install the EyeX1 camera (once)
 
-Needs Visual Studio 2022 Build Tools with C++. In PowerShell from the project folder:
+Needs Visual Studio 2022 Build Tools with C++ (and a Windows 11 SDK on Windows 11). In PowerShell from the
+project folder:
 
 ```
 powershell -ExecutionPolicy Bypass -File pc\tools\build_vcam.ps1
 powershell -ExecutionPolicy Bypass -File pc\tools\install_vcam.ps1
 ```
 
-The second asks for admin rights (UAC): it copies `eyex1cam.dll` to `C:\Program Files\EyeX1` and
-registers it. `install_vcam.ps1 -Uninstall` removes it. It is a DirectShow camera: Zoom, Meet/Chrome,
-Teams, Discord and OBS list it; the Windows Camera app (Media Foundation only) does not.
+The second asks for admin rights once (UAC) and installs two cameras into `C:\Program Files\EyeX1`:
+
+- a DirectShow camera, "EyeX1": Zoom, Meet/Chrome, Teams, Discord and OBS list it;
+- on Windows 11, a Windows (Media Foundation) camera, listed as "EyeX1" in WhatsApp and the Windows Camera
+  app, and as "EyeX1 (Windows Virtual Camera)" in DirectShow apps.
+
+`install_vcam.ps1 -Uninstall` removes both. Installing or removing restarts the Windows camera service,
+which briefly interrupts any camera in use (a webcam in a call too). Restart the EyeX1 app afterwards, and
+fully quit WhatsApp (it keeps running in the tray) so it lists the new camera. Start/Stop virtual camera in
+the app drives both.
 
 ## Install the phone app
 

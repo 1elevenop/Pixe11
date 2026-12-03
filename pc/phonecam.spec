@@ -2,7 +2,8 @@
 #
 # One-folder build (starts faster than one-file, which unpacks ~150 MB to %TEMP% on every launch),
 # windowed (no console; logs go to %LOCALAPPDATA%/EyeX1/eyex1.log). Ship the whole
-# dist/EyeX1 folder. The EyeX1 camera driver is installed separately (tools/install_vcam.ps1).
+# dist/EyeX1 folder. The EyeX1 cameras (DirectShow, and the Windows camera on Windows 11) are
+# installed separately with tools/install_vcam.ps1; vcam.py reaches both through ctypes, so nothing extra is bundled.
 from PyInstaller.utils.hooks import collect_submodules
 
 hiddenimports = collect_submodules("zeroconf")  # Cython modules imported from compiled code

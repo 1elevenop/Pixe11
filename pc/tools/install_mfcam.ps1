@@ -35,9 +35,10 @@ try {
     }
 
     if ($Uninstall) {
-        Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Output 'uninstalled'
-        return
+        if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }   # throws if a file is still loaded
+        if (Test-Path $dir) { throw "could not delete $dir" }
+        Write-Output 'Windows camera uninstalled'
+        exit 0
     }
 
     $src = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\vcam\mf'))
@@ -49,7 +50,8 @@ try {
     if ($p.ExitCode -ne 0) { throw "regsvr32 failed ($($p.ExitCode))" }
     & $reg install
     if ($LASTEXITCODE -ne 0) { throw "eyex1mfreg install failed ($LASTEXITCODE)" }
-    Write-Output "installed: $dll"
+    Write-Output "Windows camera installed: $dll"
+    exit 0
 }
 catch {
     Write-Output "ERROR: $_"

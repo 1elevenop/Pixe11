@@ -214,3 +214,12 @@ def test_default_output_adds_the_windows_camera_when_installed(monkeypatch, tmp_
     out = vcam.default_output()
     assert isinstance(out, VirtualCamOutputs)
     assert MF_IDLE in (out.device or "")
+
+
+def test_apps_hint_names_whatsapp_only_with_the_windows_camera(monkeypatch, tmp_path):
+    monkeypatch.setattr(vcam, "MF_INSTALLED_DLL", tmp_path / "missing.dll")
+    assert "WhatsApp" not in vcam.apps_hint("EyeX1")
+    dll = tmp_path / "eyex1mfcam.dll"
+    dll.write_bytes(b"")
+    monkeypatch.setattr(vcam, "MF_INSTALLED_DLL", dll)
+    assert "WhatsApp" in vcam.apps_hint("EyeX1") and "Zoom" in vcam.apps_hint("EyeX1")

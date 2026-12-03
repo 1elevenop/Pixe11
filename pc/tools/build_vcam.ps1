@@ -1,5 +1,7 @@
-# Builds the EyeX1 virtual camera DLL (pc\native\eyex1-cam, x64 Release) and copies it to
-# pc\vcam\eyex1cam.dll, where the app and install_vcam.ps1 pick it up. Needs VS 2022 Build Tools (C++).
+# Builds the EyeX1 cameras for install_vcam.ps1:
+#   - the DirectShow camera (pc\native\eyex1-cam, x64 Release) -> pc\vcam\eyex1cam.dll;
+#   - on Windows 11, the Media Foundation camera (build_mfcam.ps1) -> pc\vcam\mf\.
+# Needs VS 2022 Build Tools (C++); the Windows camera also needs a Windows 11 SDK.
 $ErrorActionPreference = 'Stop'
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $sln = Join-Path $root 'native\eyex1-cam\softcam.sln'
@@ -16,3 +18,8 @@ $out = Join-Path $root 'vcam'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 Copy-Item (Join-Path $root 'native\eyex1-cam\x64\Release\softcam.dll') (Join-Path $out 'eyex1cam.dll') -Force
 Write-Output "built: $(Join-Path $out 'eyex1cam.dll')"
+
+if ([Environment]::OSVersion.Version.Build -ge 22000) {
+    & (Join-Path $PSScriptRoot 'build_mfcam.ps1')
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}

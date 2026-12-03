@@ -49,6 +49,7 @@ from .lut import CubeError, CubeLut, load_cube
 from .pipeline import Pipeline, preview_to_stream, unzoom
 from .sources import ImageSource, WebcamSource, list_webcams
 from .theme import ASSETS_DIR, mono, qcolor, set_props
+from .vcam import apps_hint
 from .widgets import Card, Segmented
 
 log = logging.getLogger("phonecam.ui")
@@ -403,7 +404,7 @@ class MainWindow(QMainWindow):
 
     def _build_vcam(self) -> Card:
         box = Card(2, "Virtual camera")
-        hint = set_props(QLabel(f"Shows as “{APP_NAME}” in Zoom, Meet, Teams and OBS"), role="secondary")
+        hint = set_props(QLabel(apps_hint(APP_NAME)), role="secondary")
         hint.setWordWrap(True)
         box.add(hint)
         self.vcam_button = QPushButton()
