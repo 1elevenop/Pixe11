@@ -293,8 +293,7 @@ class MainWindow(QMainWindow):
         scroll.setWidget(self.controls)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFixedWidth(self.controls.sizeHint().width() + scroll.verticalScrollBar().sizeHint().width()
-                             + 2 * scroll.frameWidth())
+        self._controls_scroll = scroll  # its width is set by _fit_controls once every setting is restored
         layout.addWidget(scroll)
         self.setCentralWidget(central)
         self._restore_cards()
@@ -316,6 +315,7 @@ class MainWindow(QMainWindow):
         remembered = self._settings.value("effects/preset", "", type=str)
         self._refresh_presets(remembered if self.presets.get(remembered) is not None else "")
         self._restoring = False
+        self._fit_controls()
         self._update_colour()  # one bake for the restored LUT, look and effects together
         self._update_film()
 
@@ -323,6 +323,18 @@ class MainWindow(QMainWindow):
         self._browser.start()
 
     # -- construction ---------------------------------------------------
+
+    def _fit_controls(self) -> None:
+        """The right-hand panel as wide as its content needs, with combos that don't grow later."""
+        scroll = self._controls_scroll
+        for combo in self.controls.findChildren(QComboBox):
+            # Qt's default sizes a combo to its longest entry when first shown (long preset or camera
+            # names), which widened the panel past this fixed width and clipped every row
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(10)
+        self.controls.ensurePolished()
+        scroll.setFixedWidth(self.controls.sizeHint().width() + scroll.verticalScrollBar().sizeHint().width()
+                             + 2 * scroll.frameWidth())
 
     def cards(self) -> list[Card]:
         return sorted(self.centralWidget().findChildren(Card), key=lambda card: card.index)
@@ -731,9 +743,9 @@ class MainWindow(QMainWindow):
         self.mbps_label.setText(f"{s.get('mbps', 0):.1f} Mbit/s")
         if "source" in s:
             self.mbps_label.setText("")
-            self.decode_label.setText(s["source"] + (" · GPU effects" if s.get("gpu") else ""))
+            self.decode_label.setText(s["source"] + (" · GPU" if s.get("gpu") else ""))
         else:
-            self.decode_label.setText(("HW decode" if s.get("hw") else "SW decode") + (" · GPU effects" if s.get("gpu") else ""))
+            self.decode_label.setText(("HW decode" if s.get("hw") else "SW decode") + (" · GPU" if s.get("gpu") else ""))
         if "battery" in s:
             self.battery_label.setText(f"Battery {s['battery']}%" + (" (charging)" if s.get("charging") else ""))
             self._show_phone_battery(int(s["battery"]), bool(s.get("charging")))
@@ -1128,6 +1140,12 @@ class MainWindow(QMainWindow):
 
     def _apply_lut(self) -> None:
         self._update_colour()  # 0 % (or no LUT) leaves it out of the colour table
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not getattr(self, "_fitted_on_show", False):  # the stylesheet's padding is known only now
+            self._fitted_on_show = True
+            self._fit_controls()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._browser.stop()

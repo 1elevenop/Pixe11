@@ -440,39 +440,85 @@ class Pipeline:
         return int(cfg.get("fps", 30)) or 30, key
 
     def _transformed(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
-        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, the colour table and the look's optical effects."""
+        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, the colour table and the look's optical effects.
+
+        On the GPU (gpu.py, step 4b) the whole chain is one upload and one readback, unless Zoom or
+        the 720p cap needs swscale between the transform and the colour: then the transform and
+        the resize stay on the CPU and the GPU does the colour and the effects."""
         mirror, flip, rotate = self.effective_transform()
-        buf, w, h = nv12_transform(frame.to_ndarray(), frame.width, frame.height, mirror, flip, rotate)
+        colour, look = self._colour, self._look
+        fx = look if look is not None and look.has_effects else None
+        w0, h0 = frame.width, frame.height
+        tw, th = (h0, w0) if rotate % 180 else (w0, h0)
+        crop = self.zoom_crop(tw, th)
+        out = capped_size(tw, th, self._max_h)
+        if crop is None and out == (tw, th) and (mirror or flip or rotate or colour is not None or fx is not None):
+            done = self._gpu_chain(frame.to_ndarray(), w0, h0, mirror, flip, rotate, colour, fx)
+            if done is not None:
+                buf, w, h = done
+                self.output_size = (w, h)
+                return buf, w, h, True
+        buf, w, h = nv12_transform(frame.to_ndarray(), w0, h0, mirror, flip, rotate)
         changed = bool(mirror or flip or rotate)
-        crop = self.zoom_crop(w, h)
-        out = capped_size(w, h, self._max_h)
         if crop is not None or out != (w, h):  # after mirror/rotate, so pan moves the way the picture looks
             buf, changed = nv12_zoom(buf, w, h, crop or (0, 0, w, h), out), True
             w, h = out
         self.output_size = (w, h)
-        colour = self._colour
+        if colour is not None or fx is not None:
+            done = self._gpu_chain(buf, w, h, False, False, 0, colour, fx)
+            if done is not None:
+                return done[0], w, h, True
+        self._gpu_used = False  # the CPU from here (the look's effects may still go to the GPU)
         owned = False
         if colour is not None and not (w % 2 or h % 2):
             buf, changed, owned = colour.apply(buf, w, h), True, True  # a new buffer of our own
-        look = self._look
         if look is not None and not (w % 2 or h % 2):
             buf, changed = self._look_effects(look, buf, w, h, owned), True
         return buf, w, h, changed
 
+    def _gpu(self):
+        """This thread's GpuEffects, or None when the GPU is off, missing or has failed."""
+        if not gpu.available() or self._gpu_failed:
+            return None
+        g = getattr(self._gpu_local, "effects", None)
+        if g is None:
+            g = self._gpu_local.effects = gpu.GpuEffects()
+        return g
+
+    def _gpu_failed_now(self, e: Exception) -> None:
+        log.exception("GPU effects failed; using the CPU from now on")
+        self._gpu_failed = True
+        self._gpu_used = False
+        self._message(f"GPU effects stopped ({e}); using the CPU instead")
+
+    def _gpu_chain(self, buf: np.ndarray, w: int, h: int, mirror: bool, flip: bool, rotate: int,
+                   colour, fx) -> tuple[np.ndarray, int, int] | None:
+        """Transform + colour + effects on the GPU; None (use the CPU) when it can't."""
+        if w % 2 or h % 2:
+            return None
+        try:
+            g = self._gpu()
+            if g is None:
+                self._gpu_used = False
+                return None
+            done = g.process(buf, w, h, mirror, flip, rotate, tables=colour, proc=fx)
+            self._gpu_used = True
+            return done
+        except Exception as e:
+            self._gpu_failed_now(e)
+            return None
+
     def _look_effects(self, look, buf: np.ndarray, w: int, h: int, owned: bool) -> np.ndarray:
         """The look's optical effects on the GPU when there is one (gpu.py), else on the CPU."""
-        if gpu.available() and not self._gpu_failed and look.has_effects:
+        if look.has_effects:
             try:
-                g = getattr(self._gpu_local, "effects", None)
-                if g is None:
-                    g = self._gpu_local.effects = gpu.GpuEffects()
-                out = g.apply(look, buf, w, h)
-                self._gpu_used = True
-                return out
+                g = self._gpu()
+                if g is not None:
+                    out = g.apply(look, buf, w, h)
+                    self._gpu_used = True
+                    return out
             except Exception as e:
-                log.exception("GPU effects failed; using the CPU from now on")
-                self._gpu_failed = True
-                self._message(f"GPU effects stopped ({e}); using the CPU instead")
+                self._gpu_failed_now(e)
         self._gpu_used = False
         return look.apply(buf, w, h, owned=owned)
 
@@ -529,7 +575,7 @@ class Pipeline:
             "fps": round(fps, 1),
             "mbps": round(mbps, 2),
             "hw": bool(hw),
-            "gpu": self._gpu_used and self._look is not None,
+            "gpu": self._gpu_used,
             "vcam": vcam,
             "audio": self._audio_mic if self._audio_ok else self._audio_error,
             # usage timer: EyeX1 is delivering video to the virtual camera / phone audio to VB-Cable

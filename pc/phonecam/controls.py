@@ -421,20 +421,27 @@ class ControlPanel(QWidget):
         return box
 
     def _build_preset_row(self) -> QWidget:
+        """Preset: [list], and under it Save as / Save / more (one row was wider than the panel)."""
         row = QWidget()
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(QLabel("Preset"))
+        outer = QVBoxLayout(row)
+        outer.setContentsMargins(0, 0, 0, 0)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Preset"))
         self.preset_combo = QComboBox()
         self.preset_combo.addItem("None", "")
         self.preset_combo.currentIndexChanged.connect(self._preset_index_changed)
-        lay.addWidget(self.preset_combo, 1)
+        top.addWidget(self.preset_combo, 1)
+        outer.addLayout(top)
+        lay = QHBoxLayout()
+        lay.addStretch(1)
+        outer.addLayout(lay)
         self.preset_save_as_button = QPushButton("Save as…")
         self.preset_save_as_button.clicked.connect(self.preset_save_as)
         self.preset_save_button = QPushButton("Save")
         self.preset_save_button.clicked.connect(self.preset_save)
         self.preset_menu_button = QToolButton()
-        self.preset_menu_button.setText("⋯")
+        self.preset_menu_button.setText("More")  # Rename, Delete, Export, Import
+        self.preset_menu_button.setToolTip("Rename, delete, export or import presets")
         self.preset_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.preset_menu_button)
         self.preset_actions: dict[str, QAction] = {}

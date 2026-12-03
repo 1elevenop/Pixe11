@@ -3,7 +3,9 @@
     uv run python tools/make_mascot_assets.py        (from pc/)
 
 Sources (the user's mascot, 2026-12-04):
-- head-goggles-dark.webp: THE LOGO (bunny head, red "X1X" goggles, white lines on black)
+- head-goggles-logo.webp: THE LOGO (bunny head with whole ears, red "X1X" goggles, white lines on
+  black; the user's final version)
+- head-goggles-dark.webp: the first version, ears cut off at the top (not used)
 - figure-flat.webp: full-body silhouette with a white outline on black (small mascot art)
 - head-goggles-light.webp, figure-plush.webp: kept for later use, not built into anything yet
 
@@ -164,10 +166,11 @@ def write_ico(images: list[QImage], path: Path) -> None:
 
 def main() -> None:
     QGuiApplication.instance() or QGuiApplication([])
-    head = load("head-goggles-dark.webp")      # 1254x1254, the logo
+    full = load("head-goggles-logo.webp")  # 1254x1254, the logo; its art spans x 276-993, y 153-1046
+    head = crop(full, 634 / 1254, 600 / 1254, 973 / 1254)  # the whole head, ears included, small margin
     figure = outside_transparent(load("figure-flat.webp"))
     # small sizes: the face only (goggles, nose, grin), so X1X stays readable at 16-32 px
-    face = crop(head, 0.5, 0.58, 0.80)
+    face = crop(full, 0.506, 0.63, 0.574)  # goggles, nose and grin
 
     print("PC")
     save(rounded(scaled(head, 256, 256)), PC_ASSETS / "eyex1-icon.png")
@@ -179,9 +182,10 @@ def main() -> None:
     write_ico(ico, PC_ASSETS / "eyex1.ico")
 
     print("Android")
-    # adaptive icon: 108 dp canvas, the head inside the 66 dp safe circle; background is black (colour)
-    fg = pad_square(scaled_np(head, 720), 720 / 1080 * 1.0)
-    mono = pad_square(scaled_np(light_mask(head), 720), 720 / 1080 * 1.0)
+    # adaptive icon: 108 dp canvas; background is black (colour)
+    # the head in 60% of the 108 dp canvas, so the ear tips stay inside a round launcher mask
+    fg = pad_square(scaled_np(head, 720), 0.60)
+    mono = pad_square(scaled_np(light_mask(head), 720), 0.60)
     for d, k in DENSITIES.items():
         s = round(108 * k)
         save(scaled(fg, s, s), RES / f"mipmap-{d}" / "ic_launcher_foreground.png")
