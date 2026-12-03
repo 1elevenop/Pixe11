@@ -162,8 +162,15 @@ most refined results.
       (the real VB-Cable recording device, looked up by name, WASAPI so it isn't cut to 31 characters) and that
       "… Hands-Free" is the phone's Bluetooth link; red "VB-Cable not found" when it's missing. The status bar now
       says "Mic: CABLE Output (…)" (the device to pick) instead of "CABLE Input" (where EyeX1 plays)
-    - ❌ Rename the VB-Cable capture endpoint to "EyeX1 Microphone" (admin; changes it for every app; may be
-      reset by a VB-Cable update)
+    - ✅ Rename (2026-12-03): `pc\tools\rename_mic.ps1` renames VB-Cable's recording endpoint to "EyeX1
+      Microphone (VB-Audio Virtual Cable)" (`-Restore` puts "CABLE Output" back, `-List` only shows the match).
+      It sets the endpoint description through the audio property store, like Windows Sound settings: no admin
+      needed here (UAC only if Windows refuses), applies at once, every app sees it. Matches only the capture
+      endpoint of "VB-Audio Virtual Cable" named "CABLE Output" (Voicemeeter's are left alone); "CABLE Input",
+      where EyeX1 plays, is never touched. Done on this PC; rename, re-run, restore and rename again checked.
+      A VB-Cable reinstall/update brings "CABLE Output" back: run it again. The app finds the mic by its
+      "(VB-Audio Virtual Cable)" suffix, because WDM-KS keeps listing the kernel pin as "CABLE Output (VB-Audio
+      Point)"
     - ❌ An own "EyeX1 Microphone" audio driver
 11. ❌ Settings icon at the bottom-right of the PC window: accent colour picker (red by default, any colour)
     and a Dark/Light theme switch

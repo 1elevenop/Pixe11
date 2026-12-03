@@ -71,6 +71,7 @@ class JitterBuffer:
 
 
 MIC_SUBSTR = "CABLE Output"
+MIC_SUFFIX = "(VB-Audio Virtual Cable)"  # Windows adds the interface name; a rename keeps it
 # What apps list as the microphone EyeX1 feeds (VB-Cable's recording side); used when it can't be looked up.
 MIC_FALLBACK = "CABLE Output (VB-Audio Virtual Cable)"
 
@@ -110,9 +111,11 @@ def mic_name() -> str | None:
     """The full name apps show for the microphone EyeX1 feeds, or None when VB-Cable is missing.
     WASAPI is preferred because MME cuts names to 31 characters."""
     try:
-        idx = find_device(MIC_SUBSTR, output=False)
-        if idx is None:  # renamed in Windows Sound settings: only the "(VB-Audio Virtual Cable)" part stays
-            idx = find_device("VB-Audio Virtual Cable", output=False)
+        # By the "(VB-Audio Virtual Cable)" suffix first: it survives a rename (tools/rename_mic.ps1 or Windows
+        # Sound settings), while WDM-KS keeps listing the kernel pin as "CABLE Output (VB-Audio Point)".
+        idx = find_device(MIC_SUFFIX, output=False)
+        if idx is None:
+            idx = find_device(MIC_SUBSTR, output=False)
         return None if idx is None else str(sd.query_devices(idx)["name"])
     except Exception:
         log.exception("could not look up the VB-Cable microphone")

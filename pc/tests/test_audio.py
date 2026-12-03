@@ -128,12 +128,21 @@ def test_mic_name_after_rename_in_windows(monkeypatch):
     devs = [
         {"name": "CABLE Input (VB-Audio Virtual Cable)", "max_input_channels": 0, "max_output_channels": 2,
          "hostapi": 0},
-        {"name": "EyeX1 Mic (VB-Audio Virtual Cable)", "max_input_channels": 2, "max_output_channels": 0,
+        {"name": "EyeX1 Microphone (VB-Audio Virt", "max_input_channels": 16, "max_output_channels": 0,
+         "hostapi": 1},
+        {"name": "EyeX1 Microphone (VB-Audio Virtual Cable)", "max_input_channels": 16, "max_output_channels": 0,
+         "hostapi": 2},
+        {"name": "EyeX1 Microphone (VB-Audio Virtual Cable)", "max_input_channels": 2, "max_output_channels": 0,
          "hostapi": 0},
+        # WDM-KS keeps the kernel pin's name, which still says "CABLE Output" (seen 2026-12-03)
+        {"name": "CABLE Output (VB-Audio Point)", "max_input_channels": 16, "max_output_channels": 0,
+         "hostapi": 3},
     ]
     monkeypatch.setattr(sounddevice, "query_devices", lambda i=None, *a, **k: devs if i is None else devs[i])
-    monkeypatch.setattr(sounddevice, "query_hostapis", lambda *a, **k: [{"name": "Windows WASAPI"}])
-    assert audio.mic_name() == "EyeX1 Mic (VB-Audio Virtual Cable)"
+    monkeypatch.setattr(sounddevice, "query_hostapis", lambda *a, **k: [
+        {"name": "Windows WASAPI"}, {"name": "MME"}, {"name": "Windows DirectSound"}, {"name": "Windows WDM-KS"}])
+    assert audio.mic_name() == "EyeX1 Microphone (VB-Audio Virtual Cable)"
+    assert sounddevice.query_devices(audio.find_device("(VB-Audio Virtual Cable)", output=False))["hostapi"] == 0
     assert audio.cable_present()
 
 
