@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,15 +22,18 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QSlider,
     QSpinBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from .effects import GRADE_REGIONS, MIX_BANDS, SLIDERS, SLIDERS_BY_KEY, Adjustments
 from .looks import LOOKS
+from .presets import Preset
 from .theme import mono, set_props
 from .widgets import Card, Segmented
 
@@ -159,6 +163,13 @@ class ControlPanel(QWidget):
     lut_clear_requested = Signal()
     lut_strength_changed = Signal(int)  # percent 0..100
     effects_changed = Signal(object)  # effects.Adjustments
+    preset_selected = Signal(str)  # a preset name, or "" for None
+    preset_save_as = Signal()
+    preset_save = Signal()
+    preset_rename = Signal()
+    preset_delete = Signal()
+    preset_export = Signal()
+    preset_import = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -377,6 +388,7 @@ class ControlPanel(QWidget):
                          role="hint")
         hint.setWordWrap(True)
         box.add(hint)
+        box.add(self._build_preset_row())
         self.effect_sliders: dict[str, SliderRow] = {}  # the plain sliders, by Adjustments field
         self.pickers: dict[str, BandPicker] = {}  # sections whose sliders come per band / region
         form = _form(box)  # one form, so every slider lines up
@@ -401,6 +413,69 @@ class ControlPanel(QWidget):
         box.add(self.effects_reset_button)
         self.set_effects(Adjustments())
         return box
+
+    def _build_preset_row(self) -> QWidget:
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(QLabel("Preset"))
+        self.preset_combo = QComboBox()
+        self.preset_combo.addItem("None", "")
+        self.preset_combo.currentIndexChanged.connect(self._preset_index_changed)
+        lay.addWidget(self.preset_combo, 1)
+        self.preset_save_as_button = QPushButton("Save as…")
+        self.preset_save_as_button.clicked.connect(self.preset_save_as)
+        self.preset_save_button = QPushButton("Save")
+        self.preset_save_button.clicked.connect(self.preset_save)
+        self.preset_menu_button = QToolButton()
+        self.preset_menu_button.setText("⋯")
+        self.preset_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.preset_menu_button)
+        self.preset_actions: dict[str, QAction] = {}
+        for key, label, sig in (("rename", "Rename", self.preset_rename), ("delete", "Delete", self.preset_delete),
+                                ("export", "Export…", self.preset_export), ("import", "Import…", self.preset_import)):
+            act = menu.addAction(label)
+            act.triggered.connect(lambda _checked=False, sig=sig: sig.emit())
+            self.preset_actions[key] = act
+        self.preset_menu_button.setMenu(menu)
+        for w in (self.preset_save_as_button, self.preset_save_button, self.preset_menu_button):
+            lay.addWidget(w)
+        self._preset_state_changed()
+        return row
+
+    def set_presets(self, presets: list[Preset], current: str) -> None:
+        """Refill the preset list (None, built-ins, then user presets) and select `current`; emits nothing."""
+        combo = self.preset_combo
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem("None", "")
+        for p in sorted(presets, key=lambda p: not p.builtin):  # stable: built-ins first
+            combo.addItem(f"{p.name} (built-in)" if p.builtin else p.name, p.name)
+        combo.setCurrentIndex(max(0, combo.findData(current)))
+        combo.blockSignals(False)
+        self._preset_builtin = {p.name for p in presets if p.builtin}
+        self._preset_state_changed()
+
+    def current_preset(self) -> str:
+        return self.preset_combo.currentData() or ""
+
+    def set_preset_modified(self, on: bool) -> None:
+        i = self.preset_combo.currentIndex()
+        if i <= 0:
+            return
+        base = self.preset_combo.itemText(i).removesuffix(" •")
+        self.preset_combo.setItemText(i, base + " •" if on else base)
+
+    def _preset_index_changed(self, _index: int) -> None:
+        self._preset_state_changed()
+        self.preset_selected.emit(self.current_preset())
+
+    def _preset_state_changed(self) -> None:
+        name = self.current_preset()
+        user = bool(name) and name not in getattr(self, "_preset_builtin", set())
+        self.preset_save_button.setEnabled(user)
+        self.preset_actions["rename"].setEnabled(user)
+        self.preset_actions["delete"].setEnabled(user)
 
     def _effect_row(self) -> SliderRow:
         row = SliderRow(debounce_ms=EFFECTS_DEBOUNCE_MS)
@@ -445,6 +520,10 @@ class ControlPanel(QWidget):
 
     def _reset_effects(self) -> None:
         self.set_effects(Adjustments())
+        self.preset_combo.blockSignals(True)  # selecting None here is not a user choice
+        self.preset_combo.setCurrentIndex(0)
+        self.preset_combo.blockSignals(False)
+        self._preset_state_changed()
         self.effects_changed.emit(self.effects())
 
     @staticmethod

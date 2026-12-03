@@ -798,3 +798,57 @@ def test_camera_list_uses_the_phones_lens_names(qapp):
             {"id": "0:7", "facing": "back", "label": "Tele 5×", "zoom": [1, 1]}]
     panel.set_hello({"cameras": cams, "codecs": ["h264"]})
     assert [panel.camera_combo.itemText(i) for i in range(panel.camera_combo.count())] == ["Back", "Tele 5×"]
+
+
+def _preset_panel(settings):
+    from phonecam.presets import BUILTINS, Preset
+    c = make_window(settings)[0].controls
+    c.set_presets(BUILTINS + [Preset("Warm", {})], "")
+    return c
+
+
+def _choose(c, text):
+    c.preset_combo.setCurrentIndex(c.preset_combo.findText(text))
+
+
+def test_preset_row_lists_and_enables(qapp, settings):
+    c = _preset_panel(settings)
+    assert c.preset_combo.count() == 13
+    assert c.preset_combo.itemText(0) == "None"
+    _choose(c, "Kodak Gold 200 (built-in)")
+    assert not c.preset_save_button.isEnabled()
+    assert not c.preset_actions["rename"].isEnabled()
+    assert not c.preset_actions["delete"].isEnabled()
+    _choose(c, "Warm")
+    assert c.preset_save_button.isEnabled()
+    assert c.preset_actions["rename"].isEnabled()
+    assert c.preset_actions["delete"].isEnabled()
+
+
+def test_preset_selected_signal(qapp, settings):
+    c = _preset_panel(settings)
+    got = []
+    c.preset_selected.connect(got.append)
+    _choose(c, "Warm")
+    _choose(c, "None")
+    assert got == ["Warm", ""]
+
+
+def test_reset_all_selects_none(qapp, settings):
+    c = _preset_panel(settings)
+    _choose(c, "Warm")
+    got = []
+    c.preset_selected.connect(got.append)
+    c.effects_reset_button.click()
+    assert c.current_preset() == ""
+    assert got == []
+
+
+def test_modified_marker(qapp, settings):
+    c = _preset_panel(settings)
+    _choose(c, "Warm")
+    c.set_preset_modified(True)
+    assert c.preset_combo.currentText().endswith(" •")
+    c.set_preset_modified(False)
+    assert c.preset_combo.currentText() == "Warm"
+    assert c.current_preset() == "Warm"
