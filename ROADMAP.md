@@ -26,7 +26,7 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
 
 ### 2. Android 9+ on any phone ❌
 - ✅ Already built for Android 9+ (minSdk 28), any CPU type, no root
-- ✅ Installs and opens on Samsung Galaxy S25 Ultra, Android 17 (2026-11-29; streaming not tested yet)
+- ✅ Installs and opens on Samsung Galaxy S25 Ultra, Android 17 (2026-11-29; streaming tested 2026-12-03, below)
 - ✅ S25 Ultra: both telephotos. Samsung's logical back camera only ever switches to the ultrawide, main and
   3× lens when zoomed (measured: never the 5× even at 10×), so the phone now also lists hidden lenses ("0:6",
   "0:7") streamed by requesting the physical lens; the PC shows them as "Tele 3×" / "Tele 5×" (verified on the
@@ -35,18 +35,38 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
   - ✅ Android 10 emulator (AVD `eyex1_api29`, emulated cameras, 2026-12-03): software-only `OMX.google.h264.encoder`,
     no HEVC (HELLO lists only h264), 1080p30 and 720p30 both stream at 29 fps with every frame decoded
     (`tools/probe_phone.py`)
-  - ❌ Real phones: Redmi Note 8 Pro (Android 9/10), a Pixel, Android 12 and 14/15; S25 Ultra re-test of this
-    change (it was locked)
+  - ✅ S25 Ultra re-test over Wi-Fi adb (2026-12-03, debug build): 1080p30 H.264 217/217 frames decoded (hw), audio
+    100 packets/s; Tele 5× (`0:7`) 1080p30 HEVC 180/180 decoded, 30 fps
+    After the stall fix below: Tele 5× HEVC 359/359, back H.264 254/254, no false watchdog trip
+  - ✅ Redmi Note 8 Pro, Android 11 / MIUI 12.5, MediaTek (2026-12-03, Wi-Fi adb via `adb tcpip 5555`; MIUI blocks
+    `adb shell input`, so Start is tapped by hand): 1080p30 H.264 (`OMX.MTK.VIDEO.ENCODER.AVC`) 210/210 decoded,
+    audio 100 packets/s; HEVC (`OMX.MTK.VIDEO.ENCODER.HEVC`) 1080p30 6 runs, all frames decoded; front camera
+    1080p 223/223. HELLO: back 1080p30 H.264 / 4K30 HEVC only, front 1080p30
+  - ✅ Encoder stall fix (found on the Redmi): once, the HEVC encoder sent one keyframe and then nothing (no error),
+    and `MediaCodec.stop()` on it never returned. That froze the service's control thread, so audio and STATUS
+    stopped too and every later client got nothing until the app was killed (jdb thread dump). Now
+    `VideoEncoder.stop()` gives up after 2 s and abandons the codec (and keyframe/bitrate calls no longer hold the
+    lock `stop()` needs; they still call the codec directly), and an encoder with no output for 4 s
+    (`media/StallWatch.kt`, unit-tested) counts as a failed config, so the fallback chain takes over. Not
+    reproduced in 6 later HEVC runs, so the watchdog has not yet fired on a real stall
+  - ❌ Real phones: a Pixel, Android 9/10 and 12, 14/15
 - ✅ Phones without HEVC / with weak encoders (2026-12-03): the start config is fitted to what the default camera's
   encoder offers (720p when 1080p is not listed); a failing config falls back to last good, then 1080p30 (or 720p)
   for that camera, then 720p30 H.264 at 6 Mbit/s, then stops; the bitrate is clamped to the encoder's range.
   HEVC is offered only with a hardware encoder, and the PC only asks for codecs in HELLO. Unit tests cover the
   chain; the 720p fallback itself has not yet run on a phone that lacks 1080p
   - ❌ Verify on a real low-end phone
-- ❌ Release build
+- ✅ Release build
   - ✅ `assembleRelease` with signing from a gitignored `android/keystore.properties`; version 0.2.0 (code 2);
     build and sideload guide: `docs/android-release.md`
-  - ❌ Create the keystore (the user's own key and password) and build the first signed APK
+  - ✅ Keystore created (2026-12-03): `%USERPROFILE%\.eyex1\eyex1-release.jks` + `keystore.properties` there (copied
+    into `android\`; back both up). First signed APK 0.2.0 built (with the stall fix), v2 signature, cert SHA-256
+    `3c29f31d…`
+  - ✅ Release APK runs on the Android 10 emulator (`eyex1_api29`, not debuggable): 1080p H.264 135/135 decoded,
+    audio 100 packets/s
+  - ✅ Release APK installed on both real phones (2026-12-03; debug build uninstalled first, settings and pairing
+    code reset): S25 Ultra 1080p H.264 155/155 decoded; Redmi Note 8 Pro H.264 153/153 and HEVC 178/178, audio
+    100 packets/s on both
 - ✅ Battery-optimisation guide per brand: `docs/android-battery.md` (One UI, MIUI/HyperOS, ColorOS/OxygenOS, Pixel;
   menu paths from general knowledge, not checked on each phone)
 
