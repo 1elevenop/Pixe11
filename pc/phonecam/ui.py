@@ -50,7 +50,7 @@ from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
 from .pipeline import Pipeline, preview_to_stream, unzoom
-from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments
+from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
 from .theme import ASSETS_DIR, mono, qcolor, set_props
 from .vcam import apps_hint
@@ -192,6 +192,7 @@ class MainWindow(QMainWindow):
         self._pipeline = pipeline if pipeline is not None else Pipeline()
         self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
         self.presets = PresetStore(presets_dir if presets_dir is not None else default_presets_dir())
+        self.presets.refresh()
         self._connected = False
         self._last_state = "stopped"
 
@@ -820,7 +821,12 @@ class MainWindow(QMainWindow):
         self.apply_effects(self.controls.effects())
 
     def _on_preset_selected(self, name: str) -> None:
+        self.presets.refresh()  # the files may have changed outside the app
         preset = self.presets.get(name) if name else None
+        if name and preset is None:
+            self._refresh_presets("")  # the sliders keep their values
+            QMessageBox.warning(self, "Preset", f'The preset "{name}" no longer exists.')
+            return
         self.controls.set_effects(apply_preset(preset, self.controls.effects()))
         self.apply_effects(self.controls.effects())
 
@@ -908,7 +914,7 @@ class MainWindow(QMainWindow):
         name = self.controls.current_preset()
         if not name:
             return
-        path = self._ask_save_path(name)
+        path = self._ask_save_path(safe_stem(name))
         if not path:
             return
         try:

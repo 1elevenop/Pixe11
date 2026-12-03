@@ -486,6 +486,7 @@ class ControlPanel(QWidget):
         self.preset_save_button.setEnabled(user)
         self.preset_actions["rename"].setEnabled(user)
         self.preset_actions["delete"].setEnabled(user)
+        self.preset_actions["export"].setEnabled(bool(name))
 
     def _effect_row(self) -> SliderRow:
         row = SliderRow(debounce_ms=EFFECTS_DEBOUNCE_MS)

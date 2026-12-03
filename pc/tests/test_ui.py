@@ -805,7 +805,9 @@ def test_camera_list_uses_the_phones_lens_names(qapp):
 
 def _preset_panel(settings):
     from phonecam.presets import BUILTINS, Preset
-    c = make_window(settings)[0].controls
+    win = make_window(settings)[0]
+    win.presets.save(Preset("Warm", {}))  # a real file: picking an unknown name now warns
+    c = win.controls
     c.set_presets(BUILTINS + [Preset("Warm", {})], "")
     return c
 
@@ -1011,4 +1013,76 @@ def test_startup_marks_modified_preset(qapp, settings):
     win = make_window(settings)[0]
     assert win.controls.current_preset() == "Kodak Gold 200"
     assert _preset_text(win) == "Kodak Gold 200 •"
+    win.close()
+
+
+def test_import_rounds_to_step_no_marker(qapp, settings, monkeypatch, tmp_path):
+    from phonecam.presets import PresetStore
+    win = make_window(settings)[0]
+    f = tmp_path / "odd.json"
+    f.write_text('{"eyex1_preset": 1, "name": "Odd", "values": {"contrast": 10.5, "exposure": 0.123}}',
+                 encoding="utf-8-sig")
+    monkeypatch.setattr(win, "_ask_open_path", lambda: str(f))
+    win.controls.preset_import.emit()
+    assert win.controls.current_preset() == "Odd"
+    assert not _preset_text(win).endswith("•")
+    win.close()
+
+
+def test_selecting_removed_preset_warns_and_keeps_sliders(qapp, settings, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    win = make_window(settings)[0]
+    monkeypatch.setattr(win, "_ask_text", lambda *a, **k: "Warm")
+    win.controls.set_effects(win.controls.effects().with_value("contrast", 5))
+    win.controls.preset_save_as.emit()
+    _pick(win, "")
+    for f in win.presets.folder.glob("*.json"):
+        f.unlink()
+    calls = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: calls.append(a))
+    before = win.controls.effects()
+    _pick(win, "Warm")
+    assert len(calls) == 1
+    assert win.controls.current_preset() == ""
+    assert win.controls.effects() == before
+    assert win.controls.preset_combo.findData("Warm") < 0
+    win.close()
+
+
+def test_slider_changes_do_not_reread_the_folder(qapp, settings, caplog):
+    import logging
+    d = Path(settings.fileName()).parent / "presets"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "bad.json").write_text("{", encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="phonecam.presets"):
+        win = make_window(settings)[0]
+        assert len([r for r in caplog.records if "bad.json" in r.getMessage()]) == 1  # read at start
+        _pick(win, "Kodak Gold 200")
+        caplog.clear()
+        for v in (1, 2, 3, 4):
+            win.controls.set_effects(win.controls.effects().with_value("contrast", v))
+            win.apply_effects(win.controls.effects())
+    assert not [r for r in caplog.records if "bad.json" in r.getMessage()]
+    win.close()
+
+
+def test_export_enabled_only_with_a_preset(qapp, settings):
+    win = make_window(settings)[0]
+    assert not win.controls.preset_actions["export"].isEnabled()
+    _pick(win, "Kodak Gold 200")
+    assert win.controls.preset_actions["export"].isEnabled()
+    _pick(win, "")
+    assert not win.controls.preset_actions["export"].isEnabled()
+    win.close()
+
+
+def test_export_suggests_a_clean_file_name(qapp, settings, monkeypatch):
+    from phonecam.presets import Preset
+    win = make_window(settings)[0]
+    win.presets.save(Preset("Warm: v2?", {}))
+    win._refresh_presets("Warm: v2?")
+    got = []
+    monkeypatch.setattr(win, "_ask_save_path", lambda name: got.append(name) or "")
+    win.controls.preset_export.emit()
+    assert got == ["Warm_ v2_"]
     win.close()

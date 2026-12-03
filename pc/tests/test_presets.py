@@ -178,3 +178,86 @@ def test_names_are_validated(tmp_path):
     assert check_name(store, "   ") is not None
     assert check_name(store, "Kodak Gold 200") is not None
     assert check_name(store, "Warm") is None
+
+
+def _hand_file(folder, filename, name, values=None, *, bom=False):
+    folder.mkdir(parents=True, exist_ok=True)
+    text = to_json(Preset(name, values or {"contrast": 7.0}))
+    (folder / filename).write_bytes((b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8"))
+
+
+def test_hand_named_file_is_one_entry_save_and_delete(tmp_path):
+    _hand_file(tmp_path, "my warm.json", "Warm")
+    store = PresetStore(tmp_path)
+    assert [p.name for p in store.user()] == ["Warm"]
+    store.save(Preset("Warm", {"contrast": 9.0}))
+    assert [p.name for p in store.user()] == ["Warm"]
+    assert store.get("Warm").values["contrast"] == 9.0
+    assert len(list(tmp_path.glob("*.json"))) == 1
+    store.delete("Warm")
+    assert store.user() == []
+    assert PresetStore(tmp_path).user() == []
+
+
+def test_two_files_same_name_are_one_entry_and_delete_removes_all(tmp_path):
+    _hand_file(tmp_path, "a.json", "Warm")
+    _hand_file(tmp_path, "b.json", "warm")
+    store = PresetStore(tmp_path)
+    assert len(store.user()) == 1
+    store.delete("Warm")
+    assert list(tmp_path.glob("*.json")) == []
+
+
+def test_rename_hand_named_file(tmp_path):
+    _hand_file(tmp_path, "x.json", "Warm")
+    store = PresetStore(tmp_path)
+    store.rename("Warm", "Cool")
+    assert [p.name for p in PresetStore(tmp_path).user()] == ["Cool"]
+    assert len(list(tmp_path.glob("*.json"))) == 1
+
+
+def test_hand_file_named_like_builtin_is_not_listed(tmp_path, caplog):
+    _hand_file(tmp_path, "gold.json", "Kodak Gold 200", {"contrast": 99.0})
+    store = PresetStore(tmp_path)
+    assert store.user() == []
+    assert store.get("Kodak Gold 200").builtin
+
+
+def test_bom_file_imports_and_lists(tmp_path):
+    _hand_file(tmp_path / "in", "bom.json", "Bomb", bom=True)
+    store = PresetStore(tmp_path / "store")
+    assert store.import_file(tmp_path / "in" / "bom.json").name == "Bomb"
+    _hand_file(tmp_path / "store", "bom2.json", "Other", bom=True)
+    store.refresh()
+    assert {p.name for p in store.user()} == {"Bomb", "Other"}
+
+
+def test_names_are_stripped(tmp_path):
+    assert from_json(to_json(Preset(" Warm ", {}))).name == "Warm"
+    _hand_file(tmp_path / "in", "g.json", "Kodak Gold 200 ")
+    store = PresetStore(tmp_path / "store")
+    assert store.import_file(tmp_path / "in" / "g.json").name == "Kodak Gold 200 (2)"
+    store.save(Preset("Warm", {}))
+    _hand_file(tmp_path / "store", "sp.json", " Warm")
+    store.refresh()
+    assert [p.name for p in store.user() if p.name.strip() == "Warm"] == ["Warm"]
+
+
+def test_values_round_to_slider_step():
+    p = from_json(to_json(Preset("R", {"contrast": 10.5, "exposure": 0.123})))
+    assert p.values["contrast"] in (10.0, 11.0)
+    assert p.values["exposure"] == 0.12
+
+
+def test_store_listing_is_cached(tmp_path, caplog):
+    store = PresetStore(tmp_path)
+    store.save(Preset("Good", {}))
+    (tmp_path / "bad.json").write_text("{", encoding="utf-8")
+    store.refresh()
+    caplog.clear()
+    for _ in range(5):
+        store.get("Good")
+        store.user()
+    assert not caplog.records
+    store.refresh()
+    assert len(caplog.records) == 1

@@ -36,7 +36,9 @@ class Preset:
 
 
 def _clamp(key: str, value: float) -> float:
+    """Round to the slider's step (as the slider shows it) and keep within its range."""
     s = SLIDERS_BY_KEY[key]
+    value = round(round(value / s.step) * s.step, 2)
     return float(min(s.hi, max(s.lo, value)))
 
 
@@ -91,6 +93,7 @@ def from_json(text: str) -> Preset:
     name = data.get("name")
     if not isinstance(name, str) or not name.strip():
         raise PresetError("Preset name is missing or blank")
+    name = name.strip()
     raw_values = data.get("values")
     if not isinstance(raw_values, dict):
         raise PresetError("Preset values must be an object")
@@ -104,8 +107,13 @@ def from_json(text: str) -> Preset:
     return Preset(name=name, values=values)
 
 
+def safe_stem(name: str) -> str:
+    """`name` made safe for a file name (no hash)."""
+    return re.sub(r"[^A-Za-z0-9 _.-]", "_", name)[:64]
+
+
 def _filename_for(name: str) -> str:
-    safe = re.sub(r"[^A-Za-z0-9 _.-]", "_", name)[:64]
+    safe = safe_stem(name)
     digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:8]
     return f"{safe}_{digest}.json"
 
@@ -124,22 +132,47 @@ def _atomic_write(path: Path, text: str) -> None:
 
 
 class PresetStore:
+    """User presets in `folder`, one .json file each. The listing is cached: it is read when the store
+    is first used and again on `refresh()` and after every change made through the store."""
+
     def __init__(self, folder: Path) -> None:
         self.folder = Path(folder)
+        self._user: list[Preset] | None = None
+        self._paths: dict[str, list[Path]] = {}  # casefolded name -> files carrying it
 
     def _iter_user_files(self):
         if not self.folder.is_dir():
             return
         for path in sorted(self.folder.glob("*.json")):
             try:
-                yield path, from_json(path.read_text(encoding="utf-8"))
+                yield path, from_json(path.read_text(encoding="utf-8-sig"))
             except (OSError, UnicodeDecodeError, PresetError) as exc:
                 logger.warning("Skipping invalid preset file %s: %s", path, exc)
 
+    def refresh(self) -> None:
+        """Read the folder again: one entry per (casefolded) name, built-in names skipped."""
+        builtin = {b.name.casefold() for b in BUILTINS}
+        found: dict[str, Preset] = {}
+        paths: dict[str, list[Path]] = {}
+        for path, preset in self._iter_user_files():
+            key = preset.name.casefold()
+            if key in builtin:
+                logger.warning("Skipping preset file %s: %r is a built-in name", path, preset.name)
+                continue
+            files = paths.setdefault(key, [])
+            if path.name == _filename_for(preset.name):
+                files.insert(0, path)  # the app's own file is the one that is written
+            else:
+                files.append(path)
+            if key not in found or files[0] == path:
+                found[key] = preset
+        self._paths = paths
+        self._user = sorted(found.values(), key=lambda p: (p.name.casefold(), p.name))
+
     def user(self) -> list[Preset]:
-        presets = [p for _, p in self._iter_user_files()]
-        presets.sort(key=lambda p: (p.name.casefold(), p.name))
-        return presets
+        if self._user is None:
+            self.refresh()
+        return list(self._user)
 
     def all(self) -> list[Preset]:
         return list(BUILTINS) + self.user()
@@ -150,46 +183,47 @@ class PresetStore:
                 return p
         return None
 
-    def _find_user_path(self, name: str) -> Path | None:
-        canonical = self.folder / _filename_for(name)
-        if canonical.is_file():
-            return canonical
-        for path, preset in self._iter_user_files():
-            if preset.name == name:
-                return path
-        return None
+    def _files_for(self, name: str) -> list[Path]:
+        self.user()
+        return list(self._paths.get(name.strip().casefold(), []))
 
     def save(self, p: Preset) -> None:
-        if not p.name.strip():
+        name = p.name.strip()
+        if not name:
             raise PresetError("Preset name cannot be blank")
-        if any(b.name.casefold() == p.name.strip().casefold() for b in BUILTINS):
+        if any(b.name.casefold() == name.casefold() for b in BUILTINS):
             raise PresetError(f"Cannot overwrite built-in preset {p.name!r}")
-        _atomic_write(self.folder / _filename_for(p.name), to_json(p))
+        files = self._files_for(name)
+        _atomic_write(files[0] if files else self.folder / _filename_for(name), to_json(Preset(name, p.values)))
+        self.refresh()
 
     def rename(self, old: str, new: str) -> None:
-        old_path = self._find_user_path(old)
-        if old_path is None:
+        old_files = self._files_for(old)
+        existing = self.get(old.strip())
+        if not old_files or existing is None:
             raise PresetError(f"User preset not found: {old!r}")
-        existing = from_json(old_path.read_text(encoding="utf-8"))
-        if old == new:
+        new = new.strip()
+        if old.strip() == new:
             return
         if err := _check_name(self, new, ignore_casefold=old.strip().casefold()):
             raise PresetError(err)
-        new_path = self.folder / _filename_for(new)
-        _atomic_write(new_path, to_json(Preset(name=new, values=existing.values)))
-        if old_path != new_path:
-            old_path.unlink(missing_ok=True)
+        target = old_files[0] if new.casefold() == old.strip().casefold() else self.folder / _filename_for(new)
+        _atomic_write(target, to_json(Preset(new, existing.values)))
+        for path in old_files:
+            if path != target:
+                path.unlink(missing_ok=True)
+        self.refresh()
 
     def delete(self, name: str) -> None:
         if any(b.name.casefold() == name.strip().casefold() for b in BUILTINS):
             raise PresetError(f"Cannot delete built-in preset {name!r}")
-        path = self._find_user_path(name)
-        if path is not None:
+        for path in self._files_for(name):
             path.unlink(missing_ok=True)
+        self.refresh()
 
     def import_file(self, path: Path) -> Preset:
         try:
-            text = Path(path).read_text(encoding="utf-8")
+            text = Path(path).read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as exc:
             raise PresetError(f"Cannot read preset file {path}: {exc}") from exc
         preset = from_json(text)
