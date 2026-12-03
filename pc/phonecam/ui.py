@@ -24,6 +24,7 @@ from PySide6.QtGui import (
     QRegularExpressionValidator,
 )
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
@@ -49,6 +50,7 @@ from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
+from . import gpu
 from .pipeline import Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
@@ -272,6 +274,10 @@ class MainWindow(QMainWindow):
         self._build_status_bar()
         self._update_buttons()
         self.set_vcam_enabled(self._settings.value("vcam/enabled", True, type=bool))
+        self.set_output_quality(self._settings.value("output/max_height", 0, type=int))
+        self.quality_seg.currentIndexChanged.connect(lambda _i: self.set_output_quality(self.quality_seg.currentData()))
+        self.set_gpu_enabled(self._settings.value("output/gpu", True, type=bool))
+        self.gpu_check.toggled.connect(self.set_gpu_enabled)
         lut_path = self._settings.value("output/lut_path", "", type=str)
         if lut_path:
             self.load_lut(lut_path)
@@ -311,7 +317,13 @@ class MainWindow(QMainWindow):
         outer.addWidget(self._build_source())
         outer.addWidget(self._build_vcam())
         outer.addStretch(1)
-        return wrap
+        scroll = QScrollArea()  # scrolls instead of squeezing the cards when the window is short
+        scroll.setWidget(wrap)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFixedWidth(wrap.width() + scroll.verticalScrollBar().sizeHint().width())
+        return scroll
 
     def _build_brand(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -371,7 +383,8 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(set_props(QLabel("Found on this network"), role="secondary"))
         self.phone_list = mono(QListWidget())
-        self.phone_list.setMinimumHeight(120)
+        self.phone_list.setMinimumHeight(72)  # room for two phones; short, so card 02 fits without scrolling
+        self.phone_list.setMaximumHeight(120)
         self.phone_list.itemClicked.connect(self._on_phone_clicked)
         self.phone_list.itemDoubleClicked.connect(lambda item: (self._on_phone_clicked(item), self._connect()))
         lay.addWidget(self.phone_list, 1)
@@ -429,7 +442,39 @@ class MainWindow(QMainWindow):
         self.vcam_button = QPushButton()
         self.vcam_button.clicked.connect(lambda: self.set_vcam_enabled(not self._pipeline.vcam_enabled))
         box.add(self.vcam_button)
+        form = QFormLayout()
+        self.quality_seg = Segmented()
+        self.quality_seg.addItem("Source", 0)
+        self.quality_seg.addItem("720p", 720)
+        self.quality_seg.setToolTip("720p sends a smaller picture to the virtual camera, whatever the source "
+                                    "size: less work for the PC and the call")
+        form.addRow("Quality", self.quality_seg)
+        box.add(form)
+        self.gpu_check = QCheckBox("Hardware acceleration (GPU)")
+        if gpu.ready():
+            self.gpu_check.setToolTip("Look effects on the graphics card. Off: on the processor")
+        else:
+            self.gpu_check.setEnabled(False)
+            self.gpu_check.setToolTip("No usable GPU (OpenGL 3.3) here: effects run on the processor")
+        box.add(self.gpu_check)
         return box
+
+    def set_output_quality(self, max_h: int) -> None:
+        """0 = the source size, 720 = at most 720p; remembered."""
+        max_h = 720 if max_h == 720 else 0
+        self.quality_seg.blockSignals(True)
+        self.quality_seg.setCurrentIndex(self.quality_seg.findData(max_h))
+        self.quality_seg.blockSignals(False)
+        self._pipeline.set_output_max(max_h or None)
+        self._settings.setValue("output/max_height", max_h)
+
+    def set_gpu_enabled(self, on: bool) -> None:
+        """The Hardware acceleration switch; remembered."""
+        self.gpu_check.blockSignals(True)
+        self.gpu_check.setChecked(bool(on) and gpu.ready())
+        self.gpu_check.blockSignals(False)
+        gpu.set_enabled(on)
+        self._settings.setValue("output/gpu", bool(on))
 
     def _build_status_bar(self) -> None:
         bar = self.statusBar()

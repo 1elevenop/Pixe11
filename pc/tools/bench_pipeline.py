@@ -50,3 +50,12 @@ fx = looks.LookProcessor(looks.LOOKS_BY_KEY["dreamy"], 1.0, seed=0, colour=False
 t("look optical effects only (dreamy)", lambda: fx.apply(f, W, H))
 t("vcam: nv12->bgr24 (swscale)", lambda: av.VideoFrame.from_ndarray(f, format="nv12").reformat(format="bgr24").to_ndarray())
 t("preview: nv12->rgb24 960x540", lambda: av.VideoFrame.from_ndarray(f, format="nv12").reformat(width=960, height=540, format="rgb24").to_ndarray())
+# Quality 720p (card 02): one extra swscale resize, then everything after it runs on 1280x720
+from phonecam.pipeline import nv12_zoom
+w7, h7 = 1280, 720
+f7 = t("720p: resize 1080p -> 720p", lambda: nv12_zoom(f, W, H, (0, 0, W, H), (w7, h7)))
+fx7 = looks.LookProcessor(looks.LOOKS_BY_KEY["dreamy"], 1.0, seed=0, colour=False)
+def chain(buf, w, h, lp): return lp.apply(merged.apply(buf, w, h), w, h)
+t("chain 1080p: colour + dreamy fx (CPU)", lambda: chain(f, W, H, fx))
+t("chain 720p: resize + colour + fx (CPU)", lambda: chain(nv12_zoom(f, W, H, (0, 0, W, H), (w7, h7)), w7, h7, fx7))
+t("vcam 720p: nv12->bgr24", lambda: av.VideoFrame.from_ndarray(f7, format="nv12").reformat(format="bgr24").to_ndarray())
