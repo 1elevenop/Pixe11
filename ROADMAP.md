@@ -174,5 +174,8 @@ most refined results.
       the Windows camera use BT.709 limited), and image/webcam sources encoded RGB→NV12 as BT.601; still images
       also came out full range. All four swscale calls now say BT.709 limited; the preview of a solid red was 21
       code values off before
-    - ❌ Phase 3: build/install/uninstall scripts and the app's Start/Stop button
+    - ✅ Phase 3 (2026-12-03): `build_vcam.ps1` and `install_vcam.ps1 [-Uninstall]` handle both cameras with one
+      UAC prompt; Start/Stop drives both. A full uninstall/reinstall with both cameras in use leaves no stale
+      camera; a DLL still loaded by an app (Brave and NVIDIA Broadcast load it just by listing cameras) is moved
+      aside and deleted at reboot
     - ❌ Phase 4: exactly one EyeX1 in every app, a real WhatsApp call; Windows 10 keeps DirectShow

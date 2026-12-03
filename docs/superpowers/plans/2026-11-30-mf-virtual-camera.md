@@ -195,6 +195,28 @@ softcam is gone. If one doesn't, add a YUY2 or RGB32 type converted in the sourc
 - PyInstaller build picks up the new sender; the Start/Stop virtual camera button drives both.
 - **Done when:** a clean install/uninstall cycle on this PC leaves no stale camera and no locked files.
 
+### Phase 3 results (2026-12-03)
+
+- `install_vcam.ps1 [-Uninstall]` is the one entry point: one UAC prompt, then the DirectShow camera and (build
+  22000+) `install_mfcam.ps1`. The elevated run writes a transcript that the unelevated caller prints, so its
+  output isn't lost with its window. `build_vcam.ps1` builds both.
+- Fixed on the way: `regsvr32` is a GUI program, so `& regsvr32 /u` didn't wait (now `Start-Process -Wait`); the
+  MF uninstall printed "uninstalled" even if its folder stayed (now it throws).
+- A loaded DLL can't be deleted but can be renamed: it is moved to `*.old` and scheduled with
+  `MoveFileEx(DELAY_UNTIL_REBOOT)`. PowerShell passes `$null` to a `string` parameter as `""`, so the call
+  needs `[NullString]::Value` (error 3 otherwise). The folder is scheduled after its files; if a reinstall
+  fills it again, the reboot delete of the non-empty folder just fails.
+- `eyex1cam.dll` is loaded by more than camera users: Brave, NVIDIA Broadcast and the Claude app had it mapped
+  just from listing cameras. So the moved-aside path is the normal case, not an edge case.
+- The cycle, with the DirectShow camera captured by ffmpeg, the Windows camera captured by ffmpeg and a sender
+  writing to both:
+  - uninstall: exit 0; both CLSIDs gone, no EyeX1 virtual camera device (the other `SWD\VCAMDEVAPI` device is
+    Phone Link's), the dshow list shows no EyeX1; `eyex1cam.dll` moved aside and scheduled, mf folder deleted.
+  - reinstall: exit 0; both CLSIDs back, one "EyeX1" and one "EyeX1 (Windows Virtual Camera)", the mf folder
+    readable by Users and ALL APPLICATION PACKAGES; ffmpeg captured both (Windows camera at 30.0 fps).
+- App: Start/Stop already drove both (`VirtualCamOutputs.close`), now covered by a test; the camera card names
+  WhatsApp and the Camera app when the Windows camera is installed. PyInstaller needs nothing new (ctypes only).
+
 ## Phase 4: one camera, real call
 
 - Per Phase 0.2: on Windows 11 either drop the DirectShow filter or give the two distinct roles, so apps

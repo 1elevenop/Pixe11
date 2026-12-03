@@ -29,19 +29,27 @@ try {
     $mfScript = Join-Path $PSScriptRoot 'install_mfcam.ps1'
     $win11 = [Environment]::OSVersion.Version.Build -ge 22000
 
+    Add-Type -Namespace EyeX1 -Name Native -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+public static extern bool MoveFileEx(string from, string to, int flags);
+'@
+    function Remove-AtReboot([string]$path) {
+        # [NullString]: PowerShell would pass $null as "" and MoveFileEx would fail
+        if ([EyeX1.Native]::MoveFileEx($path, [NullString]::Value, 4)) {   # MOVEFILE_DELAY_UNTIL_REBOOT
+            Write-Output "in use by an app, deleted at next reboot: $path"
+        } else {
+            Write-Output "WARNING: could not schedule $path for deletion (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+        }
+    }
+
     # A camera DLL an app still has open can't be deleted or overwritten, but it can be renamed: move it
     # aside and delete it at the next reboot.
     function Remove-LockedFile([string]$path) {
-        try { Remove-Item $path -Force; return }
+        try { [IO.File]::Delete($path) }
         catch {
             $old = "$path.$([DateTime]::Now.Ticks).old"
-            Move-Item $path $old -Force
-            Add-Type -Namespace EyeX1 -Name Native -MemberDefinition @'
-[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-public static extern bool MoveFileEx(string from, string to, int flags);
-'@ -ErrorAction SilentlyContinue
-            [void][EyeX1.Native]::MoveFileEx($old, $null, 4)  # MOVEFILE_DELAY_UNTIL_REBOOT
-            Write-Output "in use by an app: moved aside, deleted at next reboot: $old"
+            [IO.File]::Move($path, $old)
+            Remove-AtReboot $old
         }
     }
 
@@ -62,9 +70,14 @@ public static extern bool MoveFileEx(string from, string to, int flags);
             Remove-LockedFile $dll
         }
         Get-ChildItem $dir -Filter '*.old' -ErrorAction SilentlyContinue | ForEach-Object {
-            try { Remove-Item $_.FullName -Force } catch {}   # left by an earlier run; may still be loaded
+            $old = $_.FullName   # from an earlier run; inside catch, $_ is the error
+            try { [IO.File]::Delete($old) } catch { Remove-AtReboot $old }
         }
-        if ((Test-Path $dir) -and -not (Get-ChildItem $dir -Force)) { Remove-Item $dir -Force }
+        if (Test-Path $dir) {
+            if (Get-ChildItem $dir -Force -Exclude '*.old') { Write-Output "left in place (not ours?): $dir" }
+            elseif (Get-ChildItem $dir -Force) { Remove-AtReboot $dir }   # after the .old files above
+            else { Remove-Item $dir -Force }
+        }
         Write-Output 'EyeX1 cameras removed'
     }
     else {
