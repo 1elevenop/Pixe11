@@ -59,27 +59,3 @@ def chain(buf, w, h, lp): return lp.apply(merged.apply(buf, w, h), w, h)
 t("chain 1080p: colour + dreamy fx (CPU)", lambda: chain(f, W, H, fx))
 t("chain 720p: resize + colour + fx (CPU)", lambda: chain(nv12_zoom(f, W, H, (0, 0, W, H), (w7, h7)), w7, h7, fx7))
 t("vcam 720p: nv12->bgr24", lambda: av.VideoFrame.from_ndarray(f7, format="nv12").reformat(format="bgr24").to_ndarray())
-
-# GPU (gpu.py): needs a real OpenGL 3.3 context (not Qt's offscreen platform)
-os.environ.setdefault("QT_QPA_PLATFORM", "windows")
-from PySide6.QtGui import QGuiApplication
-from phonecam import gpu
-_app = QGuiApplication.instance() or QGuiApplication([])
-if not gpu.prepare():
-    print("GPU: not available, GPU section skipped")
-else:
-    g = gpu.GpuEffects()
-    mirrored = lambda: nv12_transform(f, W, H, True, False, 0)[0]
-    t("GPU fx only (dreamy, up+readback)", lambda: g.apply(fx, f, W, H))
-    t("GPU now: CPU colour only", lambda: merged.apply(f, W, H))
-    t("GPU now: CPU colour + GPU dreamy", lambda: g.apply(fx, merged.apply(f, W, H), W, H))
-    t("GPU now: mirror+colour+dreamy", lambda: g.apply(fx, merged.apply(mirrored(), W, H), W, H))
-    t("GPU now: mirror+colour+dreamy+BGR", lambda: av.VideoFrame.from_ndarray(
-        g.apply(fx, merged.apply(mirrored(), W, H), W, H), format="nv12").reformat(format="bgr24").to_ndarray())
-    if hasattr(g, "process"):  # step 4b: transform + colour table + effects in one GPU job
-        t("4b: colour only", lambda: g.process(f, W, H, tables=merged))
-        t("4b: colour + dreamy", lambda: g.process(f, W, H, tables=merged, proc=fx))
-        t("4b: mirror+colour+dreamy", lambda: g.process(f, W, H, mirror=True, tables=merged, proc=fx))
-        t("4b: rotate90+colour+dreamy", lambda: g.process(f, W, H, rotate=90, tables=merged, proc=fx))
-        t("4b: mirror+colour (no look)", lambda: g.process(f, W, H, mirror=True, tables=merged))
-    g.close()

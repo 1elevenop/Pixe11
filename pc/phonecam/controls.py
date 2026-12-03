@@ -80,7 +80,7 @@ class SliderRow(QWidget):
     def __init__(self, parent: QWidget | None = None, debounce_ms: int = DEBOUNCE_MS):
         super().__init__(parent)
         self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.label = set_props(mono(QLabel()), role="value")
+        self.label = mono(QLabel())
         self.label.setMinimumWidth(70)
         self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row = QHBoxLayout(self)
@@ -230,7 +230,7 @@ class ControlPanel(QWidget):
 
     def _build_camera(self, box: Card) -> None:
         form = _form(box)
-        form.addRow(set_props(QLabel("Phone camera"), role="section"))
+        form.addRow(set_props(QLabel("Phone camera"), role="secondary"))
         self.zoom = SliderRow()
         self.zoom.changed.connect(lambda r: self._send({"cmd": "zoom", "ratio": r}))
         form.addRow("Zoom", self.zoom)
@@ -278,7 +278,7 @@ class ControlPanel(QWidget):
 
     def _build_output(self, box: Card) -> None:
         form = _form(box)
-        form.addRow(set_props(QLabel("Output (every source)"), role="section"))
+        form.addRow(set_props(QLabel("Output (every source)"), role="secondary"))
         self.mirror_check = QCheckBox("Mirror")
         self.flip_check = QCheckBox("Flip")
         row = QHBoxLayout()
@@ -305,7 +305,7 @@ class ControlPanel(QWidget):
         return box
 
     def _build_looks(self, box: Card) -> None:
-        box.add(set_props(QLabel("Looks"), role="section"))
+        box.add(set_props(QLabel("Looks"), role="secondary"))
         track = set_props(QFrame(), role="segmented")
         grid = QGridLayout(track)
         grid.setContentsMargins(3, 3, 3, 3)
@@ -356,7 +356,7 @@ class ControlPanel(QWidget):
 
     def _build_lut(self, box: Card) -> None:
         form = _form(box)
-        form.addRow(set_props(QLabel("LUT (applied before the look)"), role="section"))
+        form.addRow(set_props(QLabel("LUT (applied before the look)"), role="secondary"))
         self.lut_name_label = QLabel()
         self.lut_name_label.setWordWrap(True)
         form.addRow(self.lut_name_label)
@@ -400,7 +400,7 @@ class ControlPanel(QWidget):
         form = _form(box)  # one form, so every slider lines up
         sections = list(dict.fromkeys(sl.section for sl in SLIDERS))
         for section in sections:
-            form.addRow(set_props(QLabel(section), role="section"))
+            form.addRow(set_props(QLabel(section), role="secondary"))
             banded = [sl for sl in SLIDERS if sl.section == section and sl.band]
             if banded:
                 self.pickers[section] = BandPicker(self, banded, form)
@@ -421,27 +421,20 @@ class ControlPanel(QWidget):
         return box
 
     def _build_preset_row(self) -> QWidget:
-        """Preset: [list], and under it Save as / Save / more (one row was wider than the panel)."""
         row = QWidget()
-        outer = QVBoxLayout(row)
-        outer.setContentsMargins(0, 0, 0, 0)
-        top = QHBoxLayout()
-        top.addWidget(QLabel("Preset"))
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(QLabel("Preset"))
         self.preset_combo = QComboBox()
         self.preset_combo.addItem("None", "")
         self.preset_combo.currentIndexChanged.connect(self._preset_index_changed)
-        top.addWidget(self.preset_combo, 1)
-        outer.addLayout(top)
-        lay = QHBoxLayout()
-        lay.addStretch(1)
-        outer.addLayout(lay)
+        lay.addWidget(self.preset_combo, 1)
         self.preset_save_as_button = QPushButton("Save as…")
         self.preset_save_as_button.clicked.connect(self.preset_save_as)
         self.preset_save_button = QPushButton("Save")
         self.preset_save_button.clicked.connect(self.preset_save)
         self.preset_menu_button = QToolButton()
-        self.preset_menu_button.setText("More")  # Rename, Delete, Export, Import
-        self.preset_menu_button.setToolTip("Rename, delete, export or import presets")
+        self.preset_menu_button.setText("⋯")
         self.preset_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.preset_menu_button)
         self.preset_actions: dict[str, QAction] = {}

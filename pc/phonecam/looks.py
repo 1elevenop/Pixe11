@@ -521,12 +521,7 @@ class LookProcessor:
             self._effects(out, w, h)
         return out
 
-    @property
-    def needs_luma(self) -> bool:
-        """frame_params reads the frame's Y (for the glow / halation maps)."""
-        return bool(self._glow or self._halation)
-
-    def frame_params(self, y: np.ndarray | None, w: int, h: int) -> FrameFx:
+    def frame_params(self, y: np.ndarray, w: int, h: int) -> FrameFx:
         """Everything the per-pixel step needs for this frame: the small (1/8 size) glow maps,
         the grain textures and this frame's random grain offsets. Used by the CPU path below and
         by the GPU path (gpu.py), so both draw exactly the same effect."""

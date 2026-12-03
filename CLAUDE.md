@@ -61,11 +61,6 @@ decode (d3d11va) -> nv12_transform (mirror/flip/rotate, + phone auto-rotate)
 
 Frames stay **NV12 end to end**; nothing converts to RGB per frame on the CPU.
 
-With a GPU, `gpu.GpuEffects.process` runs transform + colour table + effects as one upload and one readback
-(`Pipeline._gpu_chain`). With Zoom or the 720p cap, the transform and swscale resize stay on the CPU and the
-GPU does colour + effects. The transform and colour pass is byte-exact with the CPU; the effects are within ~3
-code values. Both paths must stay that way (`test_gpu.py`).
-
 **Colour is baked, not computed per frame.** `lut.Nv12Lut` bakes any `apply_rgb(rgb)` function into a
 table indexed by (U, V quantised to 6 bits, Y at 8 bits); `NV12Tables.apply` is two gathers, threaded in
 stripes.
