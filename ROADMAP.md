@@ -311,6 +311,12 @@ most refined results.
       no bitmap inside; colours snapped to black, white and #f7040d; editable `.afdesign` beside it).
       Rendered at full size it matches the raster original within 1 code value on average (0.13 % of pixels,
       anti-aliased edges, differ by more than 64). `make_mascot_assets.py` now builds every icon from the SVG
+    - ✅ Character turnaround sheet as a vector (2026-12-04): `art/mascot/turnaround.svg` (front, left, right,
+      back; raster original `turnaround.webp`, editable `.afdesign`), traced in Affinity at edge threshold
+      0.15 (817 shapes, 264 KB). It's a rendered image, so the vector is a flat-shaded version: the soft
+      highlights become a few bands and the diamond grill and sparkle lose their fine detail (mean difference
+      6 code values; 0.5 lost the shading, 0.05 added cracked facets without looking closer). Not used in the
+      apps yet
 15. ✅ Right-hand panel clipped its rows (reported 2026-12-04; also on master): the panel's width was fixed
     when the window was built, but Qt grows a combo box to its longest entry when first shown (the preset
     list holds long look names), so the Effects card needed 507 px in a 372 px panel and every row lost its
