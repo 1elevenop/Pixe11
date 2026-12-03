@@ -149,6 +149,14 @@ frame on the development PC. Picking a look the first time prepares its table in
 `uv run --with pillow python tools/looks_gallery.py OUT_DIR [IMAGE ...]` renders every look on test
 images (Windows wallpapers and a colour/skin chart by default) side by side with the original.
 
+## Effect presets
+
+The Effects card has a preset row: the 11 built-in film recipes plus your own. Picking one sets the
+sliders (zoom and pan stay as they are); a " •" after the name means the sliders have moved away from
+it. **Save as...** stores the current sliders under a name, **Save** updates the chosen preset, and the
+menu next to it renames, deletes, exports or imports a preset as a `.json` file. Your presets live in
+`%LOCALAPPDATA%\EyeX1\presets`, one file each.
+
 ## OBS
 
 Add **Video Capture Device** and choose **EyeX1**, and **Audio Input Capture** with **CABLE Output**.
