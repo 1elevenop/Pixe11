@@ -181,6 +181,7 @@ most refined results.
     - ❌ Phase 4: exactly one EyeX1 in every app, a real WhatsApp call; Windows 10 keeps DirectShow
       - ✅ Windows 11 installs only the Windows camera (`-DirectShow` keeps both); the app follows what is installed
       - ❌ The Windows camera serves one app at a time (a second client gets no frames; the real webcam and the
-        DirectShow camera serve several). Blocks dropping DirectShow until solved or accepted
+        DirectShow camera serve several). A Windows limit: Phone Link's virtual camera does the same.
+        Choose: one EyeX1 per app (one app at a time) or both cameras (two EyeX1 entries in DirectShow apps)
       - ❌ Per-app check (OBS, Discord, Edge/Brave, WhatsApp) and a real WhatsApp call
       - ❌ Native Zoom and Teams (not installed here), Windows 10 path

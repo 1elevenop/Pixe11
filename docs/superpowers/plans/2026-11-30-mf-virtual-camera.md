@@ -239,7 +239,8 @@ softcam is gone. If one doesn't, add a YUY2 or RGB32 type converted in the sourc
   - Not the shared buffer: a second source instance reuses the existing mapping.
   - Not the missing descriptor attributes: copying `MF_DEVICESTREAM_FRAMESERVER_SHARED` (and the other
     stream attributes) onto the stream descriptor changed nothing (tried, reverted).
-  - Open: whether Windows shares virtual cameras at all (test: two clients on Phone Link's virtual camera),
-    or a trace from inside Frame Server (`Environment` value on the FrameServer service, admin).
+  - **A Windows limit, not ours:** Phone Link's "Galaxy S25 Ultra (Windows Virtual Camera)", Microsoft's own
+    virtual camera, behaves the same: the first ffmpeg capture got 30 fps for 15 s, a second one 0 frames.
+    (Tested through DirectShow clients; two Media Foundation clients at once were not tried.)
 - Until that is settled, `-DirectShow` (both cameras, two EyeX1 entries in DirectShow apps) keeps several apps
   working at once.
