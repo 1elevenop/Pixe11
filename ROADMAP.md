@@ -2,6 +2,32 @@
 
 Living to-do list. Update the marks after every change: ✅ done · ❌ not done yet.
 
+## Open tasks (2026-12-04)
+
+Every ❌ below, grouped by what it needs. The details and measurements stay in the numbered sections.
+
+**A. Can be done now, on this PC (no extra hardware)**
+1. ❌ Merge PR #10 (reapplies #8, which #9 reverted): settings popup, usage timer, mascot logo, GPU chain, accent + neon UI
+2. ❌ Full PC test suite in one run on the merged code (~20 min; so far run in parts, all green)
+3. ❌ Android 12, 14 and 15 emulator stream tests: images and AVDs are installed (§2)
+4. ❌ Smoother effect and zoom changes: ease between old and new values instead of jumping (§4.6)
+5. ❌ Sources: videos and GIFs as well as still images (§4.5)
+6. ❌ Aspect ratio with letterboxing (§Effects C; low value: video apps crop to their own shape)
+
+**B. Needs the user's phones (Redmi Note 8 Pro, Galaxy S25 Ultra)**
+7. ❌ Re-measure decode on a real phone stream: d3d11va vs software (speed step 5)
+8. ❌ 1080p60 with a look, live from a phone (the bench says it fits: ~11.6 of 16.7 ms)
+9. ❌ Look at the phone's new usage timer (card 02), launcher and notification icons on a phone
+
+**C. Needs other hardware or software**
+10. ❌ Real phones: a Pixel, Android 9/10, 12 and 14/15 (§2)
+11. ❌ A real low-end phone without 1080p: the 720p fallback (ran on the Android 9 emulator) (§2)
+12. ❌ Native Zoom and Teams desktop apps, and the Windows 10 camera path (§4.13)
+
+**D. Parked**
+13. ❌ An own "EyeX1 Microphone" audio driver (§4.10): a kernel driver Windows loads only when signed (EV
+    certificate + Microsoft attestation); `pc/tools/rename_mic.ps1` already shows the mic under that name
+
 ## Done so far
 
 - ✅ Phone app (Android 9+, Kotlin): Camera2 + H.264/HEVC streaming, mic audio, pairing code with lockout, mDNS discovery
@@ -281,6 +307,16 @@ most refined results.
       with whole ears (`art/mascot/head-goggles-logo.webp`); every icon is rebuilt from it (the whole head
       on black; the Android launcher art sized so the ears stay inside a round mask; 16-32 px keep the
       face crop so X1X stays readable)
+    - ✅ Vector logo (2026-12-04): traced in Affinity into `art/mascot/head-goggles-logo.svg` (27 paths, 15 KB,
+      no bitmap inside; colours snapped to black, white and #f7040d; editable `.afdesign` beside it).
+      Rendered at full size it matches the raster original within 1 code value on average (0.13 % of pixels,
+      anti-aliased edges, differ by more than 64). `make_mascot_assets.py` now builds every icon from the SVG
+    - ✅ Character turnaround sheet as a vector (2026-12-04): `art/mascot/turnaround.svg` (front, left, right,
+      back; raster original `turnaround.webp`, editable `.afdesign`), traced in Affinity at edge threshold
+      0.15 (817 shapes, 264 KB). It's a rendered image, so the vector is a flat-shaded version: the soft
+      highlights become a few bands and the diamond grill and sparkle lose their fine detail (mean difference
+      6 code values; 0.5 lost the shading, 0.05 added cracked facets without looking closer). Not used in the
+      apps yet
 15. ✅ Right-hand panel clipped its rows (reported 2026-12-04; also on master): the panel's width was fixed
     when the window was built, but Qt grows a combo box to its longest entry when first shown (the preset
     list holds long look names), so the Effects card needed 507 px in a 372 px panel and every row lost its
