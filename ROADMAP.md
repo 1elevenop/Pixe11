@@ -36,11 +36,11 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
 - ❌ Release build: signed APK (keystore), versioning, install guide for sideloading
 - ❌ Battery-optimisation guide per brand (MIUI, One UI, ColorOS)
 
-### 3. Live effects panel for the virtual camera (PC card `08 Effects`) — in progress
+### 3. Live effects panel for the virtual camera (PC card `06 Effects`; `08` until 2026-12-03) — in progress
 Sliders that change the virtual camera's video in real time (not a photo editor). Order on the output:
 transform → one colour table (LUT → look colour → effects colour, `colour.py`) → the look's glow, grain etc.
 Colour sliders cost nothing extra per frame; spatial effects (blur, grain, lens…) are per-frame passes.
-- ✅ Engine `pc/phonecam/effects.py`, card 08 with sliders, values remembered, Reset all, double-click resets one
+- ✅ Engine `pc/phonecam/effects.py`, card 06 (was 08) with sliders, values remembered, Reset all, double-click resets one
 - ✅ Measured (1080p, this PC): effects add 3.2 ms/frame; LUT + look + effects 21.5 ms (budget 33 ms at 30 fps);
   a slider change shows after ~0.3 s (60 ms wait + ~0.25 s bake on a worker thread; latest change wins);
   with colour mix and grading in use the bake is ~0.45 s; it is still one table pass per frame
@@ -129,15 +129,15 @@ need overlays (light leaks, dust, borders); tone curve, HSL, colour grading and 
 most refined results.
 
 ### 4. Next round (requested 2026-11-29) ❌
-1. ❌ Hardware acceleration on/off: a toggle so the user decides whether EyeX1 uses the GPU (today automatic, or
+1. ✅ Hardware acceleration on/off (2026-12-03: "Hardware acceleration (GPU)" in card 02, remembered; off = the look effects run on the CPU from the next frame; greyed out when there is no OpenGL 3.3): a toggle so the user decides whether EyeX1 uses the GPU (was automatic, or
    `EYEX1_NO_GPU=1`)
-2. ❌ Merge the Output and Camera cards into one
-3. ❌ Merge the Looks and LUT cards into one
+2. ✅ Merge the Output and Camera cards into one (2026-12-03: card 04 "Camera & output", Output first since it works for every source; cards are now 01-06, so open/closed states start fresh for the merged cards)
+3. ✅ Merge the Looks and LUT cards into one (2026-12-03: card 05 "Looks & LUT")
 4. ✅ Effect presets (2026-12-03; user presets are JSON files in `%LOCALAPPDATA%\EyeX1\presets`): save the Effects card's slider settings as named presets in the app, apply them any time,
    and export/import them as files
 5. ❌ Sources: videos and GIFs as well as still images
 6. ❌ Smoother effect and zoom changes (ease between old and new values instead of jumping)
-7. ❌ Output quality: let the user lower the virtual camera's output to 720p (independent of the source size)
+7. ✅ Output quality: let the user lower the virtual camera's output to 720p (independent of the source size) (2026-12-03: card 02 Quality Source / 720p, remembered; the short side is scaled to 720 right after mirror/rotate, in the same swscale pass as Zoom, so the colour table and effects then run on the smaller frame; 1080p -> 1280x720, upright 720x1280; measured with `tools.bench_pipeline`, CPU path, Dreamy look: resize 1.8 ms, then colour + look effects + camera BGR 24.4 -> 12.7 ms per frame; checked live on the GPU: the camera gets 1280x720, six Source/720p switches with a look on, no GPU errors)
 8. ❌ Phone, card 02: switch off sending the phone's audio (camera only, less load on the phone)
 9. ❌ Phone, card 02: switch off sending the phone's camera (mic only, less load on the phone)
 10. ❌ Phone mic hard to find in Windows: it arrives as "CABLE Output (VB-Audio Virtual Cable)", not under an

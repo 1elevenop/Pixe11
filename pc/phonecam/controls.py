@@ -181,10 +181,8 @@ class ControlPanel(QWidget):
         layout.setContentsMargins(0, 8, 8, 8)
         layout.setSpacing(16)
         layout.addWidget(self._build_stream())
-        layout.addWidget(self._build_camera())
-        layout.addWidget(self._build_output())
-        layout.addWidget(self._build_looks())
-        layout.addWidget(self._build_lut())
+        layout.addWidget(self._build_camera_output())
+        layout.addWidget(self._build_looks_lut())
         layout.addWidget(self._build_effects())
         layout.addStretch(1)
         self.set_hello(None)
@@ -224,9 +222,15 @@ class ControlPanel(QWidget):
         form.addRow(self.mic_check)
         return box
 
-    def _build_camera(self) -> Card:
-        box = Card(4, "Camera")
+    def _build_camera_output(self) -> Card:
+        box = Card(4, "Camera & output")
+        self._build_output(box)
+        self._build_camera(box)
+        return box
+
+    def _build_camera(self, box: Card) -> None:
         form = _form(box)
+        form.addRow(set_props(QLabel("Phone camera"), role="secondary"))
         self.zoom = SliderRow()
         self.zoom.changed.connect(lambda r: self._send({"cmd": "zoom", "ratio": r}))
         form.addRow("Zoom", self.zoom)
@@ -271,11 +275,10 @@ class ControlPanel(QWidget):
         self.stab_check = QCheckBox("Stabilization")
         self.stab_check.toggled.connect(lambda on: self._send({"cmd": "stabilization", "on": on}))
         form.addRow(self.stab_check)
-        return box
 
-    def _build_output(self) -> Card:
-        box = Card(5, "Output")
+    def _build_output(self, box: Card) -> None:
         form = _form(box)
+        form.addRow(set_props(QLabel("Output (every source)"), role="secondary"))
         self.mirror_check = QCheckBox("Mirror")
         self.flip_check = QCheckBox("Flip")
         row = QHBoxLayout()
@@ -294,10 +297,15 @@ class ControlPanel(QWidget):
         self.mirror_check.toggled.connect(self._emit_transform)
         self.flip_check.toggled.connect(self._emit_transform)
         self.rotate_combo.currentIndexChanged.connect(self._emit_transform)
+
+    def _build_looks_lut(self) -> Card:
+        box = Card(5, "Looks & LUT")
+        self._build_looks(box)
+        self._build_lut(box)
         return box
 
-    def _build_looks(self) -> Card:
-        box = Card(6, "Looks")
+    def _build_looks(self, box: Card) -> None:
+        box.add(set_props(QLabel("Looks"), role="secondary"))
         track = set_props(QFrame(), role="segmented")
         grid = QGridLayout(track)
         grid.setContentsMargins(3, 3, 3, 3)
@@ -326,7 +334,6 @@ class ControlPanel(QWidget):
         form.addRow("Strength", self.look_strength)
         box.add(form)
         self.set_look("")
-        return box
 
     def set_look(self, key: str, status: str = "") -> None:
         """Show `key` (\"\" = none) as the selected look without emitting look_selected;
@@ -347,9 +354,9 @@ class ControlPanel(QWidget):
         """Set the look strength slider (clamped to 0..100) without emitting look_strength_changed."""
         self.look_strength.configure(0, 100, max(0, min(100, int(pct))), int, lambda v: f"{v} %")
 
-    def _build_lut(self) -> Card:
-        box = Card(7, "LUT")
+    def _build_lut(self, box: Card) -> None:
         form = _form(box)
+        form.addRow(set_props(QLabel("LUT (applied before the look)"), role="secondary"))
         self.lut_name_label = QLabel()
         self.lut_name_label.setWordWrap(True)
         form.addRow(self.lut_name_label)
@@ -366,7 +373,6 @@ class ControlPanel(QWidget):
         self.lut_strength.changed.connect(lambda v: self.lut_strength_changed.emit(int(v)))
         form.addRow("Strength", self.lut_strength)
         self.set_lut_name(None)
-        return box
 
     def set_lut_name(self, name: str | None) -> None:
         """Show the loaded LUT's name (None = no LUT: Clear and Strength disabled)."""
@@ -382,7 +388,7 @@ class ControlPanel(QWidget):
         self.lut_strength.configure(0, 100, max(0, min(100, int(pct))), int, lambda v: f"{v} %")
 
     def _build_effects(self) -> Card:
-        box = Card(8, "Effects")
+        box = Card(6, "Effects")
         hint = set_props(QLabel("Live on the virtual camera, on top of the LUT and the look's colours. "
                                 "Double-click a slider to reset it."),
                          role="hint")

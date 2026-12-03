@@ -156,8 +156,23 @@ def prepare() -> bool:
         return False
 
 
-def available() -> bool:
+_enabled = True  # the user's Hardware acceleration switch (set_enabled)
+
+
+def ready() -> bool:
+    """prepare() found a usable GPU (whatever the user's switch says)."""
     return _surface is not None
+
+
+def set_enabled(on: bool) -> None:
+    """The user's switch: off runs the look effects on the CPU from the next frame on."""
+    global _enabled
+    _enabled = bool(on)
+    log.info("GPU %s by the user", "on" if _enabled else "off")
+
+
+def available() -> bool:
+    return _surface is not None and _enabled
 
 
 def _format():

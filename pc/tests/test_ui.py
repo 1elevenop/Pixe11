@@ -614,20 +614,41 @@ def test_look_button_shows_the_ampersand(qapp):
 def test_cards_are_numbered_collapsible_and_remembered(qapp, settings):
     win, _ = make_window(settings)
     cards = win.cards()
-    assert [c.index for c in cards] == list(range(1, 9))
-    assert [c.title for c in cards] == ["Source", "Virtual camera", "Stream", "Camera", "Output", "Looks", "LUT", "Effects"]
+    assert [c.index for c in cards] == list(range(1, 7))
+    assert [c.title for c in cards] == ["Source", "Virtual camera", "Stream", "Camera & output", "Looks & LUT",
+                                        "Effects"]
+    assert cards[3].tab.text().startswith("04  Camera && output")  # displays as "Camera & output"
     assert all(c.is_expanded() for c in cards)  # default open
     cards[3].tab.click()
-    cards[6].tab.click()
-    assert settings.value("cards/camera", type=bool) is False
+    cards[4].tab.click()
+    assert settings.value("cards/camera_output", type=bool) is False
     win.close()
 
     win2, _ = make_window(settings)
     states = {c.key: c.is_expanded() for c in win2.cards()}
-    assert states["camera"] is False and states["lut"] is False
-    assert sum(states.values()) == 6
+    assert states["camera_output"] is False and states["looks_lut"] is False
+    assert sum(states.values()) == 4
     win2.cards()[3].tab.click()
-    assert settings.value("cards/camera", type=bool) is True
+    assert settings.value("cards/camera_output", type=bool) is True
+    win2.close()
+
+
+def test_output_quality_and_gpu_switch_are_remembered(qapp, settings):
+    from phonecam import gpu
+
+    win, _ = make_window(settings)
+    assert win.quality_seg.currentData() == 0 and win._pipeline._max_h is None  # default: the source size
+    win.quality_seg.setCurrentIndex(win.quality_seg.findData(720))
+    assert win._pipeline._max_h == 720 and settings.value("output/max_height", type=int) == 720
+    win.set_gpu_enabled(False)
+    assert not gpu.available() and settings.value("output/gpu", type=bool) is False
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.quality_seg.currentData() == 720 and win2._pipeline._max_h == 720
+    assert not gpu._enabled
+    win2.set_gpu_enabled(True)
+    assert gpu._enabled
     win2.close()
 
 

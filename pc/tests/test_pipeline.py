@@ -639,3 +639,24 @@ def test_vcam_switch_drives_both_cameras(tmp_path):
         assert wait_for(lambda: opener.frame_count() >= n_ds + 2 and mf.frames >= n_mf + 2, 3.0)
     finally:
         p.disconnect()
+
+
+def test_capped_size_keeps_the_aspect_and_even_sides():
+    from phonecam.pipeline import capped_size
+
+    assert capped_size(1920, 1080, 720) == (1280, 720)
+    assert capped_size(1080, 1920, 720) == (720, 1280)  # upright phone
+    assert capped_size(3840, 2160, 720) == (1280, 720)
+    assert capped_size(1280, 720, 720) == (1280, 720)  # already fits
+    assert capped_size(1920, 1080, None) == (1920, 1080)
+
+
+def test_nv12_zoom_scales_a_whole_frame_to_the_capped_size():
+    from phonecam.pipeline import nv12_zoom
+
+    w, h = 64, 36
+    buf = np.full((h * 3 // 2, w), 128, np.uint8)
+    buf[:h] = 200
+    out = nv12_zoom(buf, w, h, (0, 0, w, h), (32, 18))
+    assert out.shape == (27, 32)
+    assert abs(int(out[:18].mean()) - 200) <= 1 and abs(int(out[18:].mean()) - 128) <= 1

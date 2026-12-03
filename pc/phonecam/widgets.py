@@ -54,7 +54,7 @@ class Card(QWidget):
     @property
     def key(self) -> str:
         """Stable settings key, e.g. `virtual_camera`."""
-        return "_".join(self.title.lower().split())
+        return "_".join(self.title.lower().replace("&", " ").split())
 
     def is_expanded(self) -> bool:
         return self._expanded
@@ -82,7 +82,8 @@ class Card(QWidget):
         self.frame.setVisible(self._expanded)
 
     def _update_tab(self) -> None:
-        self.tab.setText(f"{self.index:02d}  {self.title}  {'−' if self._expanded else '+'}")
+        title = self.title.replace("&", "&&")  # a single & would be a shortcut marker
+        self.tab.setText(f"{self.index:02d}  {title}  {'−' if self._expanded else '+'}")
         self.tab.setToolTip("Collapse" if self._expanded else "Expand")
         set_props(self.tab, expanded=self._expanded)
 

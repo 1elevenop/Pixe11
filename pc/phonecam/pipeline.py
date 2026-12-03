@@ -48,15 +48,30 @@ def _noop(*_args) -> None:
     pass
 
 
-def nv12_zoom(buf: np.ndarray, w: int, h: int, crop: tuple[int, int, int, int]) -> np.ndarray:
-    """Cut the (x, y, cw, ch) region out of an NV12 frame and scale it back to w x h (swscale bilinear),
-    so the virtual camera keeps its size."""
+def nv12_zoom(buf: np.ndarray, w: int, h: int, crop: tuple[int, int, int, int],
+              out: tuple[int, int] | None = None) -> np.ndarray:
+    """Cut the (x, y, cw, ch) region out of an NV12 frame and scale it to `out` (default w x h, so the
+    virtual camera keeps its size) with swscale bilinear."""
     x, y, cw, ch = crop
-    region = np.empty((ch * 3 // 2, cw), np.uint8)
-    region[:ch] = buf[y:y + ch, x:x + cw]
-    region[ch:] = buf[h + y // 2:h + (y + ch) // 2, x:x + cw]
+    ow, oh = out or (w, h)
+    if (x, y, cw, ch) == (0, 0, w, h):
+        region = buf
+    else:
+        region = np.empty((ch * 3 // 2, cw), np.uint8)
+        region[:ch] = buf[y:y + ch, x:x + cw]
+        region[ch:] = buf[h + y // 2:h + (y + ch) // 2, x:x + cw]
     frame = av.VideoFrame.from_ndarray(region, format="nv12")
-    return frame.reformat(width=w, height=h, format="nv12", interpolation="BILINEAR").to_ndarray()
+    return frame.reformat(width=ow, height=oh, format="nv12", interpolation="BILINEAR").to_ndarray()
+
+
+def capped_size(w: int, h: int, max_h: int | None) -> tuple[int, int]:
+    """w x h scaled down (aspect kept, even sides) so the short side is at most `max_h`
+    (720 = 1280x720, or 720x1280 upright); unchanged when it already fits or `max_h` is None."""
+    short = min(w, h)
+    if not max_h or short <= max_h:
+        return w, h
+    s = max_h / short
+    return max(2, round(w * s / 2) * 2), max(2, round(h * s / 2) * 2)
 
 
 def unzoom(x: float, y: float, crop: tuple[int, int, int, int] | None, w: int, h: int) -> tuple[float, float]:
@@ -98,6 +113,7 @@ class Pipeline:
         self._gpu_used = False  # the last frame's look effects ran on the GPU
         self._zoom = (0.0, 0.0, 0.0)  # Effects card Zoom, Pan X, Pan Y (-100..100 / 0..100)
         self.output_size: tuple[int, int] | None = None  # (w, h) of the last output frame
+        self._max_h: int | None = None  # output quality cap (set_output_max)
 
         self.on_preview: Callable[[np.ndarray], None] = _noop
         self.on_stats: Callable[[dict], None] = _noop
@@ -212,6 +228,10 @@ class Pipeline:
     def set_auto_rotate(self, on: bool) -> None:
         """On: the phone's STATUS rotation is added to the manual rotation (see effective_transform)."""
         self._auto_rotate = bool(on)
+
+    def set_output_max(self, max_h: int | None) -> None:
+        """Cap the output's short side (720 = 720p) whatever the source size; None = the source size."""
+        self._max_h = int(max_h) if max_h else None
 
     def set_zoom(self, zoom: float, pan_x: float, pan_y: float) -> None:
         """Effects card Zoom (0..100 = 1x..3x) and Pan X / Pan Y (-100..100)."""
@@ -412,10 +432,12 @@ class Pipeline:
         mirror, flip, rotate = self.effective_transform()
         buf, w, h = nv12_transform(frame.to_ndarray(), frame.width, frame.height, mirror, flip, rotate)
         changed = bool(mirror or flip or rotate)
-        self.output_size = (w, h)
         crop = self.zoom_crop(w, h)
-        if crop is not None:  # after mirror/rotate, so pan moves the way the picture looks
-            buf, changed = nv12_zoom(buf, w, h, crop), True
+        out = capped_size(w, h, self._max_h)
+        if crop is not None or out != (w, h):  # after mirror/rotate, so pan moves the way the picture looks
+            buf, changed = nv12_zoom(buf, w, h, crop or (0, 0, w, h), out), True
+            w, h = out
+        self.output_size = (w, h)
         colour = self._colour
         owned = False
         if colour is not None and not (w % 2 or h % 2):
