@@ -148,7 +148,7 @@ most refined results.
     and a Dark/Light theme switch
 12. ❌ Usage timer: a small timer starts when the camera, the mic or both are in use, so the user sees how
     long; log the last 100 durations. PC: in the bottom-right settings; phone: in card 02
-13. ❌ EyeX1 in WhatsApp and the Windows Camera app (requested 2026-11-30): they list only Media Foundation
+13. ✅ EyeX1 in WhatsApp and the Windows Camera app (requested 2026-11-30): they list only Media Foundation
     cameras, and EyeX1 is a DirectShow filter. Add a Media Foundation virtual camera (`MFCreateVirtualCamera`,
     Windows 11). Plan: `docs/superpowers/plans/2026-11-30-mf-virtual-camera.md`. Until then, WhatsApp Web in
     Chrome/Edge sees EyeX1
@@ -178,10 +178,11 @@ most refined results.
       UAC prompt; Start/Stop drives both. A full uninstall/reinstall with both cameras in use leaves no stale
       camera; a DLL still loaded by an app (Brave and NVIDIA Broadcast load it just by listing cameras) is moved
       aside and deleted at reboot
-    - ❌ Phase 4: exactly one EyeX1 in every app, a real WhatsApp call; Windows 10 keeps DirectShow
-      - ✅ Windows 11 installs only the Windows camera (`-DirectShow` keeps both); the app follows what is installed
-      - ❌ The Windows camera serves one app at a time (a second client gets no frames; the real webcam and the
-        DirectShow camera serve several). A Windows limit: Phone Link's virtual camera does the same.
-        Choose: one EyeX1 per app (one app at a time) or both cameras (two EyeX1 entries in DirectShow apps)
-      - ❌ Per-app check (OBS, Discord, Edge/Brave, WhatsApp) and a real WhatsApp call
-      - ❌ Native Zoom and Teams (not installed here), Windows 10 path
+    - ✅ Phase 4 (2026-12-03): Windows lets only one app at a time use a virtual camera (a second client gets
+      no frames; Phone Link's virtual camera does the same), while the DirectShow camera serves several. So on
+      Windows 11 both cameras are installed by default (DirectShow apps list "EyeX1" and "EyeX1 (Windows
+      Virtual Camera)"); `-WindowsCameraOnly` gives one EyeX1, one app at a time. The app sends to whichever
+      are installed. Checked by the user: OBS, Discord, Edge/Brave and WhatsApp show live video, and a real
+      WhatsApp video call to the phone showed EyeX1 on the far end; with the Camera app on the Windows camera,
+      two DirectShow captures ran at the same time
+      - ❌ Native Zoom and Teams (not installed here), the Windows 10 path

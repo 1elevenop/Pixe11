@@ -242,5 +242,11 @@ softcam is gone. If one doesn't, add a YUY2 or RGB32 type converted in the sourc
   - **A Windows limit, not ours:** Phone Link's "Galaxy S25 Ultra (Windows Virtual Camera)", Microsoft's own
     virtual camera, behaves the same: the first ffmpeg capture got 30 fps for 15 s, a second one 0 frames.
     (Tested through DirectShow clients; two Media Foundation clients at once were not tried.)
-- Until that is settled, `-DirectShow` (both cameras, two EyeX1 entries in DirectShow apps) keeps several apps
-  working at once.
+- Decision (user, 2026-12-03): **both cameras by default on Windows 11** (`3ca1751`), so several apps can use
+  EyeX1 at once; DirectShow apps list it twice. `-WindowsCameraOnly` installs the Windows camera alone.
+- With both installed: the Camera app on the Windows camera (30.0 fps) and two ffmpeg captures on DirectShow
+  "EyeX1" ran at the same time.
+- Checked by the user after restarting each app: OBS, Discord and Edge/Brave on "EyeX1", WhatsApp on "EyeX1
+  (Windows Virtual Camera)" all show live video, and a real WhatsApp video call to the phone showed EyeX1 on
+  the far end.
+- Not covered: native Zoom and Teams (not installed on this PC), Windows 10.
