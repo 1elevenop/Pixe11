@@ -1,7 +1,8 @@
 """Epoch building blocks: a card with an index tab, and a segmented control."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -13,9 +14,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .theme import MOTION, SPACE, set_props
+from .theme import MOTION, SPACE, glow, set_props, tinted_icon
 
 QWIDGETSIZE_MAX = 16777215
+
+
+# card key -> neon section icon (assets/icons, drawn in Affinity, tinted with the accent)
+CARD_ICONS = {"source": "source", "virtual_camera": "vcam", "stream": "stream",
+              "camera_output": "output", "looks_lut": "looks", "effects": "effects"}
 
 
 class Card(QWidget):
@@ -39,6 +45,8 @@ class Card(QWidget):
         tab_row.setContentsMargins(SPACE["xxl"], 0, 0, 0)
         tab_row.addWidget(self.tab)
         tab_row.addStretch(1)
+        self.refresh_icon()
+        glow(self.tab, radius=20, strength=210)
         outer.addLayout(tab_row)
         self.frame = set_props(QFrame(), role="card")
         outer.addWidget(self.frame)
@@ -55,6 +63,15 @@ class Card(QWidget):
     def key(self) -> str:
         """Stable settings key, e.g. `virtual_camera`."""
         return "_".join(self.title.lower().replace("&", " ").split())
+
+    def refresh_icon(self) -> None:
+        """The card's section icon in the current accent (call again after the accent changes)."""
+        name = CARD_ICONS.get(self.key)
+        if name:
+            pix = tinted_icon(name, size=16)
+            if not pix.isNull():
+                self.tab.setIcon(QIcon(pix))
+                self.tab.setIconSize(QSize(16, 16))
 
     def is_expanded(self) -> bool:
         return self._expanded

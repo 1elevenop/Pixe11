@@ -1,8 +1,10 @@
-"""The look's per-pixel optical effects on the GPU (OpenGL 3.3 through PySide6, no new dependency).
+"""The output chain on the GPU (OpenGL 3.3 through PySide6, no new dependency).
 
-On the CPU (looks.LookProcessor) the glow blend, sharpening, vignette, grain and chroma push cost
-~11-15 ms per 1080p frame. Here the frame's two NV12 planes are uploaded, both passes run as
-fragment shaders and the planes are read back: ~2-3 ms, most of it the upload and readback.
+`GpuEffects.process` uploads the frame's two NV12 planes once, runs pass A (mirror/flip/rotate and
+the baked colour table: lookups only, byte-exact with the CPU) and the look's optical effects (glow
+blend, clarity, sharpening, vignette, grain, chroma push and aberration) as fragment shaders, and
+reads the result back once: ~1.3 ms for colour alone, ~3.7 ms with a look at 1080p (the CPU takes
+~9-15 ms). `apply` is the effects alone, for frames the CPU has already transformed and zoomed.
 
 The CPU still prepares each frame's small inputs with LookProcessor.frame_params (1/8-size glow
 maps, grain textures, random offsets), so both paths draw the same effect; the shaders reproduce
@@ -115,6 +117,56 @@ void main() {
 }
 """
 
+# Pass A (step 4b): mirror/flip/rotate + the baked colour table (lut.NV12Tables), exactly as
+# transform.nv12_transform followed by NV12Tables.apply: pure index maths and table lookups, so the
+# result is the same bytes as the CPU. The tables are 64*64*256 entries laid out 1024x1024.
+_PASS_A_COMMON = """
+uniform ivec2 srcSize;   // the source luma size (before rotation)
+uniform int mirror, flip, rot, useTable;
+uniform sampler2D yTex, uvTex, lumaTab, chromaTab;
+float px(float v) { return floor(v * 255.0 + 0.5); }
+ivec2 srcAt(ivec2 p, ivec2 s) {  // output pixel -> source pixel of a plane of source size s
+    ivec2 c = p;
+    if (rot == 90) c = ivec2(p.y, s.y - 1 - p.x);
+    else if (rot == 180) c = ivec2(s.x - 1 - p.x, s.y - 1 - p.y);
+    else if (rot == 270) c = ivec2(s.x - 1 - p.y, p.x);
+    if (flip == 1) c.y = s.y - 1 - c.y;
+    if (mirror == 1) c.x = s.x - 1 - c.x;
+    return c;
+}
+int lumaAt(ivec2 p) { return int(px(texelFetch(yTex, srcAt(p, srcSize), 0).r)); }
+ivec2 pairAt(ivec2 q) {  // the U, V pair of output chroma sample q
+    vec2 c = texelFetch(uvTex, srcAt(q, srcSize / 2), 0).rg;
+    return ivec2(int(px(c.x)), int(px(c.y)));
+}
+ivec2 tabAt(ivec2 uv, int y) {
+    int idx = ((((uv.x >> %(shift)d) << %(bits)d) | (uv.y >> %(shift)d)) << 8) | y;
+    return ivec2(idx & 1023, idx >> 10);
+}
+"""
+_PASS_A_LUMA = "#version 330 core\n" + _PASS_A_COMMON + """
+out vec4 o;
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    int y = lumaAt(p);
+    float v = useTable == 1 ? texelFetch(lumaTab, tabAt(pairAt(p / 2), y), 0).r : float(y) / 255.0;
+    o = vec4(v, 0.0, 0.0, 1.0);
+}
+"""
+_PASS_A_CHROMA = "#version 330 core\n" + _PASS_A_COMMON + """
+out vec4 o;
+void main() {
+    ivec2 q = ivec2(gl_FragCoord.xy);
+    ivec2 uv = pairAt(q);
+    if (useTable == 1) {
+        int y = (lumaAt(ivec2(2 * q.x, 2 * q.y)) + lumaAt(ivec2(2 * q.x, 2 * q.y + 1))) >> 1;  // as NV12Tables
+        o = vec4(texelFetch(chromaTab, tabAt(uv, y), 0).rg, 0.0, 1.0);
+    } else {
+        o = vec4(vec2(uv) / 255.0, 0.0, 1.0);
+    }
+}
+"""
+
 _surface = None
 _GL = None  # PySide6.QtOpenGL, imported by prepare() so a build without it fails there, quietly
 
@@ -204,7 +256,10 @@ class GpuEffects:
         self.f = self._ctx.functions()
         self.renderer = f"{self.f.glGetString(GL_RENDERER)} ({self.f.glGetString(GL_VERSION)})"
         self._programs = {}
-        for name, src in (("luma", _LUMA), ("chroma", _CHROMA)):
+        from .lut import _CB, _CSHIFT  # the table's chroma quantisation, shared with the CPU path
+        consts = {"shift": _CSHIFT, "bits": _CB}
+        for name, src in (("luma", _LUMA), ("chroma", _CHROMA),
+                          ("a_luma", _PASS_A_LUMA % consts), ("a_chroma", _PASS_A_CHROMA % consts)):
             prog = QOpenGLShaderProgram()
             if not (prog.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Vertex, _VERTEX)
                     and prog.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Fragment, src) and prog.link()):
@@ -214,6 +269,7 @@ class GpuEffects:
         self._vao.create()
         self._tex: dict[str, tuple[int, tuple]] = {}  # name -> (id, (w, h, internal format))
         self._uploaded: dict[str, int] = {}  # name -> id() of the static array last uploaded
+        self._tables = None  # the NV12Tables now in the lumaTab/chromaTab textures (compared with `is`)
         self._fbo = self._gen(self.f.glGenFramebuffers)
         self.f.glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
         self.f.glPixelStorei(GL_PACK_ALIGNMENT, 1)
@@ -273,7 +329,8 @@ class GpuEffects:
         self.f.glBindTexture(GL_TEXTURE_2D, self._tex[tex][0])
         self.f.glUniform1i(prog.uniformLocation(uniform), unit)
 
-    def _draw(self, prog, target: str, w: int, h: int, fmt: int, out: np.ndarray) -> None:
+    def _draw(self, prog, target: str, w: int, h: int, fmt: int, out: np.ndarray | None) -> None:
+        """Draw `prog` into texture `target`; read it back into `out` unless that is None."""
         f = self.f
         f.glBindFramebuffer(GL_FRAMEBUFFER, self._fbo)
         f.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, self._tex[target][0], 0)
@@ -282,27 +339,101 @@ class GpuEffects:
         f.glViewport(0, 0, w, h)
         self._vao.bind()
         f.glDrawArrays(GL_TRIANGLES, 0, 3)
-        f.glReadPixels(0, 0, w, h, fmt, GL_UNSIGNED_BYTE, out)
+        if out is not None:
+            f.glReadPixels(0, 0, w, h, fmt, GL_UNSIGNED_BYTE, out)
         self._vao.release()
+        f.glBindFramebuffer(GL_FRAMEBUFFER, 0)
+
+    def _read(self, target: str, w: int, h: int, fmt: int, out: np.ndarray) -> None:
+        """Read texture `target` (already drawn) back into `out`."""
+        f = self.f
+        f.glBindFramebuffer(GL_FRAMEBUFFER, self._fbo)
+        f.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, self._tex[target][0], 0)
+        f.glReadPixels(0, 0, w, h, fmt, GL_UNSIGNED_BYTE, out)
         f.glBindFramebuffer(GL_FRAMEBUFFER, 0)
 
     # -- the effects ----------------------------------------------------------------------
 
     def apply(self, proc, frame: np.ndarray, w: int, h: int) -> np.ndarray:
         """`proc`'s optical effects (looks.LookProcessor) on an NV12 frame; returns a new buffer."""
+        return self.process(frame, w, h, proc=proc)[0]
+
+    def process(self, frame: np.ndarray, w: int, h: int, mirror: bool = False, flip: bool = False,
+                rotate: int = 0, tables=None, proc=None) -> tuple[np.ndarray, int, int]:
+        """The output chain on the GPU, one upload and one readback: mirror/flip/rotate (as
+        transform.nv12_transform), the colour table `tables` (lut.NV12Tables, as its apply) and
+        `proc`'s optical effects (looks.LookProcessor). Returns (new NV12 buffer, width, height)."""
         if w % 2 or h % 2 or frame.shape != (h * 3 // 2, w) or frame.dtype != np.uint8:
             raise ValueError(f"expected a uint8 NV12 buffer of shape {(h * 3 // 2, w)}, got {frame.shape}")
+        if rotate not in (0, 90, 180, 270):
+            raise ValueError(f"rotate must be 0, 90, 180 or 270, got {rotate}")
         if not self._ctx.makeCurrent(_surface):
             raise GpuError("could not make the OpenGL context current")
         frame = np.ascontiguousarray(frame)
-        y, uv = frame[:h], frame[h:]
-        with proc._lock:  # same as the CPU path: one frame at a time per processor
-            fx = proc.frame_params(y, w, h)
+        ow, oh = (h, w) if rotate % 180 else (w, h)
+        out = np.empty((oh * 3 // 2, ow), np.uint8)
+        effects = proc is not None and proc.has_effects
+        self._texture("y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, frame[:h], linear=True)
+        self._texture("uv", w // 2, h // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, frame[h:])
+        in_y, in_uv = "y", "uv"
+        if mirror or flip or rotate or tables is not None:
+            self._pass_a(w, h, ow, oh, bool(mirror), bool(flip), rotate, tables)
+            in_y, in_uv = "a_y", "a_uv"
+            if not effects:
+                self._read("a_y", ow, oh, GL_RED, out[:oh])
+                self._read("a_uv", ow // 2, oh // 2, GL_RG, out[oh:])
+        elif not effects:
+            out[...] = frame
+            return out, ow, oh
+        if effects:
+            y = None
+            if proc.needs_luma:  # the glow maps are made on the CPU from the Y after colour
+                if in_y == "y":
+                    y = frame[:h]
+                else:
+                    self._read("a_y", ow, oh, GL_RED, out[:oh])
+                    y = out[:oh]
+            with proc._lock:  # same as the CPU path: one frame at a time per processor
+                fx = proc.frame_params(y, ow, oh)
+            self._effects(fx, in_y, in_uv, ow, oh, out)
+        self._check("process")
+        return out, ow, oh
+
+    def _pass_a(self, w: int, h: int, ow: int, oh: int, mirror: bool, flip: bool, rotate: int, tables) -> None:
+        """Transform + colour table into the textures a_y / a_uv (no readback)."""
+        f = self.f
+        if tables is not None and tables is not self._tables:  # a new bake: upload once
+            self._texture("lumaTab", 1024, 1024, GL_R8, GL_RED, GL_UNSIGNED_BYTE,
+                          np.ascontiguousarray(tables.luma).reshape(1024, 1024))
+            self._texture("chromaTab", 1024, 1024, GL_RG8, GL_RG, GL_UNSIGNED_BYTE,
+                          np.ascontiguousarray(tables.chroma).view(np.uint8).reshape(1024, 1024, 2))
+            self._tables = tables  # held, so a new table can't reuse its id() unnoticed
+        self._texture("a_y", ow, oh, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None, linear=True)
+        self._texture("a_uv", ow // 2, oh // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
+        for name, target, tw, th in (("a_luma", "a_y", ow, oh), ("a_chroma", "a_uv", ow // 2, oh // 2)):
+            prog = self._programs[name]
+            prog.bind()
+            self._bind(prog, 0, "yTex", "y")
+            self._bind(prog, 1, "uvTex", "uv")
+            if tables is not None:
+                self._bind(prog, 2, "lumaTab", "lumaTab")
+                self._bind(prog, 3, "chromaTab", "chromaTab")
+            f.glUniform2i(prog.uniformLocation("srcSize"), w, h)
+            f.glUniform1i(prog.uniformLocation("mirror"), int(mirror))
+            f.glUniform1i(prog.uniformLocation("flip"), int(flip))
+            f.glUniform1i(prog.uniformLocation("rot"), rotate)
+            f.glUniform1i(prog.uniformLocation("useTable"), int(tables is not None))
+            self._draw(prog, target, tw, th, 0, None)
+            prog.release()
+
+    def _effects(self, fx, in_y: str, in_uv: str, w: int, h: int, out: np.ndarray) -> None:
+        """The look's optical effects (two passes) from textures in_y / in_uv, read back into `out`."""
         cw, ch = w // 2, h // 2
-        out = np.empty_like(frame)
-        mips = fx.sharpen_k > 0 or fx.clarity_k != 0
-        self._texture("y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, y, linear=True, mipmaps=mips)
-        self._texture("uv", cw, ch, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, uv)
+        f = self.f
+        if fx.sharpen_k > 0 or fx.clarity_k != 0:  # blurred Y from the mipmap levels
+            f.glBindTexture(GL_TEXTURE_2D, self._tex[in_y][0])
+            f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST)
+            f.glGenerateMipmap(GL_TEXTURE_2D)
         self._texture("out_y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None)
         self._texture("out_uv", cw, ch, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
         for name, m in (("glow", fx.glow_y), ("pu", fx.push_u), ("pv", fx.push_v)):
@@ -315,11 +446,10 @@ class GpuEffects:
         if fx.chroma_noise is not None:
             self._static("cnoise", fx.chroma_noise)
         ox, oy, cx, cy = fx.offsets
-        f = self.f
 
         prog = self._programs["luma"]
         prog.bind()
-        self._bind(prog, 0, "yTex", "y")
+        self._bind(prog, 0, "yTex", in_y)
         f.glUniform1i(prog.uniformLocation("useGlow"), int(fx.glow_y is not None))
         f.glUniform1i(prog.uniformLocation("useNoise"), int(fx.noise is not None))
         if fx.glow_y is not None:
@@ -337,7 +467,7 @@ class GpuEffects:
 
         prog = self._programs["chroma"]
         prog.bind()
-        self._bind(prog, 0, "uvTex", "uv")
+        self._bind(prog, 0, "uvTex", in_uv)
         flags = {"usePu": fx.push_u is not None, "usePv": fx.push_v is not None, "useCn": fx.chroma_noise is not None}
         for k, on in flags.items():
             f.glUniform1i(prog.uniformLocation(k), int(on))
@@ -353,8 +483,6 @@ class GpuEffects:
         f.glUniform2i(prog.uniformLocation("offV"), (cx + 31) % 64, (cy + 17) % 64)
         self._draw(prog, "out_uv", cw, ch, GL_RG, out[h:])
         prog.release()
-        self._check("apply")
-        return out
 
     def close(self) -> None:
         """Free the GL objects with the context current, then release it (from the owning thread)."""

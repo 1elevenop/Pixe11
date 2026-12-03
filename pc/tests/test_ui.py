@@ -1132,3 +1132,48 @@ def test_export_suggests_a_clean_file_name(qapp, settings, monkeypatch):
     win.controls.preset_export.emit()
     assert got == ["Warm_ v2_"]
     win.close()
+
+
+def test_theme_and_accent_apply_live_and_are_remembered(qapp, settings):
+    from phonecam import theme
+
+    win, _ = make_window(settings)
+    win.set_theme("light", "#3d7bff")
+    assert theme.current_mode() == "light" and theme.COLORS["accent"] == "#3d7bff"
+    assert "#3d7bff" in qapp.styleSheet()
+    assert settings.value("ui/theme") == "light" and settings.value("ui/accent") == "#3d7bff"
+    win.settings_panel.accent_changed.emit("#ec4899")  # a swatch click
+    assert settings.value("ui/accent") == "#ec4899" and settings.value("ui/theme") == "light"
+    win.close()
+    theme.set_theme("dark", None)
+    win2, _ = make_window(settings)  # restored at start
+    assert theme.current_mode() == "light" and theme.COLORS["accent"] == "#ec4899"
+    win2.show_settings()
+    assert win2.settings_panel.isVisible() and win2.settings_panel.theme_seg.currentData() == "light"
+    win2.settings_panel.hide()
+    win2.close()
+
+
+def test_usage_timer_follows_stats_and_is_logged(qapp, settings):
+    win, _ = make_window(settings)
+    clock = [1000.0]
+    win.usage._clock = lambda: clock[0]
+    assert win.usage_label.text() == "Not in use"
+    win._connected = True
+    win._on_stats({"fps": 30, "camera_active": True, "mic_active": False})
+    clock[0] += 65
+    win._on_stats({"fps": 30, "camera_active": True, "mic_active": True})
+    assert win.usage_label.text() == "Camera + mic 1:05"
+    clock[0] += 10
+    win._disconnect()
+    assert win.usage_label.text() == "Not in use"
+    assert len(win.usage.history) == 1 and win.usage.history[0].kind == "Camera + mic"
+    win.show_settings()
+    assert win.settings_panel.history_list.count() == 1
+    win.settings_panel.hide()
+    win.close()
+    win2, _ = make_window(settings)
+    assert len(win2.usage.history) == 1 and win2.usage.history[0].seconds == 75
+    win2.settings_panel.clear_history.emit()
+    assert win2.usage.history == [] and settings.value("usage/history") == "[]"
+    win2.close()
