@@ -564,3 +564,78 @@ def test_effects_change_what_the_virtual_camera_receives(tmp_path):
         assert abs(opener.cams[0].frames[-1][:240].mean() - before) < 2
     finally:
         p.disconnect()
+
+
+# -- colour standard: the pipeline's NV12 is BT.709 limited range (lut.py) ---
+
+RED = (200, 40, 90)
+
+
+def test_image_source_converts_rgb_to_bt709(tmp_path):
+    from phonecam import lut
+    from phonecam.sources import ImageSource
+
+    path = tmp_path / "red.png"
+    write_png(path, np.full((64, 64, 3), RED, np.uint8))
+    src = ImageSource(str(path))
+    src.open()
+    nv12 = src.read().to_ndarray()
+    want = lut.rgb_to_yuv(np.array(RED, np.float32) / 255)
+    got = np.array([nv12[0, 0], nv12[64, 0], nv12[64, 1]], np.float32)
+    assert np.abs(got - want).max() <= 1.5, (got, want)
+
+
+def test_preview_decodes_bt709(tmp_path):
+    from phonecam import lut
+    from phonecam.sources import ImageSource
+
+    path = tmp_path / "red.png"
+    write_png(path, np.full((64, 64, 3), RED, np.uint8))
+    opener = Opener()
+    p = Pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    p.set_transform(True, False, 0)  # untagged NV12 buffer, like every phone frame
+    previews = []
+    p.on_preview = previews.append
+    try:
+        p.start_source(ImageSource(str(path)))
+        assert wait_for(lambda: previews and opener.frame_count() >= 1, 3.0)
+    finally:
+        p.disconnect()
+    nv12 = opener.cams[0].frames[0]
+    want = lut.yuv_to_rgb(nv12[32, 32], nv12[64 + 16, 32], nv12[64 + 16, 33]) * 255
+    got = previews[0][32, 32].astype(np.float32)
+    assert np.abs(got - want).max() <= 4, (got, want)  # swscale rounds less exactly than lut
+
+
+def test_vcam_switch_drives_both_cameras(tmp_path):
+    from phonecam.sources import ImageSource
+    from phonecam.vcam import VirtualCamOutputs
+
+    class FakeMF:  # stands in for MFOutput
+        device = "EyeX1 (Windows camera)"
+
+        def __init__(self):
+            self.frames = self.closed = 0
+
+        def send(self, frame, w, h, fps):
+            self.frames += 1
+
+        def close(self):
+            self.closed += 1
+
+    path = tmp_path / "card.png"
+    write_png(path, np.full((360, 640, 3), 128, np.uint8))
+    opener, mf = Opener(), FakeMF()
+    p = Pipeline(vcam=VirtualCamOutputs([VirtualCamOutput(opener=opener), mf]), audio=FakeAudio())
+    try:
+        p.start_source(ImageSource(str(path)))
+        assert wait_for(lambda: opener.frame_count() >= 2 and mf.frames >= 2, 3.0)
+        p.set_vcam_enabled(False)
+        assert mf.closed >= 1
+        n_ds, n_mf = opener.frame_count(), mf.frames
+        time.sleep(0.3)
+        assert opener.frame_count() <= n_ds + 1 and mf.frames <= n_mf + 1
+        p.set_vcam_enabled(True)
+        assert wait_for(lambda: opener.frame_count() >= n_ds + 2 and mf.frames >= n_mf + 2, 3.0)
+    finally:
+        p.disconnect()

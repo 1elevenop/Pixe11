@@ -177,3 +177,33 @@ def test_real_eyex1_camera_shows_frames_upright_in_colour():
         stop.set()
         t.join()
         out.close()
+
+
+def test_eyex1_camera_sends_bgr_decoded_as_bt709(monkeypatch):
+    import ctypes
+
+    from phonecam import lut, vcam
+
+    w, h = 64, 32
+    got = []
+
+    class FakeDll:
+        def scCreateCamera(self, *a):
+            return 1
+
+        def scSendFrame(self, handle, ptr):
+            got.append(np.frombuffer(ctypes.string_at(ptr, w * h * 3), np.uint8).reshape(h, w, 3).copy())
+
+        def scDeleteCamera(self, handle):
+            pass
+
+    monkeypatch.setattr(vcam, "_load_dll", lambda: FakeDll())
+    yuv = (81, 90, 240)
+    f = np.empty((h * 3 // 2, w), np.uint8)
+    f[:h] = yuv[0]
+    f[h:] = np.tile(np.array(yuv[1:], np.uint8), (h // 2, w // 2))
+    cam = vcam.EyeX1Camera(w, h, 30)
+    cam.send(f)
+    cam.close()
+    want = lut.yuv_to_rgb(*yuv)[::-1] * 255  # BGR
+    assert np.abs(got[0][0, 0] - want).max() <= 2, (got[0][0, 0], want)

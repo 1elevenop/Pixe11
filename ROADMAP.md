@@ -148,3 +148,41 @@ most refined results.
     and a Dark/Light theme switch
 12. ❌ Usage timer: a small timer starts when the camera, the mic or both are in use, so the user sees how
     long; log the last 100 durations. PC: in the bottom-right settings; phone: in card 02
+13. ✅ EyeX1 in WhatsApp and the Windows Camera app (requested 2026-11-30): they list only Media Foundation
+    cameras, and EyeX1 is a DirectShow filter. Add a Media Foundation virtual camera (`MFCreateVirtualCamera`,
+    Windows 11). Plan: `docs/superpowers/plans/2026-11-30-mf-virtual-camera.md`. Until then, WhatsApp Web in
+    Chrome/Edge sees EyeX1
+    - ✅ Phase 0 (2026-12-02): a test MF camera plays in the Camera app and WhatsApp; DirectShow apps see it
+      too (as "<name> (Windows Virtual Camera)", so Windows 11 probably needs only the MF camera; checked with ffmpeg only); the media source
+      must create the `Global\` buffer (unelevated apps can't); System lifetime, registered by the installer
+    - ✅ Phase 1 (2026-12-02): `pc/native/eyex1-mfcam` (from VCamSample), built by `pc/tools/build_mfcam.ps1`,
+      installed by `pc/tools/install_mfcam.ps1` (admin, System lifetime). "EyeX1" plays a moving test pattern in
+      the Camera app and WhatsApp (NV12 1080p30); all 8 formats (NV12/RGB32, 1080p/720p, 30/60) pass the
+      in-process test at the right rate. An open WhatsApp has to be fully quit once to see a new camera
+    - ✅ Phase 2 (2026-12-02): the app's NV12 frames reach the Windows camera through a shared buffer the
+      camera creates (`Global\EyeX1MF_Frames_v2`; `vcam.MFOutput`, sent alongside the DirectShow camera); a
+      "No video" frame when the app sends nothing for 1 s; BT.709 limited declared. Measured, phone (Redmi Note 8
+      Pro, 1080p30, a look) in the Windows Camera app for 5 min: 9,000 frames served at 30.0 fps, the phone
+      delivered 29.6 fps; 18 frames skipped (0.2 %, bursts of phone frames) and 142 repeats (phone slower than
+      30). Colours match the app preview by eye. Build/test: `pc\tools\build_mfcam.ps1`, `eyex1mftest.exe`,
+      `tools/mfcam_stats.py`
+    - ✅ Phase 2b (2026-12-02): a 4-slot ring served in order (frames that waited over 2.5 frame periods are
+      skipped, so a burst adds no lasting delay). Same 5-min phone run: 9,000 served at 30.0 fps, 8,857 from the
+      phone, **0 skipped for 4 minutes**, then 5 during one upstream stall (the app logged "decoder behind:
+      dropped 4 queued packets" at that moment); before the ring it was 18
+    - ✅ BT.709 everywhere (2026-12-03): the preview and DirectShow camera decoded NV12 as BT.601 (`lut.py` and
+      the Windows camera use BT.709 limited), and image/webcam sources encoded RGB→NV12 as BT.601; still images
+      also came out full range. All four swscale calls now say BT.709 limited; the preview of a solid red was 21
+      code values off before
+    - ✅ Phase 3 (2026-12-03): `build_vcam.ps1` and `install_vcam.ps1 [-Uninstall]` handle both cameras with one
+      UAC prompt; Start/Stop drives both. A full uninstall/reinstall with both cameras in use leaves no stale
+      camera; a DLL still loaded by an app (Brave and NVIDIA Broadcast load it just by listing cameras) is moved
+      aside and deleted at reboot
+    - ✅ Phase 4 (2026-12-03): Windows lets only one app at a time use a virtual camera (a second client gets
+      no frames; Phone Link's virtual camera does the same), while the DirectShow camera serves several. So on
+      Windows 11 both cameras are installed by default (DirectShow apps list "EyeX1" and "EyeX1 (Windows
+      Virtual Camera)"); `-WindowsCameraOnly` gives one EyeX1, one app at a time. The app sends to whichever
+      are installed. Checked by the user: OBS, Discord, Edge/Brave and WhatsApp show live video, and a real
+      WhatsApp video call to the phone showed EyeX1 on the far end; with the Camera app on the Windows camera,
+      two DirectShow captures ran at the same time
+      - ❌ Native Zoom and Teams (not installed here), the Windows 10 path

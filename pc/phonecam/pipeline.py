@@ -32,7 +32,7 @@ from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
 from .sources import SourceError
 from .transform import effective_transform, nv12_transform, status_rotation
-from .vcam import VirtualCamOutput, VirtualCamUnavailable
+from .vcam import VirtualCamOutput, VirtualCamOutputs, VirtualCamUnavailable, default_output
 
 log = logging.getLogger("phonecam.pipeline")
 
@@ -86,11 +86,11 @@ def preview_to_stream(x: float, y: float, mirror: bool, flip: bool, rotate: int)
 class Pipeline:
     def __init__(
         self,
-        vcam: VirtualCamOutput | None = None,
+        vcam: VirtualCamOutput | VirtualCamOutputs | None = None,
         audio: AudioOut | None = None,
         decoder_factory: Callable[[], Decoder] = Decoder,
     ) -> None:
-        self._vcam = vcam if vcam is not None else VirtualCamOutput()
+        self._vcam = vcam if vcam is not None else default_output()
         self._audio = audio if audio is not None else AudioOut(AUDIO_DEVICE)
         self._decoder_factory = decoder_factory
         self._gpu_local = threading.local()  # each worker thread's gpu.GpuEffects (GL contexts are per thread)
@@ -190,8 +190,8 @@ class Pipeline:
         self._look = processor
 
     def set_vcam_enabled(self, on: bool) -> None:
-        """Off: nothing is sent to the virtual camera and it is closed (apps see it go away);
-        the preview keeps running."""
+        """Off: nothing is sent to the virtual cameras and they are closed (apps lose the DirectShow camera;
+        the Windows camera stays listed and shows "No video"); the preview keeps running."""
         self._vcam_enabled = bool(on)
         if not on:
             self._vcam.close()
@@ -357,7 +357,8 @@ class Pipeline:
                 self._call(self.on_state, "source_failed")
                 return
             if frame.format.name != "nv12" or frame.width % 2 or frame.height % 2:
-                frame = frame.reformat(width=frame.width // 2 * 2, height=frame.height // 2 * 2, format="nv12")
+                frame = frame.reformat(width=frame.width // 2 * 2, height=frame.height // 2 * 2, format="nv12",
+                                       dst_colorspace="ITU709", dst_color_range="MPEG")
             try:
                 out = self._transformed(frame)
                 last_vcam_error = self._send_vcam(out, fps, last_vcam_error)
@@ -475,7 +476,8 @@ class Pipeline:
         pw, ph = w, h
         if w > PREVIEW_MAX_W:
             pw, ph = PREVIEW_MAX_W, max(2, round(h * PREVIEW_MAX_W / w / 2) * 2)
-        img = src.reformat(width=pw, height=ph, format="rgb24").to_ndarray()
+        img = src.reformat(width=pw, height=ph, format="rgb24", src_colorspace="ITU709",
+                           src_color_range="MPEG").to_ndarray()
         self._call(self.on_preview, img)
 
     def _emit_stats(self, fps: float, mbps: float, hw: bool, vcam_error: str) -> None:

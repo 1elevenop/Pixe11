@@ -35,7 +35,7 @@ Android (run from `android/`): `gradlew.bat testDebugUnitTest --offline`, `gradl
 then `adb install -r app\build\outputs\apk\debug\app-debug.apk`. Reinstalling restarts the phone app and
 drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.phonecam.camera.LensTest"`.
 
-Driver (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (UAC; `-Uninstall` removes it).
+Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (one UAC prompt; `-Uninstall` removes both). On Windows 11 they also build and install the Media Foundation camera (`build_mfcam.ps1`, `install_mfcam.ps1`); `-WindowsCameraOnly` installs it alone (Windows serves a virtual camera to one app at a time, so the DirectShow camera stays by default). Installing stops Frame Server, which interrupts any camera in use.
 
 Notes:
 - The packaged exe logs to `%LOCALAPPDATA%\EyeX1\eyex1.log`.

@@ -1,8 +1,15 @@
-"""Output of NV12 frames to the EyeX1 virtual camera (pc/native/eyex1-cam, a softcam build).
+"""Output of NV12 frames to the EyeX1 virtual cameras.
 
-The camera driver is a DirectShow filter registered once by pc/tools/install_vcam.ps1. Frames
-reach it through shared memory written by the DLL's sender API (scCreateCamera / scSendFrame),
-which takes top-down BGR24 at a size that is a multiple of 4.
+- DirectShow camera (pc/native/eyex1-cam, a softcam build), registered once by pc/tools/install_vcam.ps1.
+  Frames reach it through shared memory written by the DLL's sender API (scCreateCamera / scSendFrame),
+  which takes top-down BGR24 at a size that is a multiple of 4.
+- Windows (Media Foundation) camera (pc/native/eyex1-mfcam, Windows 11), installed by
+  pc/tools/install_mfcam.ps1: what WhatsApp and the Camera app list. Frames go as NV12 into a buffer its
+  media source creates (`MFOutput`).
+
+install_vcam.ps1 installs both on Windows 11 (Windows lets one app at a time use a virtual camera, so
+the DirectShow camera stays for several apps at once) and the DirectShow camera alone on Windows 10;
+-WindowsCameraOnly drops the DirectShow one. `default_output()` sends to whichever are installed.
 """
 from __future__ import annotations
 
@@ -62,7 +69,8 @@ class EyeX1Camera:
         self.device = CAMERA_NAME
 
     def send(self, frame_nv12: np.ndarray) -> None:
-        bgr = av.VideoFrame.from_ndarray(frame_nv12, format="nv12").reformat(format="bgr24").to_ndarray()
+        frame = av.VideoFrame.from_ndarray(frame_nv12, format="nv12")
+        bgr = frame.reformat(format="bgr24", src_colorspace="ITU709", src_color_range="MPEG").to_ndarray()
         bgr = np.ascontiguousarray(bgr)
         self._dll.scSendFrame(self._handle, bgr.ctypes.data)
 
@@ -130,6 +138,232 @@ class VirtualCamOutput:
                 cam.close()
             except Exception:
                 pass
+
+
+# --- Media Foundation camera (Windows 11, pc/native/eyex1-mfcam) ------------------------------------
+# The media source runs inside the Windows Frame Server and creates the shared frame buffer itself (an
+# unelevated app cannot create Global\ objects); this side only opens it. Layout: SharedFrames.h and
+# docs/superpowers/plans/2026-11-30-mf-virtual-camera.md ("Shared buffer design").
+
+MF_INSTALLED_DLL = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "EyeX1" / "mf" / "eyex1mfcam.dll"
+MF_MAPPING = "Global\\EyeX1MF_Frames_v2"
+MF_DEVICE = "EyeX1 (Windows camera)"
+MF_IDLE = "EyeX1 (no app using it)"
+_MF_MAGIC = 0x45595832  # 'EYX2'
+_MF_VERSION = 2
+_MF_HEADER = 4096
+_MF_SLOT = 1920 * 1080 * 3 // 2
+_MF_SLOTS = 4  # a ring: the camera serves frames in order, absorbing bursts
+_MF_TOTAL = _MF_HEADER + _MF_SLOTS * _MF_SLOT
+# u32 indexes into the header
+_H_MAGIC, _H_VERSION, _H_TOTAL = 0, 1, 2
+_H_REQ_W, _H_REQ_H, _H_REQ_FPS, _H_SERVED = 5, 6, 7, 8
+_H_APP_PID, _H_LATEST, _H_FRAME_ID = 12, 13, 14
+_SLOT_HDR_BYTES = 32  # per slot at byte 64 + 32*i: seq, width, height, frame_id (u32), qpc (u64 at +16)
+
+_FILE_MAP_WRITE = 0x0002
+_FILE_MAP_READ = 0x0004
+
+
+def _kernel32():
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenFileMappingW.restype = ctypes.c_void_p
+    k.OpenFileMappingW.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p]
+    k.MapViewOfFile.restype = ctypes.c_void_p
+    k.MapViewOfFile.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t]
+    k.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    k.QueryPerformanceCounter.argtypes = [ctypes.POINTER(ctypes.c_int64)]
+    return k
+
+
+class _Mapping:
+    """An open view of the frame buffer: the header as u32 / i64 arrays and the raw bytes."""
+
+    def __init__(self, name: str):
+        self._k = _kernel32()
+        self._handle = self._k.OpenFileMappingW(_FILE_MAP_READ | _FILE_MAP_WRITE, 0, name)
+        if not self._handle:
+            raise OSError(ctypes.get_last_error(), f"cannot open {name}")
+        self._addr = self._k.MapViewOfFile(self._handle, _FILE_MAP_READ | _FILE_MAP_WRITE, 0, 0, _MF_TOTAL)
+        if not self._addr:
+            err = ctypes.get_last_error()
+            self._k.CloseHandle(self._handle)
+            raise OSError(err, f"cannot map {name}")
+        raw = (ctypes.c_uint8 * _MF_TOTAL).from_address(self._addr)
+        self.bytes = np.frombuffer(raw, dtype=np.uint8)
+        self.u32 = self.bytes[:_MF_HEADER].view(np.uint32)
+        self.i64 = self.bytes[:_MF_HEADER].view(np.int64)
+
+    def qpc(self) -> int:
+        t = ctypes.c_int64()
+        self._k.QueryPerformanceCounter(ctypes.byref(t))
+        return t.value
+
+    def close(self) -> None:
+        self.bytes = self.u32 = self.i64 = None
+        self._k.UnmapViewOfFile(self._addr)
+        self._k.CloseHandle(self._handle)
+
+
+class MFOutput:
+    """Sends NV12 frames to the EyeX1 Media Foundation camera. Each frame is written at the size the
+    camera's client asked for (scaled and letterboxed when it differs). Until a client has opened the camera
+    the buffer does not exist: `send` then retries the open at most every `retry_interval_s` and is otherwise
+    a no-op."""
+
+    def __init__(self, mapping: str = MF_MAPPING, retry_interval_s: float = 0.5, clock=time.monotonic):
+        self._name = mapping
+        self._retry_interval_s = retry_interval_s
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._map: _Mapping | None = None
+        self._tried_at: float | None = None
+        self._frame_id = 0
+        self._served = -1
+        self._served_at = 0.0
+        self.device: str | None = MF_IDLE
+
+    def send(self, frame_nv12: np.ndarray, w: int, h: int, fps: int) -> None:
+        with self._lock:
+            m = self._open_locked()
+            if m is None:
+                return
+            rw, rh = int(m.u32[_H_REQ_W]), int(m.u32[_H_REQ_H])
+            if not (0 < rw <= 1920 and 0 < rh <= 1080) or rw % 2 or rh % 2:
+                return  # no client has asked for a size yet
+            served, now = int(m.u32[_H_SERVED]), self._clock()
+            if served != self._served:
+                self._served, self._served_at = served, now
+            self.device = MF_DEVICE if now - self._served_at < 2.0 else MF_IDLE
+            try:
+                y, uv = _fit_nv12(frame_nv12, w, h, rw, rh)
+                self._write_locked(m, y, uv, rw, rh)
+            except Exception as e:  # never let a bad frame or buffer stop the pipeline thread
+                self._close_locked()
+                raise VirtualCamUnavailable(f"Windows camera: {e}") from e
+
+    def _open_locked(self) -> _Mapping | None:
+        m = self._map
+        if m is not None:
+            if m.u32[_H_MAGIC] == _MF_MAGIC and m.u32[_H_VERSION] == _MF_VERSION and m.u32[_H_TOTAL] == _MF_TOTAL:
+                return m
+            self._close_locked()  # another layout: let go and reopen later
+        now = self._clock()
+        if self._tried_at is not None and now - self._tried_at < self._retry_interval_s:
+            return None
+        self._tried_at = now
+        try:
+            m = _Mapping(self._name)
+        except OSError:
+            return None
+        if not (m.u32[_H_MAGIC] == _MF_MAGIC and m.u32[_H_VERSION] == _MF_VERSION and m.u32[_H_TOTAL] == _MF_TOTAL):
+            m.close()
+            return None
+        self._map = m
+        self._frame_id = int(m.u32[_H_FRAME_ID])  # continue the ids a previous run left there
+        log.info("Windows camera buffer opened: %s", self._name)
+        return m
+
+    def _write_locked(self, m: _Mapping, y: np.ndarray, uv: np.ndarray, w: int, h: int) -> None:
+        # order matters (the source checks it): seq odd -> planes -> size/id/qpc -> seq even -> frame_id -> latest
+        self._frame_id = (self._frame_id + 1) & 0xFFFFFFFF or 1
+        fid = self._frame_id
+        slot = fid % _MF_SLOTS
+        s = (64 + _SLOT_HDR_BYTES * slot) // 4
+        m.u32[s] = (int(m.u32[s]) | 1)  # odd: being written
+        base = _MF_HEADER + slot * _MF_SLOT
+        m.bytes[base:base + w * h].reshape(h, w)[:] = y
+        m.bytes[base + w * h:base + w * h * 3 // 2].reshape(h // 2, w)[:] = uv
+        m.u32[s + 1], m.u32[s + 2], m.u32[s + 3] = w, h, fid
+        m.i64[(64 + _SLOT_HDR_BYTES * slot + 16) // 8] = m.qpc()
+        m.u32[s] = int(m.u32[s]) + 1  # even: complete
+        m.u32[_H_APP_PID] = os.getpid()
+        m.u32[_H_FRAME_ID] = fid
+        m.u32[_H_LATEST] = slot
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+            self._tried_at = None
+
+    def _close_locked(self) -> None:
+        m, self._map = self._map, None
+        self.device = MF_IDLE
+        if m is not None:
+            m.close()
+
+
+def _fit_nv12(buf: np.ndarray, w: int, h: int, rw: int, rh: int) -> tuple[np.ndarray, np.ndarray]:
+    """The Y and UV planes of `buf` (NV12, w x h) at exactly rw x rh: as is when the size matches, otherwise
+    scaled to fit and centred on black."""
+    w2, h2 = w - w % 2, h - h % 2
+    if (w2, h2) == (rw, rh):
+        return buf[:rh, :rw], buf[h:h + rh // 2, :rw]
+    scale = min(rw / w2, rh / h2)
+    sw, sh = max(2, int(w2 * scale) // 2 * 2), max(2, int(h2 * scale) // 2 * 2)
+    src = np.ascontiguousarray(np.vstack([buf[:h2, :w2], buf[h:h + h2 // 2, :w2]]))
+    small = av.VideoFrame.from_ndarray(src, format="nv12").reformat(width=sw, height=sh, format="nv12").to_ndarray()
+    y = np.full((rh, rw), 16, np.uint8)
+    uv = np.full((rh // 2, rw), 128, np.uint8)
+    x0, y0 = (rw - sw) // 4 * 2, (rh - sh) // 4 * 2
+    y[y0:y0 + sh, x0:x0 + sw] = small[:sh]
+    uv[y0 // 2:y0 // 2 + sh // 2, x0:x0 + sw] = small[sh:sh + sh // 2]
+    return y, uv
+
+
+class VirtualCamOutputs:
+    """Sends every frame to several outputs (the DirectShow camera and the Windows camera). Each fails on
+    its own; `send` raises only when all of them fail."""
+
+    def __init__(self, outputs: list):
+        self._outputs = outputs
+
+    @property
+    def device(self) -> str | None:
+        names = [o.device for o in self._outputs if o.device]
+        return ", ".join(names) or None
+
+    def send(self, frame_nv12: np.ndarray, w: int, h: int, fps: int) -> None:
+        errors = []
+        for o in self._outputs:
+            try:
+                o.send(frame_nv12, w, h, fps)
+            except VirtualCamUnavailable as e:
+                errors.append(str(e))
+        if errors and len(errors) == len(self._outputs):
+            raise VirtualCamUnavailable("; ".join(errors))
+
+    def close(self) -> None:
+        for o in self._outputs:
+            o.close()
+
+
+MF_LISTED_AS = "EyeX1 (Windows Virtual Camera)"  # Windows adds the suffix everywhere but the Camera app
+
+
+def apps_hint(name: str) -> str:
+    """Where the camera shows up, for the camera card. Matches what `default_output` sends to."""
+    ds, mf = INSTALLED_DLL.exists(), MF_INSTALLED_DLL.exists()
+    if mf and ds:
+        return (f"Shows as “{name}” in Zoom, Meet, Teams and OBS, and as “{MF_LISTED_AS}” in WhatsApp "
+                f"(“{name}” in the Camera app)")
+    if mf:
+        return f"Pick “{MF_LISTED_AS}” in WhatsApp, Zoom, Meet, Teams and OBS (“{name}” in the Camera app)"
+    return f"Shows as “{name}” in Zoom, Meet, Teams and OBS"
+
+
+def default_output():
+    """Sends to the cameras that are installed: the Windows (Media Foundation) camera, the DirectShow
+    camera, or both. With neither, the DirectShow output reports that EyeX1 is not installed."""
+    outputs = []
+    if INSTALLED_DLL.exists():
+        outputs.append(VirtualCamOutput())
+    if MF_INSTALLED_DLL.exists():
+        outputs.append(MFOutput())
+    if len(outputs) == 1:
+        return outputs[0]
+    return VirtualCamOutputs(outputs) if outputs else VirtualCamOutput()
 
 
 def _crop_nv12(buf: np.ndarray, w: int, h: int, cw: int, ch: int) -> np.ndarray:
