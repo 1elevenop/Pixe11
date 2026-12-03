@@ -607,7 +607,14 @@ class ControlPanel(QWidget):
         self.camera_combo.setEnabled(connected and self.camera_combo.count() > 0)
         for w in (self.res_combo, self.fps_combo, self.bitrate_spin, self.codec_combo, self.mic_check):
             w.setEnabled(connected)
+        self.mic_check.setToolTip("")
         self._apply_camera(self._selected_camera())
+
+    def set_phone_audio(self, on: bool) -> None:
+        """The phone's STATUS says whether it sends mic audio at all (its card 02 Microphone switch,
+        or no mic permission). Off: the "Phone microphone" checkbox is disabled, with the reason."""
+        self.mic_check.setEnabled(on and self._hello is not None)
+        self.mic_check.setToolTip("" if on else "The phone is not sending its microphone (switched off there, or no mic permission)")
 
     def set_config(self, cfg: dict) -> None:
         """Mirror a CONFIG (what the phone is really streaming) in the stream widgets, without

@@ -292,8 +292,16 @@ class Pipeline:
             self._audio.push(pkt.pcm)
 
     def on_status(self, msg: dict) -> None:
+        video_off = msg.get("video") is False
+        was_off = self._status.get("video") is False
         self._status = msg
         self._phone_rotation = status_rotation(msg)
+        if video_off and not was_off:
+            # The phone stopped sending video (its card 02): release the virtual camera on the decode
+            # thread instead of leaving apps on a frozen last frame. The next decoded frame reopens it.
+            with self._cond:
+                self._queue.append(("video_off", None))
+                self._cond.notify()
 
     def on_auth_fail(self, reason: str, retry_after_s: int | None, retrying: bool = False) -> None:
         if reason == "rate_limited":
@@ -329,6 +337,8 @@ class Pipeline:
                 try:
                     if kind == "cfg":
                         fps, decoder_key = self._configure(decoder, payload, decoder_key)
+                    elif kind == "video_off":
+                        self._vcam.close()
                     else:
                         for frame in decoder.decode(payload):
                             out = self._transformed(frame)
@@ -505,8 +515,12 @@ class Pipeline:
         self._call(self.on_preview, img)
 
     def _emit_stats(self, fps: float, mbps: float, hw: bool, vcam_error: str) -> None:
+        status = self._status
+        phone_video = status.get("video") is not False
         if not self._vcam_enabled:
             vcam = "off"
+        elif not phone_video:
+            vcam = "no video (phone camera off)"
         elif self._vcam.device:
             vcam = self._vcam.device
         else:
@@ -521,7 +535,12 @@ class Pipeline:
         }
         if self._source is not None:
             stats["source"] = self._source.name
-        status = self._status
+        if status:  # the phone's STATUS: what it sends (its card 02) and its battery
+            phone_audio = status.get("audio") is not False
+            stats["phone_video"] = phone_video
+            stats["phone_audio"] = phone_audio
+            if not phone_audio:
+                stats["audio"] = "off on the phone"
         for key in ("battery", "charging", "temp_c"):
             if key in status:
                 stats[key] = status[key]

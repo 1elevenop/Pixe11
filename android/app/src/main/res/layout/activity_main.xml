@@ -20,6 +20,14 @@
                 android:layout_height="match_parent"
                 android:layout_gravity="center" />
 
+            <!-- Camera off (card 02): covers the still-attached preview surface, which keeps its last frame. -->
+            <View
+                android:id="@+id/previewCover"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/epoch_bg"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/previewHint"
                 style="@style/Epoch.Text.Hint"
@@ -120,6 +128,47 @@
                         android:layout_height="@dimen/touch_target"
                         android:layout_marginTop="@dimen/space_8"
                         android:text="Dim screen" />
+                </LinearLayout>
+
+                <TextView
+                    style="@style/Epoch.IndexTab"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_16"
+                    android:text="02" />
+
+                <LinearLayout
+                    style="@style/Epoch.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/Epoch.Text.Label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Send to PC" />
+
+                    <Switch
+                        android:id="@+id/sendCamera"
+                        style="@style/Epoch.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/touch_target"
+                        android:text="Camera" />
+
+                    <Switch
+                        android:id="@+id/sendMic"
+                        style="@style/Epoch.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/touch_target"
+                        android:text="Microphone" />
+
+                    <TextView
+                        style="@style/Epoch.Text.Secondary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_4"
+                        android:text="Off: the phone stops capturing it. One stays on." />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
