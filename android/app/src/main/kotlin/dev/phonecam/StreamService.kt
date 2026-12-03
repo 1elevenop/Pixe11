@@ -20,6 +20,7 @@ import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import android.view.OrientationEventListener
 import android.view.Surface
@@ -39,6 +40,7 @@ import dev.phonecam.media.AudioCapture
 import dev.phonecam.media.CodecConfigAccumulator
 import dev.phonecam.media.MicState
 import dev.phonecam.media.ConfigFallback
+import dev.phonecam.media.StallWatch
 import dev.phonecam.media.StatsMeter
 import dev.phonecam.media.StreamConfig
 import dev.phonecam.media.VideoEncoder
@@ -108,6 +110,7 @@ class StreamService : Service() {
     private var defaultCameraId = "0"               // HELLO's first camera
 
     @Volatile private var encoder: VideoEncoder? = null
+    private var encoderWatch: StallWatch? = null   // the running encoder's; control thread
     /** Card 02: what is sent. Written on the control thread (read by statusLine() on main). */
     @Volatile private var sending = Sending()
     private val mic = MicState()   // survives until the capture exists; applied by startAudio
@@ -125,6 +128,11 @@ class StreamService : Service() {
     private var sentRotation: Int? = null
     private val statusTick = object : Runnable {
         override fun run() {
+            try {
+                checkEncoderStall()
+            } catch (t: Throwable) {
+                log("stall check failed: $t")
+            }
             try {
                 sendStatus()
             } catch (t: Throwable) {
@@ -387,11 +395,13 @@ class StreamService : Service() {
     private fun startWith(c: StreamConfig): Boolean {
         val acc = CodecConfigAccumulator()   // touched only on this encoder's output thread
         var confirmed = false                // likewise
+        val watch = StallWatch(SystemClock.elapsedRealtime())
         val enc = try {
             VideoEncoder(c, { key, pts, data, isConfig ->
                 if (isConfig) {
                     server.setCodecConfig(acc.add(data))
                 } else {
+                    watch.frame(SystemClock.elapsedRealtime())
                     if (!confirmed) {
                         confirmed = true
                         post("confirm") { if (encoder?.cfg === c) fallback.succeeded(c) }
@@ -417,6 +427,7 @@ class StreamService : Service() {
         // precedes the first VIDEO, and it describes the config that is really running.
         server.setConfig(c.toJson(cameraId))
         encoder = enc
+        encoderWatch = watch
         applyCameraTargets()
         main.post { refresh() }
         return true
@@ -480,9 +491,22 @@ class StreamService : Service() {
         a.stop()
     }
 
+    /**
+     * A running encoder that has produced nothing for [StallWatch.LIMIT_MS] (silent codec hang, no
+     * onError) counts as a failed config: the fallback chain takes over as for any other failure.
+     */
+    private fun checkEncoderStall() {
+        val enc = encoder ?: return
+        val watch = encoderWatch ?: return
+        if (watch.stalled(SystemClock.elapsedRealtime())) {
+            onStreamFailed("${enc.codecName} produced no video for ${StallWatch.LIMIT_MS} ms", enc.cfg)
+        }
+    }
+
     private fun stopStreaming() {
         val enc = encoder ?: return
         encoder = null
+        encoderWatch = null
         applyCameraTargets()             // camera stops drawing into the encoder surface first
         enc.stop()
         server.setCodecConfig(ByteArray(0))

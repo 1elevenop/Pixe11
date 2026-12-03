@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Surface-input H.264/HEVC encoder in async mode. Output is drained on a dedicated HandlerThread and
@@ -176,13 +178,12 @@ class VideoEncoder(
     }
 
     private fun setParam(key: String, value: Int) {
-        synchronized(lock) {
-            if (released) return
-            try {
-                codec.setParameters(Bundle().apply { putInt(key, value) })
-            } catch (e: IllegalStateException) {
-                log("encoder setParameters($key) failed: $e")
-            }
+        // Not under [lock]: a wedged codec must not also block [stop] (a call racing release throws ISE).
+        synchronized(lock) { if (released) return }
+        try {
+            codec.setParameters(Bundle().apply { putInt(key, value) })
+        } catch (e: IllegalStateException) {
+            log("encoder setParameters($key) failed: $e")
         }
     }
 
@@ -191,10 +192,23 @@ class VideoEncoder(
             if (released) return
             released = true
         }
-        try { codec.stop() } catch (e: Exception) { log("encoder stop: $e") }
-        try { codec.release() } catch (e: Exception) { log("encoder release: $e") }
+        // A wedged MediaTek encoder never returns from stop(); bound the wait so the caller (the
+        // service's control thread, which also runs audio and STATUS) is not frozen with it.
+        val done = CountDownLatch(1)
+        Thread({
+            try { codec.stop() } catch (e: Exception) { log("encoder stop: $e") }
+            try { codec.release() } catch (e: Exception) { log("encoder release: $e") }
+            done.countDown()
+        }, "phonecam-encoder-stop").apply { isDaemon = true; start() }
+        if (!done.await(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            log("encoder $codecName did not stop within $STOP_TIMEOUT_MS ms; abandoning it")
+        }
         inputSurface.release()
         thread.quitSafely()
         thread.join(1000)
+    }
+
+    private companion object {
+        const val STOP_TIMEOUT_MS = 2000L
     }
 }
