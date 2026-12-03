@@ -23,8 +23,9 @@ PC (run from `pc/`):
 ```
 uv sync
 uv run python -m phonecam                     # run from source (--connect HOST[:PORT] --code 1234, --settings F.ini, --log F)
-uv run pytest -q                              # full suite (~1 min)
-uv run pytest -q tests/test_effects.py -k name   # one file / one test
+uv run pytest -q                              # full suite (~470 tests, ~20 min; test_ui.py alone ~12 min)
+uv run pytest -q tests/test_effects.py -k name   # one file / one test: prefer targeted files while iterating
+uv run python tools/make_mascot_assets.py     # rebuild every logo/icon (PC + Android res) from art/mascot
 uv run python -m tools.bench_pipeline         # per-stage ms of the 1080p output chain
 uv run python tools/fake_phone.py --port 4747  # a fake phone speaking the protocol
 uv run python tools/probe_phone.py HOST CODE   # connect to a real phone, print HELLO/CONFIG, decode N s
@@ -34,6 +35,13 @@ uv run pyinstaller --noconfirm phonecam.spec  # packaged build -> pc/dist/EyeX1/
 Android (run from `android/`): `gradlew.bat testDebugUnitTest --offline`, `gradlew.bat assembleDebug --offline`,
 then `adb install -r app\build\outputs\apk\debug\app-debug.apk`. Reinstalling restarts the phone app and
 drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.phonecam.camera.LensTest"`.
+- Release: `gradlew.bat assembleRelease --offline -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`
+  (offline, the lint task can't download its jar). Signing comes from the gitignored `android/keystore.properties`
+  (`docs/android-release.md`). The user's phones run the release build: install the release APK over it to keep
+  the pairing code and settings; a debug APK has a different signature and needs an uninstall first (resets them).
+- Emulators: AVDs `eyex1_api28/29/31/34/35` (emulated cameras). Test flow: `adb install -g` the debug APK, tap
+  Start (`uiautomator dump` for its bounds), read the code with `adb exec-out run-as dev.phonecam cat
+  shared_prefs/phonecam.xml`, `adb forward`, then `tools/probe_phone.py 127.0.0.1 CODE --port N`.
 
 Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (one UAC prompt; `-Uninstall` removes both). On Windows 11 they also build and install the Media Foundation camera (`build_mfcam.ps1`, `install_mfcam.ps1`); `-WindowsCameraOnly` installs it alone (Windows serves a virtual camera to one app at a time, so the DirectShow camera stays by default). Installing stops Frame Server, which interrupts any camera in use.
 
@@ -60,6 +68,11 @@ decode (d3d11va) -> nv12_transform (mirror/flip/rotate, + phone auto-rotate)
 ```
 
 Frames stay **NV12 end to end**; nothing converts to RGB per frame on the CPU.
+
+With a GPU, `gpu.GpuEffects.process` runs transform + colour table + effects as one upload and one readback
+(`Pipeline._gpu_chain`). With Zoom or the 720p cap, the transform and swscale resize stay on the CPU and the
+GPU does colour + effects. The transform and colour pass is byte-exact with the CPU; the effects are within ~3
+code values. Both paths must stay that way (`test_gpu.py`).
 
 **Colour is baked, not computed per frame.** `lut.Nv12Lut` bakes any `apply_rgb(rgb)` function into a
 table indexed by (U, V quantised to 6 bits, Y at 8 bits); `NV12Tables.apply` is two gathers, threaded in
@@ -93,7 +106,12 @@ stripes.
 
 **UI**:
 - The Epoch design language. Every colour, spacing, radius and motion value is a token in `theme.py`; don't hard-code colours elsewhere. Geist fonts are bundled in `phonecam/fonts`.
-- Cards (`widgets.Card`) are numbered and collapsible, and their open state is remembered.
+- Theme is live module state: `theme.set_theme(mode, accent)` fills `COLORS` from the dark/light `PALETTES`; `theme.restyle` re-applies the app stylesheet and recolours every `theme.glow` effect. `danger` stays red whatever the accent; `on_accent` is black or white by luminance. Tests reset it to dark + red in an autouse fixture (`tests/conftest.py`).
+- Accent-coloured text goes through stylesheet roles (`title`, `section`, `value`, `brand`, card tabs), not per-widget colours. What a stylesheet can't colour is redrawn by `MainWindow._paint_accent_art` on every accent change: the section icons (`theme.tinted_icon`; white-on-alpha PNGs in `phonecam/assets/icons`, drawn in Affinity, source `art/icons/eyex1-icons.afdesign`), the logo's X1X (`theme.accent_logo` recolours its red) and the gear.
+- Cards (`widgets.Card`) are numbered and collapsible, and their open state is remembered; a card's key picks its icon (`widgets.CARD_ICONS`).
+- The right-hand panel has a fixed width measured by `MainWindow._fit_controls` (again on first show). A combo that grows to its contents on show clips every row, so panel combos use `AdjustToMinimumContentsLengthWithIcon`.
+- Bottom-right: the usage timer and the gear that opens `settings_panel.SettingsPanel` (accent, Dark/Light, usage history). "In use" = EyeX1 is delivering video to the virtual camera / phone audio to VB-Cable (`camera_active` / `mic_active` in the stats); softcam's connected flag never resets, so it can't tell whether an app is watching. Logic in `usage.py` (phone: `UsageLog.kt`, card 02).
+- Logo: `art/mascot/head-goggles-logo.webp` (the user's bunny with whole ears) is the source of every icon, built by `tools/make_mascot_assets.py`. `branding/` holds the old pre-mascot logo and is not used.
 
 ## Phone ↔ PC protocol
 

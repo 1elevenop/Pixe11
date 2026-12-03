@@ -146,6 +146,10 @@ class StreamService : Service() {
     @Volatile var previewSize: Size2? = null
         private set
 
+    /** Usage timer (card 02): runs while the PC gets the camera and/or the mic. Main thread. */
+    lateinit var usage: UsageLog
+        private set
+
     /** Main-thread UI hook, invoked whenever anything shown by [statusLine] may have changed. */
     var onStateChanged: (() -> Unit)? = null
 
@@ -225,6 +229,7 @@ class StreamService : Service() {
         failedPairings = pairingFailures(this)
         cameraManager = getSystemService(CameraManager::class.java)
         sending = loadSending(this)
+        usage = UsageLog(loadUsage(this), now = SystemClock::elapsedRealtime, wallNow = System::currentTimeMillis)
         orientationListener = object : OrientationEventListener(this) {
             // Main thread: quantised here so a busy control thread (encoder start) cannot delay it.
             override fun onOrientationChanged(degrees: Int) {
@@ -289,6 +294,7 @@ class StreamService : Service() {
 
     override fun onDestroy() {
         foreground = false   // refresh() posted from now on must not re-post the notification
+        if (usage.stop() != null) saveUsage(this, usage.history)
         wifi.stop()
         advertiser.stop()
         onStateChanged = null
@@ -482,6 +488,7 @@ class StreamService : Service() {
         if (!a.start()) return   // leave audio unset so a later client can retry
         audio = a
         mic.attach(a::setEnabled)
+        main.post { refresh() }
     }
 
     private fun stopAudio() {
@@ -489,6 +496,7 @@ class StreamService : Service() {
         audio = null
         mic.detach()
         a.stop()
+        main.post { refresh() }
     }
 
     /**
@@ -677,6 +685,10 @@ class StreamService : Service() {
 
     /** Main thread: update the notification and the bound Activity. */
     private fun refresh() {
+        val connected = server.clientConnected
+        if (usage.update(camera = connected && streaming, mic = connected && audio != null) != null) {
+            saveUsage(this, usage.history)
+        }
         if (foreground) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
         onStateChanged?.invoke()
     }
@@ -689,7 +701,7 @@ class StreamService : Service() {
             this, 1, Intent(this, StreamService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("${ip ?: "No Wi-Fi"}:$PORT  ·  code $code")
             .setContentText(statusLine())
             .setOngoing(true)
