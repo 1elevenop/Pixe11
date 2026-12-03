@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from phonecam.controls import ControlPanel  # noqa: E402
 from phonecam.effects import Adjustments  # noqa: E402
 from phonecam.pipeline import Pipeline  # noqa: E402
+from phonecam import ui as ui_mod  # noqa: E402
 from phonecam.ui import MainWindow, parse_address  # noqa: E402
 from phonecam.vcam import VirtualCamOutput  # noqa: E402
 from test_pipeline import FakeAudio, Opener  # noqa: E402
@@ -76,6 +77,26 @@ def test_main_window_constructs_and_closes(qapp, settings):
     assert win.controls.mirror_check.isEnabled()  # local transform always available
     win.close()
     assert browser.stopped == 1
+
+
+def test_mic_hint_names_the_device_to_pick(qapp, settings, monkeypatch):
+    monkeypatch.setattr(ui_mod.audio, "cable_present", lambda s: True)
+    monkeypatch.setattr(ui_mod.audio, "mic_name", lambda: "CABLE Output (VB-Audio Virtual Cable)")
+    win, _ = make_window(settings)
+    assert '"CABLE Output (VB-Audio Virtual Cable)"' in win.mic_hint.text()
+    assert "Hands-Free" in win.mic_hint.text()
+    assert win.mic_hint.property("role") == "secondary"
+    win.close()
+    monkeypatch.setattr(ui_mod.audio, "mic_name", lambda: None)  # name not found, but EyeX1 can still play
+    win, _ = make_window(settings)
+    assert "the VB-Cable recording device" in win.mic_hint.text()
+    assert win.mic_hint.property("role") == "secondary"
+    win.close()
+    monkeypatch.setattr(ui_mod.audio, "cable_present", lambda s: False)
+    win, _ = make_window(settings)
+    assert win.mic_hint.text() == ui_mod.audio.VBCABLE_MISSING
+    assert win.mic_hint.property("role") == "error"
+    win.close()
 
 
 def test_window_streams_from_fake_phone(qapp, settings, fake_phone):

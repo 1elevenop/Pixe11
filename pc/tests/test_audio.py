@@ -110,6 +110,77 @@ def test_find_output_device_prefers_wasapi(monkeypatch):
     assert find_output_device("nothing-here") is None
 
 
+def test_mic_name_is_the_full_wasapi_recording_device(monkeypatch):
+    devs = [
+        {"name": "CABLE Input (VB-Audio Virtual C", "max_input_channels": 0, "max_output_channels": 2, "hostapi": 0},
+        {"name": "CABLE Output (VB-Audio Virtual ", "max_input_channels": 2, "max_output_channels": 0, "hostapi": 0},
+        {"name": "CABLE Output (VB-Audio Virtual Cable)", "max_input_channels": 2, "max_output_channels": 0,
+         "hostapi": 1},
+    ]
+    monkeypatch.setattr(sounddevice, "query_devices", lambda i=None, *a, **k: devs if i is None else devs[i])
+    monkeypatch.setattr(sounddevice, "query_hostapis",
+                        lambda *a, **k: [{"name": "MME"}, {"name": "Windows WASAPI"}])
+    assert audio.mic_name() == "CABLE Output (VB-Audio Virtual Cable)"
+    assert audio.find_device("CABLE Input", output=False) is None  # the playback side is not a mic
+
+
+def test_mic_name_after_rename_in_windows(monkeypatch):
+    devs = [
+        {"name": "CABLE Input (VB-Audio Virtual Cable)", "max_input_channels": 0, "max_output_channels": 2,
+         "hostapi": 0},
+        {"name": "EyeX1 Microphone (VB-Audio Virt", "max_input_channels": 16, "max_output_channels": 0,
+         "hostapi": 1},
+        {"name": "EyeX1 Microphone (VB-Audio Virtual Cable)", "max_input_channels": 16, "max_output_channels": 0,
+         "hostapi": 2},
+        {"name": "EyeX1 Microphone (VB-Audio Virtual Cable)", "max_input_channels": 2, "max_output_channels": 0,
+         "hostapi": 0},
+        # WDM-KS keeps the kernel pin's name, which still says "CABLE Output" (seen 2026-12-03)
+        {"name": "CABLE Output (VB-Audio Point)", "max_input_channels": 16, "max_output_channels": 0,
+         "hostapi": 3},
+    ]
+    monkeypatch.setattr(sounddevice, "query_devices", lambda i=None, *a, **k: devs if i is None else devs[i])
+    monkeypatch.setattr(sounddevice, "query_hostapis", lambda *a, **k: [
+        {"name": "Windows WASAPI"}, {"name": "MME"}, {"name": "Windows DirectSound"}, {"name": "Windows WDM-KS"}])
+    assert audio.mic_name() == "EyeX1 Microphone (VB-Audio Virtual Cable)"
+    assert sounddevice.query_devices(audio.find_device("(VB-Audio Virtual Cable)", output=False))["hostapi"] == 0
+    assert audio.cable_present()
+
+
+def test_cable_present(monkeypatch):
+    monkeypatch.setattr(sounddevice, "query_devices", lambda *a, **k: [])
+    assert not audio.cable_present()
+
+    def boom(*a, **k):
+        raise RuntimeError("PortAudio not initialized")
+
+    monkeypatch.setattr(sounddevice, "query_devices", boom)
+    assert not audio.cable_present()
+
+
+def test_mic_name_missing_and_failure(monkeypatch):
+    monkeypatch.setattr(sounddevice, "query_devices", lambda *a, **k: [])
+    assert audio.mic_name() is None
+
+    def boom(*a, **k):
+        raise RuntimeError("PortAudio not initialized")
+
+    monkeypatch.setattr(sounddevice, "query_devices", boom)
+    assert audio.mic_name() is None
+
+
+def test_start_records_mic_name(monkeypatch):
+    monkeypatch.setattr(audio, "find_output_device", lambda s: 3)
+    monkeypatch.setattr(sounddevice, "RawOutputStream", lambda **kw: type("S", (), {"start": lambda self: None})())
+    monkeypatch.setattr(audio, "mic_name", lambda: "CABLE Output (VB-Audio Virtual Cable)")
+    out = AudioOut()
+    assert out.start() is True
+    assert out.mic == "CABLE Output (VB-Audio Virtual Cable)"
+    monkeypatch.setattr(audio, "mic_name", lambda: None)
+    out = AudioOut()
+    assert out.start() is True
+    assert out.mic == audio.MIC_FALLBACK
+
+
 def test_start_stream_failure_sets_error(monkeypatch):
     monkeypatch.setattr(audio, "find_output_device", lambda s: 3)
 

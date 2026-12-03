@@ -70,12 +70,19 @@ class JitterBuffer:
             return out
 
 
-def find_output_device(substr: str = "CABLE Input") -> int | None:
-    """Index of the output device whose name contains `substr` (WASAPI preferred)."""
+MIC_SUBSTR = "CABLE Output"
+MIC_SUFFIX = "(VB-Audio Virtual Cable)"  # Windows adds the interface name; a rename keeps it
+# What apps list as the microphone EyeX1 feeds (VB-Cable's recording side); used when it can't be looked up.
+MIC_FALLBACK = "CABLE Output (VB-Audio Virtual Cable)"
+
+
+def find_device(substr: str, output: bool = True) -> int | None:
+    """Index of the output (or input) device whose name contains `substr` (WASAPI preferred)."""
     needle = substr.lower()
+    key = "max_output_channels" if output else "max_input_channels"
     matches = [
         (i, d) for i, d in enumerate(sd.query_devices())
-        if d["max_output_channels"] > 0 and needle in d["name"].lower()
+        if d.get(key, 0) > 0 and needle in d["name"].lower()
     ]
     if not matches:
         return None
@@ -85,6 +92,34 @@ def find_output_device(substr: str = "CABLE Input") -> int | None:
             if "wasapi" in apis[d["hostapi"]]["name"].lower():
                 return i
     return matches[0][0]
+
+
+def find_output_device(substr: str = "CABLE Input") -> int | None:
+    return find_device(substr, output=True)
+
+
+def cable_present(substr: str = "CABLE Input") -> bool:
+    """True when VB-Cable's playback side (where EyeX1 plays the phone mic) exists."""
+    try:
+        return find_output_device(substr) is not None
+    except Exception:
+        log.exception("could not list audio devices")
+        return False
+
+
+def mic_name() -> str | None:
+    """The full name apps show for the microphone EyeX1 feeds, or None when VB-Cable is missing.
+    WASAPI is preferred because MME cuts names to 31 characters."""
+    try:
+        # By the "(VB-Audio Virtual Cable)" suffix first: it survives a rename (tools/rename_mic.ps1 or Windows
+        # Sound settings), while WDM-KS keeps listing the kernel pin as "CABLE Output (VB-Audio Point)".
+        idx = find_device(MIC_SUFFIX, output=False)
+        if idx is None:
+            idx = find_device(MIC_SUBSTR, output=False)
+        return None if idx is None else str(sd.query_devices(idx)["name"])
+    except Exception:
+        log.exception("could not look up the VB-Cable microphone")
+        return None
 
 
 def wasapi_settings(idx: int):
@@ -104,6 +139,7 @@ class AudioOut:
         self._jitter = JitterBuffer()
         self._stream = None
         self.error: str = ""
+        self.mic: str = MIC_FALLBACK  # the recording device apps must pick; set by start()
 
     def start(self) -> bool:
         self.error = ""
@@ -112,6 +148,7 @@ class AudioOut:
             self.error = VBCABLE_MISSING
             log.warning(self.error)
             return False
+        self.mic = mic_name() or MIC_FALLBACK
         try:
             stream = sd.RawOutputStream(
                 samplerate=RATE, channels=1, dtype="int16", device=idx,

@@ -37,6 +37,8 @@ drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.
 
 Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (one UAC prompt; `-Uninstall` removes both). On Windows 11 they also build and install the Media Foundation camera (`build_mfcam.ps1`, `install_mfcam.ps1`); `-WindowsCameraOnly` installs it alone (Windows serves a virtual camera to one app at a time, so the DirectShow camera stays by default). Installing stops Frame Server, which interrupts any camera in use.
 
+Phone mic name: `pc\tools\rename_mic.ps1` renames VB-Cable's "CABLE Output" to "EyeX1 Microphone (VB-Audio Virtual Cable)" for every app (`-Restore` undoes it, `-List` is a dry run). Never rename "CABLE Input": the app plays into it by that name.
+
 Notes:
 - The packaged exe logs to `%LOCALAPPDATA%\EyeX1\eyex1.log`.
 - The Desktop/Start-menu shortcuts (`pc\tools\make_shortcut.ps1`) point at `pc\dist\EyeX1\EyeX1.exe` of the checkout they were made from.

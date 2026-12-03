@@ -50,8 +50,8 @@ from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
-from . import gpu
-from .pipeline import Pipeline, preview_to_stream, unzoom
+from . import audio, gpu
+from .pipeline import AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
 from .theme import ASSETS_DIR, mono, qcolor, set_props
@@ -78,6 +78,15 @@ STATE_TEXT = {
 _AUTH_FAILURES = ("auth_failed", "rate_limited")
 _GAVE_UP = (*_AUTH_FAILURES, "source_failed")  # the source ended by itself: free everything
 
+
+
+def mic_hint(cable: bool, mic: str | None) -> str:
+    """Card 02's line telling the user which microphone to pick in their call app."""
+    if not cable:
+        return audio.VBCABLE_MISSING
+    name = f"\"{mic}\"" if mic else "the VB-Cable recording device"
+    return (f"Phone mic: in Zoom, Teams or Discord choose the microphone {name}. "
+            "A \"… Hands-Free\" mic is the phone's Bluetooth link, not EyeX1.")
 
 
 def parse_address(text: str) -> tuple[str, int] | None:
@@ -439,6 +448,12 @@ class MainWindow(QMainWindow):
         hint = set_props(QLabel(apps_hint(APP_NAME)), role="secondary")
         hint.setWordWrap(True)
         box.add(hint)
+        cable = audio.cable_present(AUDIO_DEVICE)
+        self.mic_hint = set_props(QLabel(mic_hint(cable, audio.mic_name() if cable else None)),
+                                  role="secondary" if cable else "error")
+        self.mic_hint.setWordWrap(True)
+        self.mic_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        box.add(self.mic_hint)
         self.vcam_button = QPushButton()
         self.vcam_button.clicked.connect(lambda: self.set_vcam_enabled(not self._pipeline.vcam_enabled))
         box.add(self.vcam_button)

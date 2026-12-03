@@ -24,7 +24,7 @@ from collections.abc import Callable
 import av
 import numpy as np
 
-from .audio import AudioOut
+from .audio import MIC_FALLBACK, AudioOut
 from .decoder import Decoder
 from . import gpu
 from .lut import NV12Tables
@@ -142,6 +142,7 @@ class Pipeline:
 
         self._audio_ok = False
         self._audio_error = ""
+        self._audio_mic = MIC_FALLBACK
         self._rx_bytes = 0  # guarded by _cond: added to by the reader, reset by the decode thread
         self._status: dict = {}
 
@@ -151,6 +152,7 @@ class Pipeline:
         self.disconnect()
         self._audio_ok = self._audio.start()
         self._audio_error = "" if self._audio_ok else (self._audio.error or "audio output unavailable")
+        self._audio_mic = getattr(self._audio, "mic", "") or MIC_FALLBACK
         if not self._audio_ok:
             self._message(self._audio_error)
         with self._cond:
@@ -529,7 +531,7 @@ class Pipeline:
             "hw": bool(hw),
             "gpu": self._gpu_used and self._look is not None,
             "vcam": vcam,
-            "audio": AUDIO_DEVICE if self._audio_ok else self._audio_error,
+            "audio": self._audio_mic if self._audio_ok else self._audio_error,
         }
         if self._source is not None:
             stats["source"] = self._source.name

@@ -154,10 +154,24 @@ most refined results.
 7. ✅ Output quality: let the user lower the virtual camera's output to 720p (independent of the source size) (2026-12-03: card 02 Quality Source / 720p, remembered; the short side is scaled to 720 right after mirror/rotate, in the same swscale pass as Zoom, so the colour table and effects then run on the smaller frame; 1080p -> 1280x720, upright 720x1280; measured with `tools.bench_pipeline`, CPU path, Dreamy look: resize 1.8 ms, then colour + look effects + camera BGR 24.4 -> 12.7 ms per frame; checked live on the GPU: the camera gets 1280x720, six Source/720p switches with a look on, no GPU errors)
 8. ✅ Phone, card 02: switch off sending the phone's audio (camera only, less load on the phone) (2026-12-03: card 02 "Send to PC" on the phone, Microphone switch, remembered; off = no recording at all (unlike the PC's mic checkbox, which sends silence); STATUS `audio:false`, and the PC disables its "Phone microphone" checkbox and shows "Mic: off on the phone")
 9. ✅ Phone, card 02: switch off sending the phone's camera (mic only, less load on the phone) (2026-12-03: Camera switch in the same card; off = no encoder and the camera closed, preview included; at least one switch stays on; both apply live during a session; STATUS `video:false`, and the PC releases the virtual camera instead of holding the last frame and clears its preview. checked on the S25 Ultra over USB with a scripted client: camera off -> video stops within 1 s, STATUS `video:false`, `dumpsys media.camera` shows no active EyeX1 client, the mic keeps flowing; camera on -> CONFIG + keyframe, 30 fps again; mic off -> no AUDIO, no recording in `dumpsys audio`; mic on -> 100 packets/s again. While the camera is off the preview surface stays attached under a black cover: re-adding it right after the encoder restarts made a second camera session that killed the Qualcomm encoder)
-10. ❌ Phone mic hard to find in Windows: it arrives as "CABLE Output (VB-Audio Virtual Cable)", not under an
+10. ✅ Phone mic hard to find in Windows: it arrives as "CABLE Output (VB-Audio Virtual Cable)", not under an
     EyeX1/Samsung name (checked 2026-11-29: EyeX1 plays into "CABLE Input"; the "Galaxy S25 Ultra Hands-Free"
     mic is the phone's Bluetooth link). Options: show the device name in the app + a short guide, rename the
     endpoint, or an own "EyeX1 Microphone" driver
+    - ✅ Device name + guide (2026-12-03): card 02 always shows which microphone to pick in Zoom/Teams/Discord
+      (the real VB-Cable recording device, looked up by name, WASAPI so it isn't cut to 31 characters) and that
+      "… Hands-Free" is the phone's Bluetooth link; red "VB-Cable not found" when it's missing. The status bar now
+      names the recording device to pick (looked up) instead of "CABLE Input" (where EyeX1 plays)
+    - ✅ Rename (2026-12-03): `pc\tools\rename_mic.ps1` renames VB-Cable's recording endpoint to "EyeX1
+      Microphone (VB-Audio Virtual Cable)" (`-Restore` puts "CABLE Output" back, `-List` only shows the match).
+      It sets the endpoint description through the audio property store, like Windows Sound settings: no admin
+      needed here (UAC only if Windows refuses), applies at once, every app sees it. Matches only the capture
+      endpoint of "VB-Audio Virtual Cable" named "CABLE Output" (Voicemeeter's are left alone); "CABLE Input",
+      where EyeX1 plays, is never touched. Done on this PC; rename, re-run, restore and rename again checked.
+      A VB-Cable reinstall/update brings "CABLE Output" back: run it again. The app finds the mic by its
+      "(VB-Audio Virtual Cable)" suffix, because WDM-KS keeps listing the kernel pin as "CABLE Output (VB-Audio
+      Point)"
+    - ❌ An own "EyeX1 Microphone" audio driver
 11. ❌ Settings icon at the bottom-right of the PC window: accent colour picker (red by default, any colour)
     and a Dark/Light theme switch
 12. ❌ Usage timer: a small timer starts when the camera, the mic or both are in use, so the user sees how
