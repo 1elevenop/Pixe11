@@ -2,6 +2,7 @@ package dev.phonecam
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
@@ -18,6 +19,8 @@ import android.widget.Button
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.text.DateFormat
+import java.util.Date
 import dev.phonecam.ui.AspectSurfaceView
 
 /**
@@ -41,6 +44,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var toggle: Button
     private lateinit var sendCamera: Switch
     private lateinit var sendMic: Switch
+    private lateinit var usageView: TextView
+    private val usageTick = object : Runnable {   // the running time, once a second while visible
+        override fun run() {
+            renderUsage()
+            main.postDelayed(this, 1000)
+        }
+    }
     private var sending = Sending()
     private var toggleBg = R.drawable.bg_toggle_start   // as set by the Epoch.Button.Toggle style
     private val main = Handler(Looper.getMainLooper())
@@ -102,6 +112,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         sendCamera.setOnCheckedChangeListener { _, on -> onSending(sending.with(video = on)) }
         sendMic.setOnCheckedChangeListener { _, on -> onSending(sending.with(audio = on)) }
 
+        usageView = findViewById(R.id.usage)
+        findViewById<Button>(R.id.usageHistory).setOnClickListener { showUsageHistory() }
+
         codeView.text = pairingCode(this)
         requestMissingPermissions()
     }
@@ -110,6 +123,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         super.onStart()
         bind()
         render()
+        main.post(usageTick)
     }
 
     override fun onDestroy() {
@@ -118,6 +132,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onStop() {
+        main.removeCallbacks(usageTick)
         detach()
         unbind()
         super.onStop()
@@ -251,6 +266,31 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             toggleBg = bg
         }
         toggle.isEnabled = ui.enabled
+    }
+
+    /** Card 02: "Camera + mic 12:34" while the PC gets them, else "Not in use". */
+    private fun renderUsage() {
+        val u = service?.usage
+        usageView.text = if (u != null && u.running) {
+            val what = if (u.camera && u.mic) "Camera + mic" else if (u.camera) "Camera" else "Mic"
+            "$what ${formatDuration(u.elapsedMs())}"
+        } else "Not in use"
+    }
+
+    /** The last 100 sessions, newest first; Clear empties the log. */
+    private fun showUsageHistory() {
+        val history = service?.usage?.history ?: loadUsage(this).toMutableList()
+        val fmt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        val lines = history.map { "${fmt.format(Date(it.startMs))}  ·  ${it.kind}  ·  ${formatDuration(it.durationMs)}" }
+        AlertDialog.Builder(this)
+            .setTitle(if (lines.isEmpty()) "Usage history: nothing yet" else "Usage history (last ${lines.size})")
+            .setItems(lines.toTypedArray(), null)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Clear") { _, _ ->
+                history.clear()
+                saveUsage(this, emptyList())
+            }
+            .show()
     }
 
     private companion object {
