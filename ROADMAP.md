@@ -246,3 +246,12 @@ most refined results.
       WhatsApp video call to the phone showed EyeX1 on the far end; with the Camera app on the Windows camera,
       two DirectShow captures ran at the same time
       - ❌ Native Zoom and Teams (not installed here), the Windows 10 path
+14. ✅ Mascot as the logo (requested 2026-12-04): the bunny with red "X1X" goggles on black
+    (`art/mascot/head-goggles-dark.webp`, the user's choice) is the logo; the full-body flat bunny
+    (`figure-flat.webp`) is the small mascot art. `pc/tools/make_mascot_assets.py` builds every asset from
+    `art/mascot`: PC window icon, 40 px top-left logo, `eyex1.ico` for the exe and shortcuts (16-32 px use
+    the face only so X1X stays readable), the mascot over "No video" in the preview and a small mark in the
+    settings popup; phone launcher icon (adaptive, with a monochrome layer for themed icons), the status
+    bar notification icon, the logo next to the pairing code and the mascot over "Press Start". The
+    other two images (white-background head, 3D plush) are in `art/mascot` for later. Checked offscreen on
+    the PC in both themes; the phone build compiles, not yet looked at on a phone

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .theme import COLORS, DEFAULT_ACCENT, mono, normalise_accent, set_props
+from .theme import ASSETS_DIR, COLORS, DEFAULT_ACCENT, mono, normalise_accent, set_props
 from .usage import Session, format_duration
 from .widgets import Segmented
 
@@ -86,7 +86,17 @@ class SettingsPanel(QFrame):
         lay.setContentsMargins(16, 16, 16, 16)
         lay.setSpacing(12)
 
-        lay.addWidget(set_props(QLabel("Settings"), role="title"))
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        mark = QLabel()
+        pix = QPixmap(str(ASSETS_DIR / "eyex1-mark.png"))
+        if not pix.isNull():
+            pix = pix.scaledToHeight(56, Qt.TransformationMode.SmoothTransformation)
+            pix.setDevicePixelRatio(2.0)  # 28 px, sharp on HiDPI
+            mark.setPixmap(pix)
+        head.addWidget(mark)
+        head.addWidget(set_props(QLabel("Settings"), role="title"), 1)
+        lay.addLayout(head)
 
         lay.addWidget(QLabel("Theme"))
         self.theme_seg = Segmented()

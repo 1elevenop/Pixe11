@@ -149,6 +149,7 @@ class PreviewWidget(QWidget):
         self._buf: np.ndarray | None = None  # keeps the QImage's memory alive
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._mascot = QImage(str(ASSETS_DIR / "mascot-figure.png"))  # shown while there is no video
         self.setCursor(Qt.CursorShape.CrossCursor)
 
     def has_frame(self) -> bool:
@@ -178,8 +179,19 @@ class PreviewWidget(QWidget):
         p.fillRect(self.rect(), qcolor("surface"))
         rect = self._image_rect()
         if rect is None:
+            text_rect = self.rect()
+            if not self._mascot.isNull() and self.height() >= 260:
+                h = min(160, self.height() // 3)
+                w = h * self._mascot.width() / self._mascot.height()
+                top = (self.height() - h - 36) / 2
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                p.setOpacity(0.85)
+                p.drawImage(QRectF((self.width() - w) / 2, top, w, h), self._mascot)
+                p.setOpacity(1.0)
+                text_rect = self.rect().adjusted(0, int(top + h + 12), 0, 0)
+                text_rect.setHeight(24)
             p.setPen(qcolor("text_3"))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No video")
+            p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, "No video")
         else:
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(rect, self._img)
@@ -345,10 +357,10 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(8, 0, 0, 0)
         row.setSpacing(10)
         self.logo_label = QLabel()
-        pix = QPixmap(str(ASSETS_DIR / "eyex1-mark.png"))
+        pix = QPixmap(str(ASSETS_DIR / "eyex1-icon.png"))  # the mascot logo
         if not pix.isNull():
-            pix = pix.scaledToHeight(56, Qt.TransformationMode.SmoothTransformation)
-            pix.setDevicePixelRatio(2.0)  # 28 px tall, sharp on HiDPI screens
+            pix = pix.scaledToHeight(80, Qt.TransformationMode.SmoothTransformation)
+            pix.setDevicePixelRatio(2.0)  # 40 px tall, sharp on HiDPI screens
         self.logo_label.setPixmap(pix)
         row.addWidget(self.logo_label)
         row.addWidget(set_props(QLabel(APP_NAME), role="brand"))

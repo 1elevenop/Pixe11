@@ -701,7 +701,7 @@ class StreamService : Service() {
             this, 1, Intent(this, StreamService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("${ip ?: "No Wi-Fi"}:$PORT  ·  code $code")
             .setContentText(statusLine())
             .setOngoing(true)
