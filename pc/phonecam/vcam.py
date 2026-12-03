@@ -7,7 +7,9 @@
   pc/tools/install_mfcam.ps1: what WhatsApp and the Camera app list. Frames go as NV12 into a buffer its
   media source creates (`MFOutput`).
 
-`default_output()` sends to both when the Windows camera is installed.
+install_vcam.ps1 installs the Windows camera alone on Windows 11 (DirectShow apps see it as
+"EyeX1 (Windows Virtual Camera)"), the DirectShow camera on Windows 10, and both with -DirectShow.
+`default_output()` sends to whichever are installed.
 """
 from __future__ import annotations
 
@@ -337,18 +339,31 @@ class VirtualCamOutputs:
             o.close()
 
 
+MF_LISTED_AS = "EyeX1 (Windows Virtual Camera)"  # Windows adds the suffix everywhere but the Camera app
+
+
 def apps_hint(name: str) -> str:
     """Where the camera shows up, for the camera card. Matches what `default_output` sends to."""
-    if MF_INSTALLED_DLL.exists():
-        return f"Shows as “{name}” in WhatsApp, the Camera app, Zoom, Meet, Teams and OBS"
+    ds, mf = INSTALLED_DLL.exists(), MF_INSTALLED_DLL.exists()
+    if mf and ds:
+        return (f"Shows as “{name}” in Zoom, Meet, Teams and OBS, and as “{MF_LISTED_AS}” in WhatsApp "
+                f"(“{name}” in the Camera app)")
+    if mf:
+        return f"Pick “{MF_LISTED_AS}” in WhatsApp, Zoom, Meet, Teams and OBS (“{name}” in the Camera app)"
     return f"Shows as “{name}” in Zoom, Meet, Teams and OBS"
 
 
 def default_output():
-    """The DirectShow camera, plus the Windows (Media Foundation) camera where it is installed."""
+    """Sends to the cameras that are installed: the Windows (Media Foundation) camera, the DirectShow
+    camera, or both. With neither, the DirectShow output reports that EyeX1 is not installed."""
+    outputs = []
+    if INSTALLED_DLL.exists():
+        outputs.append(VirtualCamOutput())
     if MF_INSTALLED_DLL.exists():
-        return VirtualCamOutputs([VirtualCamOutput(), MFOutput()])
-    return VirtualCamOutput()
+        outputs.append(MFOutput())
+    if len(outputs) == 1:
+        return outputs[0]
+    return VirtualCamOutputs(outputs) if outputs else VirtualCamOutput()
 
 
 def _crop_nv12(buf: np.ndarray, w: int, h: int, cw: int, ch: int) -> np.ndarray:

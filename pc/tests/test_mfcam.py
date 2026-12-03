@@ -205,21 +205,33 @@ def test_fan_out_fails_only_when_every_output_fails():
     assert a.closed == b.closed == 1
 
 
-def test_default_output_adds_the_windows_camera_when_installed(monkeypatch, tmp_path):
-    monkeypatch.setattr(vcam, "MF_INSTALLED_DLL", tmp_path / "missing.dll")
-    assert isinstance(vcam.default_output(), vcam.VirtualCamOutput)
-    dll = tmp_path / "eyex1mfcam.dll"
-    dll.write_bytes(b"")
-    monkeypatch.setattr(vcam, "MF_INSTALLED_DLL", dll)
+def _installed(monkeypatch, tmp_path, ds: bool, mf: bool) -> None:
+    for attr, name, on in (("INSTALLED_DLL", "eyex1cam.dll", ds), ("MF_INSTALLED_DLL", "eyex1mfcam.dll", mf)):
+        path = tmp_path / name
+        if on:
+            path.write_bytes(b"")
+        elif path.exists():
+            path.unlink()
+        monkeypatch.setattr(vcam, attr, path)
+
+
+@pytest.mark.parametrize("ds,mf", [(False, False), (True, False), (False, True), (True, True)])
+def test_default_output_follows_what_is_installed(monkeypatch, tmp_path, ds, mf):
+    _installed(monkeypatch, tmp_path, ds, mf)
     out = vcam.default_output()
-    assert isinstance(out, VirtualCamOutputs)
-    assert MF_IDLE in (out.device or "")
+    if ds and mf:
+        assert isinstance(out, VirtualCamOutputs) and MF_IDLE in (out.device or "")
+    elif mf:
+        assert isinstance(out, MFOutput)
+    else:  # DirectShow alone, or nothing: the DirectShow output says "not installed"
+        assert isinstance(out, vcam.VirtualCamOutput)
 
 
-def test_apps_hint_names_whatsapp_only_with_the_windows_camera(monkeypatch, tmp_path):
-    monkeypatch.setattr(vcam, "MF_INSTALLED_DLL", tmp_path / "missing.dll")
+def test_apps_hint_names_the_cameras_that_are_installed(monkeypatch, tmp_path):
+    _installed(monkeypatch, tmp_path, ds=True, mf=False)
     assert "WhatsApp" not in vcam.apps_hint("EyeX1")
-    dll = tmp_path / "eyex1mfcam.dll"
-    dll.write_bytes(b"")
-    monkeypatch.setattr(vcam, "MF_INSTALLED_DLL", dll)
-    assert "WhatsApp" in vcam.apps_hint("EyeX1") and "Zoom" in vcam.apps_hint("EyeX1")
+    _installed(monkeypatch, tmp_path, ds=False, mf=True)
+    hint = vcam.apps_hint("EyeX1")
+    assert "WhatsApp" in hint and "Zoom" in hint and vcam.MF_LISTED_AS in hint
+    _installed(monkeypatch, tmp_path, ds=True, mf=True)
+    assert "“EyeX1” in Zoom" in vcam.apps_hint("EyeX1")

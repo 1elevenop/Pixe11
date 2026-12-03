@@ -190,8 +190,8 @@ class Pipeline:
         self._look = processor
 
     def set_vcam_enabled(self, on: bool) -> None:
-        """Off: nothing is sent to the virtual camera and it is closed (apps see it go away);
-        the preview keeps running."""
+        """Off: nothing is sent to the virtual cameras and they are closed (apps lose the DirectShow camera;
+        the Windows camera stays listed and shows "No video"); the preview keeps running."""
         self._vcam_enabled = bool(on)
         if not on:
             self._vcam.close()

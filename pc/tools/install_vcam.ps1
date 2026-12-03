@@ -1,12 +1,16 @@
-# Installs (or with -Uninstall removes) the EyeX1 cameras, asking for admin rights once (UAC):
-#   - the DirectShow camera (eyex1cam.dll in C:\Program Files\EyeX1): Zoom, Meet/Chrome, Teams, Discord, OBS;
-#   - on Windows 11 (build 22000+), the Media Foundation camera (install_mfcam.ps1, C:\Program Files\EyeX1\mf):
-#     WhatsApp and the Windows Camera app. Installing or removing it stops the Windows Frame Server service,
-#     which interrupts any camera in use, including a webcam in a call.
-# Build both first with build_vcam.ps1. Restart the EyeX1 app afterwards so it picks up the Windows camera.
+# Installs (or with -Uninstall removes) the EyeX1 camera, asking for admin rights once (UAC).
+#   - Windows 11 (build 22000+): the Windows (Media Foundation) camera (install_mfcam.ps1,
+#     C:\Program Files\EyeX1\mf). Every app lists it: "EyeX1" in the Camera app, "EyeX1 (Windows Virtual
+#     Camera)" elsewhere (WhatsApp, Zoom, Meet, Teams, Discord, OBS). A DirectShow camera from an earlier
+#     install is removed, so apps list one EyeX1. -DirectShow keeps it as well (EyeX1 then shows twice).
+#     Installing or removing stops the Windows Frame Server service, which interrupts any camera in use,
+#     including a webcam in a call.
+#   - Windows 10: the DirectShow camera (eyex1cam.dll in C:\Program Files\EyeX1).
+# Build first with build_vcam.ps1. Restart the EyeX1 app afterwards, and re-pick the camera in apps that
+# remembered the old one.
 #
-#   powershell -ExecutionPolicy Bypass -File pc\tools\install_vcam.ps1 [-Uninstall]
-param([switch]$Uninstall, [string]$Log)
+#   powershell -ExecutionPolicy Bypass -File pc\tools\install_vcam.ps1 [-Uninstall] [-DirectShow]
+param([switch]$Uninstall, [switch]$DirectShow, [string]$Log)
 $ErrorActionPreference = 'Stop'
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -15,6 +19,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     $Log = Join-Path $env:TEMP "eyex1-install-$PID.log"
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Log', "`"$Log`"")
     if ($Uninstall) { $argList += '-Uninstall' }
+    if ($DirectShow) { $argList += '-DirectShow' }
     $p = Start-Process powershell -Verb RunAs -ArgumentList $argList -Wait -PassThru
     if (Test-Path $Log) { Get-Content $Log; Remove-Item $Log -Force }
     exit $p.ExitCode
@@ -81,20 +86,25 @@ public static extern bool MoveFileEx(string from, string to, int flags);
         Write-Output 'EyeX1 cameras removed'
     }
     else {
-        $src = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\vcam\eyex1cam.dll'))
-        if (-not (Test-Path $src)) { throw "Build it first: pc\tools\build_vcam.ps1 ($src missing)" }
-        New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        if (Test-Path $dll) {
+        if ($win11) { Invoke-MF }   # first: if it fails, a DirectShow camera already here stays
+        if (-not $win11 -or $DirectShow) {
+            $src = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\vcam\eyex1cam.dll'))
+            if (-not (Test-Path $src)) { throw "Build it first: pc\tools\build_vcam.ps1 ($src missing)" }
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            if (Test-Path $dll) {
+                Unregister-Dll $dll
+                Remove-LockedFile $dll
+            }
+            Copy-Item $src $dll -Force
+            $p = Start-Process regsvr32.exe -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "regsvr32 failed ($($p.ExitCode))" }
+            Write-Output "DirectShow camera installed: $dll"
+        }
+        elseif (Test-Path $dll) {
             Unregister-Dll $dll
             Remove-LockedFile $dll
+            Write-Output 'DirectShow camera removed: on Windows 11 the Windows camera serves every app'
         }
-        Copy-Item $src $dll -Force
-        $p = Start-Process regsvr32.exe -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
-        if ($p.ExitCode -ne 0) { throw "regsvr32 failed ($($p.ExitCode))" }
-        Write-Output "DirectShow camera installed: $dll"
-
-        if ($win11) { Invoke-MF }
-        else { Write-Output 'Windows 10: the Windows (Media Foundation) camera needs Windows 11; skipped' }
     }
 }
 catch {
