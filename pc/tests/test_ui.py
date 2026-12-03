@@ -852,3 +852,32 @@ def test_modified_marker(qapp, settings):
     c.set_preset_modified(False)
     assert c.preset_combo.currentText() == "Warm"
     assert c.current_preset() == "Warm"
+
+
+def _no_marker(c):
+    return not any(c.preset_combo.itemText(i).endswith(" •") for i in range(c.preset_combo.count()))
+
+
+def test_marker_cleared_on_reset_all(qapp, settings):
+    c = _preset_panel(settings)
+    _choose(c, "Warm")
+    c.set_preset_modified(True)
+    c.effects_reset_button.click()
+    assert _no_marker(c)
+
+
+def test_marker_cleared_on_selection_change(qapp, settings):
+    c = _preset_panel(settings)
+    _choose(c, "Warm")
+    c.set_preset_modified(True)
+    _choose(c, "None")
+    assert _no_marker(c)
+
+
+def test_set_presets_clears_marker(qapp, settings):
+    from phonecam.presets import BUILTINS, Preset
+    c = _preset_panel(settings)
+    _choose(c, "Warm")
+    c.set_preset_modified(True)
+    c.set_presets(BUILTINS + [Preset("Warm", {})], "Warm")
+    assert _no_marker(c) and c.current_preset() == "Warm"

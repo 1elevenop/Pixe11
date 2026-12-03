@@ -440,11 +440,15 @@ class ControlPanel(QWidget):
         self.preset_menu_button.setMenu(menu)
         for w in (self.preset_save_as_button, self.preset_save_button, self.preset_menu_button):
             lay.addWidget(w)
+        self._preset_builtin: set[str] = set()
         self._preset_state_changed()
         return row
 
     def set_presets(self, presets: list[Preset], current: str) -> None:
-        """Refill the preset list (None, built-ins, then user presets) and select `current`; emits nothing."""
+        """Refill the preset list (None, built-ins, then user presets) and select `current`; emits nothing.
+
+        Clears the modified marker; the caller re-applies it.
+        """
         combo = self.preset_combo
         combo.blockSignals(True)
         combo.clear()
@@ -466,13 +470,19 @@ class ControlPanel(QWidget):
         base = self.preset_combo.itemText(i).removesuffix(" •")
         self.preset_combo.setItemText(i, base + " •" if on else base)
 
+    def _clear_preset_marker(self) -> None:
+        combo = self.preset_combo
+        for i in range(combo.count()):
+            combo.setItemText(i, combo.itemText(i).removesuffix(" •"))
+
     def _preset_index_changed(self, _index: int) -> None:
+        self._clear_preset_marker()
         self._preset_state_changed()
         self.preset_selected.emit(self.current_preset())
 
     def _preset_state_changed(self) -> None:
         name = self.current_preset()
-        user = bool(name) and name not in getattr(self, "_preset_builtin", set())
+        user = bool(name) and name not in self._preset_builtin
         self.preset_save_button.setEnabled(user)
         self.preset_actions["rename"].setEnabled(user)
         self.preset_actions["delete"].setEnabled(user)
@@ -523,6 +533,7 @@ class ControlPanel(QWidget):
         self.preset_combo.blockSignals(True)  # selecting None here is not a user choice
         self.preset_combo.setCurrentIndex(0)
         self.preset_combo.blockSignals(False)
+        self._clear_preset_marker()
         self._preset_state_changed()
         self.effects_changed.emit(self.effects())
 
