@@ -79,10 +79,10 @@ so the first frame after it costs ~8 ms instead of ~24 ms.
 - Lens correction/distortion, straighten, perspective, vertical/horizontal: the phone is mounted; Rotate exists
 - Lens blur, bokeh: need person detection; possible later as its own "Background blur" feature
 
-**Presets from the slider recipes** ❌
-- ❌ Re-express the 11 looks as slider presets using the user's recipe values (Section 2 of the guide below),
+**Presets from the slider recipes** ✅ (2026-12-03)
+- ✅ Re-express the 11 looks as slider presets using the user's recipe values (Section 2 of the guide below),
   so selecting a look sets visible sliders the user can tweak and save as their own preset
-- ❌ Save / load / rename user presets
+- ✅ Save / load / rename user presets
 
 **Performance target**: all sliders together keep 1080p at 30 fps, aiming for 60.
 
@@ -133,7 +133,7 @@ most refined results.
    `EYEX1_NO_GPU=1`)
 2. ❌ Merge the Output and Camera cards into one
 3. ❌ Merge the Looks and LUT cards into one
-4. ❌ Effect presets: save the Effects card's slider settings as named presets in the app, apply them any time,
+4. ✅ Effect presets (2026-12-03; user presets are JSON files in `%LOCALAPPDATA%\EyeX1\presets`): save the Effects card's slider settings as named presets in the app, apply them any time,
    and export/import them as files
 5. ❌ Sources: videos and GIFs as well as still images
 6. ❌ Smoother effect and zoom changes (ease between old and new values instead of jumping)

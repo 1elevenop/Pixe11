@@ -1,6 +1,7 @@
 import os
 import threading
 import time
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -11,6 +12,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from phonecam.controls import ControlPanel  # noqa: E402
+from phonecam.effects import Adjustments  # noqa: E402
 from phonecam.pipeline import Pipeline  # noqa: E402
 from phonecam.ui import MainWindow, parse_address  # noqa: E402
 from phonecam.vcam import VirtualCamOutput  # noqa: E402
@@ -59,7 +61,8 @@ def make_window(settings, opener=None):
         return browsers[-1]
 
     pipeline = Pipeline(vcam=VirtualCamOutput(opener=opener or Opener()), audio=FakeAudio())
-    win = MainWindow(pipeline=pipeline, browser_factory=factory, settings=settings)
+    presets_dir = Path(settings.fileName()).parent / "presets"
+    win = MainWindow(pipeline=pipeline, browser_factory=factory, settings=settings, presets_dir=presets_dir)
     return win, browsers[0]
 
 
@@ -881,3 +884,131 @@ def test_set_presets_clears_marker(qapp, settings):
     c.set_preset_modified(True)
     c.set_presets(BUILTINS + [Preset("Warm", {})], "Warm")
     assert _no_marker(c) and c.current_preset() == "Warm"
+
+
+# -- effect presets ---------------------------------------------------------
+
+def _preset_text(win):
+    return win.controls.preset_combo.currentText().replace(" (built-in)", "")
+
+
+def _pick(win, name):
+    combo = win.controls.preset_combo
+    combo.setCurrentIndex(combo.findData(name))
+
+
+def test_apply_preset_sets_sliders_and_remembers(qapp, settings):
+    win = make_window(settings)[0]
+    _pick(win, "Kodak Gold 200")
+    assert win.controls.effects().contrast == 10
+    assert settings.value("effects/preset", "", type=str) == "Kodak Gold 200"
+    win.close()
+
+
+def test_save_as_then_modified_marker(qapp, settings, monkeypatch):
+    win = make_window(settings)[0]
+    monkeypatch.setattr(win, "_ask_text", lambda *a, **k: "Warm")
+    win.controls.set_effects(win.controls.effects().with_value("contrast", 5))
+    win.controls.preset_save_as.emit()
+    assert win.presets.get("Warm") is not None
+    assert win.controls.current_preset() == "Warm"
+    assert not _preset_text(win).endswith("•")
+    win.controls.set_effects(win.controls.effects().with_value("contrast", 20))
+    win.apply_effects(win.controls.effects())
+    assert _preset_text(win) == "Warm •"
+    win.controls.preset_save.emit()
+    assert win.presets.get("Warm").values["contrast"] == 20
+    assert _preset_text(win) == "Warm"
+    win.close()
+
+
+def test_save_as_existing_asks(qapp, settings, monkeypatch):
+    win = make_window(settings)[0]
+    names = iter(["Warm", " Warm "])
+    monkeypatch.setattr(win, "_ask_text", lambda *a, **k: next(names))
+    win.controls.set_effects(win.controls.effects().with_value("contrast", 5))
+    win.controls.preset_save_as.emit()
+    win.controls.set_effects(win.controls.effects().with_value("contrast", 40))
+    asked = []
+    monkeypatch.setattr(win, "_ask_yes", lambda *a, **k: asked.append(a) or False)
+    win.controls.preset_save_as.emit()
+    assert len(asked) == 1
+    assert win.presets.get("Warm").values["contrast"] == 5
+    win.close()
+
+
+def test_delete_keeps_sliders(qapp, settings, monkeypatch):
+    win = make_window(settings)[0]
+    monkeypatch.setattr(win, "_ask_text", lambda *a, **k: "Warm")
+    win.controls.set_effects(win.controls.effects().with_value("contrast", 5))
+    win.controls.preset_save_as.emit()
+    before = win.controls.effects()
+    monkeypatch.setattr(win, "_ask_yes", lambda *a, **k: True)
+    win.controls.preset_delete.emit()
+    assert win.presets.get("Warm") is None
+    assert win.controls.current_preset() == ""
+    assert win.controls.effects() == before
+    assert settings.value("effects/preset", "x", type=str) == ""
+    win.close()
+
+
+def test_rename_user_preset(qapp, settings, monkeypatch):
+    win = make_window(settings)[0]
+    monkeypatch.setattr(win, "_ask_text", lambda *a, **k: "Warm")
+    win.controls.preset_save_as.emit()
+    monkeypatch.setattr(win, "_ask_text", lambda *a, **k: "Cool")
+    win.controls.preset_rename.emit()
+    assert win.presets.get("Warm") is None and win.presets.get("Cool") is not None
+    assert win.controls.current_preset() == "Cool"
+    assert settings.value("effects/preset", "", type=str) == "Cool"
+    win.close()
+
+
+def test_import_bad_file_warns(qapp, settings, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+    win = make_window(settings)[0]
+    bad = tmp_path / "bad.json"
+    bad.write_text("nope", encoding="utf-8")
+    monkeypatch.setattr(win, "_ask_open_path", lambda: str(bad))
+    calls = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: calls.append(a))
+    win.controls.preset_import.emit()
+    assert len(calls) == 1
+    win.close()
+
+
+def test_export_then_import(qapp, settings, monkeypatch, tmp_path):
+    win = make_window(settings)[0]
+    out = tmp_path / "gold.json"
+    _pick(win, "Kodak Gold 200")
+    monkeypatch.setattr(win, "_ask_save_path", lambda name: str(out))
+    win.controls.preset_export.emit()
+    assert out.is_file()
+    monkeypatch.setattr(win, "_ask_open_path", lambda: str(out))
+    win.controls.preset_import.emit()
+    assert win.controls.current_preset() == "Kodak Gold 200 (2)"
+    win.close()
+
+
+def test_missing_remembered_preset(qapp, settings):
+    settings.setValue("effects/preset", "Gone")
+    win = make_window(settings)[0]
+    assert win.controls.current_preset() == ""
+    win.close()
+
+
+def test_reset_all_remembers_no_preset(qapp, settings):
+    win = make_window(settings)[0]
+    _pick(win, "Kodak Gold 200")
+    win.controls.effects_reset_button.click()
+    assert settings.value("effects/preset", "x", type=str) == ""
+    win.close()
+
+
+def test_startup_marks_modified_preset(qapp, settings):
+    settings.setValue("effects/preset", "Kodak Gold 200")
+    settings.setValue("effects/contrast", 11.0)
+    win = make_window(settings)[0]
+    assert win.controls.current_preset() == "Kodak Gold 200"
+    assert _preset_text(win) == "Kodak Gold 200 •"
+    win.close()

@@ -7,6 +7,7 @@ signals so every widget update happens on the GUI thread.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from pathlib import Path
 
@@ -27,11 +28,13 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -47,6 +50,7 @@ from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
 from .pipeline import Pipeline, preview_to_stream, unzoom
+from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments
 from .sources import ImageSource, WebcamSource, list_webcams
 from .theme import ASSETS_DIR, mono, qcolor, set_props
 from .vcam import apps_hint
@@ -174,15 +178,20 @@ class PreviewWidget(QWidget):
             self.clicked.emit((pos.x() - rect.x()) / rect.width(), (pos.y() - rect.y()) / rect.height())
 
 
+def default_presets_dir() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "EyeX1" / "presets"
+
+
 class MainWindow(QMainWindow):
     def __init__(self, pipeline: Pipeline | None = None, browser_factory=PhoneBrowser,
-                 settings: QSettings | None = None):
+                 settings: QSettings | None = None, presets_dir: Path | None = None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(str(ASSETS_DIR / "eyex1-icon.png")))
         self.resize(1500, 820)
         self._pipeline = pipeline if pipeline is not None else Pipeline()
         self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
+        self.presets = PresetStore(presets_dir if presets_dir is not None else default_presets_dir())
         self._connected = False
         self._last_state = "stopped"
 
@@ -243,6 +252,13 @@ class MainWindow(QMainWindow):
         self.controls.look_strength_changed.connect(self._on_look_strength)
         self.controls.set_look_strength_pct(self._settings.value("look/strength", 100, type=int))
         self.controls.effects_changed.connect(self.apply_effects)
+        self.controls.preset_selected.connect(self._on_preset_selected)
+        self.controls.preset_save_as.connect(self._on_preset_save_as)
+        self.controls.preset_save.connect(self._on_preset_save)
+        self.controls.preset_rename.connect(self._on_preset_rename)
+        self.controls.preset_delete.connect(self._on_preset_delete)
+        self.controls.preset_export.connect(self._on_preset_export)
+        self.controls.preset_import.connect(self._on_preset_import)
         scroll = QScrollArea()
         scroll.setWidget(self.controls)
         scroll.setWidgetResizable(True)
@@ -263,6 +279,8 @@ class MainWindow(QMainWindow):
         for sl in SLIDERS:
             saved = saved.with_value(sl.key, self._settings.value(f"effects/{sl.key}", 0.0, type=float))
         self.controls.set_effects(saved)
+        remembered = self._settings.value("effects/preset", "", type=str)
+        self._refresh_presets(remembered if self.presets.get(remembered) is not None else "")
         self._restoring = False
         self._update_colour()  # one bake for the restored LUT, look and effects together
         self._update_film()
@@ -761,8 +779,153 @@ class MainWindow(QMainWindow):
         per-frame effects (only what changed is prepared again)."""
         for sl in SLIDERS:
             self._settings.setValue(f"effects/{sl.key}", getattr(adj, sl.key))
+        self._settings.setValue("effects/preset", self.controls.current_preset())
+        self._update_preset_marker()
         self._update_colour()
         self._update_film()
+
+    # -- presets ----------------------------------------------------------
+
+    def _ask_text(self, title: str, label: str, text: str = "") -> str | None:
+        value, ok = QInputDialog.getText(self, title, label, text=text)
+        return value if ok else None
+
+    def _ask_yes(self, title: str, text: str) -> bool:
+        return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
+
+    def _ask_open_path(self) -> str:
+        path, _ = QFileDialog.getOpenFileName(self, "Import preset", "", "EyeX1 presets (*.json);;All files (*)")
+        return path
+
+    def _ask_save_path(self, name: str) -> str:
+        path, _ = QFileDialog.getSaveFileName(self, "Export preset", f"{name}.json", "EyeX1 presets (*.json)")
+        return path
+
+    def _refresh_presets(self, current: str) -> None:
+        """Refill the preset list, select `current` and show whether the sliders still match it."""
+        self.controls.set_presets(self.presets.all(), current)
+        self._settings.setValue("effects/preset", self.controls.current_preset())
+        self._update_preset_marker()
+
+    def _update_preset_marker(self) -> None:
+        name = self.controls.current_preset()
+        preset = self.presets.get(name) if name else None
+        eff = self.controls.effects()
+        self.controls.set_preset_modified(preset is not None and eff != apply_preset(preset, eff))
+
+    def _activate_preset(self, name: str) -> None:
+        """Put a preset's values on the sliders (zoom and pan stay) and make it the current one."""
+        self._refresh_presets(name)
+        self.controls.set_effects(apply_preset(self.presets.get(name), self.controls.effects()))
+        self.apply_effects(self.controls.effects())
+
+    def _on_preset_selected(self, name: str) -> None:
+        preset = self.presets.get(name) if name else None
+        self.controls.set_effects(apply_preset(preset, self.controls.effects()))
+        self.apply_effects(self.controls.effects())
+
+    def _ask_preset_name(self, title: str, text: str = "", *, same_ok: str | None = None) -> str | None:
+        """Ask for a valid new preset name, asking again after an error. None = cancelled.
+        `same_ok`: a name the answer may equal (case-insensitively), as when renaming."""
+        while True:
+            answer = self._ask_text(title, "Preset name:", text)
+            if answer is None:
+                return None
+            name = answer.strip()
+            if same_ok is not None and name.casefold() == same_ok.casefold() and name:
+                return name
+            if (err := check_name(self.presets, name)) is None:
+                return name
+            QMessageBox.warning(self, title, err)
+            text = name
+
+    def _on_preset_save_as(self) -> None:
+        title = "Save preset"
+        text = ""
+        while True:
+            answer = self._ask_text(title, "Preset name:", text)
+            if answer is None:
+                return
+            name = answer.strip()
+            existing = next((p for p in self.presets.user() if p.name.strip().casefold() == name.casefold()), None)
+            if existing is not None:
+                if not self._ask_yes(title, f'A preset named "{existing.name}" exists. Replace it?'):
+                    return
+                name = existing.name
+                break
+            if (err := check_name(self.presets, name)) is None:
+                break
+            QMessageBox.warning(self, title, err)
+            text = name
+        try:
+            self.presets.save(from_adjustments(name, self.controls.effects()))
+        except (PresetError, OSError) as e:
+            QMessageBox.warning(self, title, str(e))
+            return
+        self._refresh_presets(name)
+
+    def _current_user_preset(self) -> Preset | None:
+        p = self.presets.get(self.controls.current_preset())
+        return p if p is not None and not p.builtin else None
+
+    def _on_preset_save(self) -> None:
+        p = self._current_user_preset()
+        if p is None:
+            return
+        try:
+            self.presets.save(from_adjustments(p.name, self.controls.effects()))
+        except (PresetError, OSError) as e:
+            QMessageBox.warning(self, "Save preset", str(e))
+            return
+        self._update_preset_marker()
+
+    def _on_preset_rename(self) -> None:
+        p = self._current_user_preset()
+        if p is None:
+            return
+        new = self._ask_preset_name("Rename preset", p.name, same_ok=p.name)
+        if new is None or new == p.name:
+            return
+        try:
+            self.presets.rename(p.name, new)
+        except (PresetError, OSError) as e:
+            QMessageBox.warning(self, "Rename preset", str(e))
+            return
+        self._refresh_presets(new)
+
+    def _on_preset_delete(self) -> None:
+        p = self._current_user_preset()
+        if p is None or not self._ask_yes("Delete preset", f'Delete the preset "{p.name}"?'):
+            return
+        try:
+            self.presets.delete(p.name)
+        except (PresetError, OSError) as e:
+            QMessageBox.warning(self, "Delete preset", str(e))
+            return
+        self._refresh_presets("")  # the sliders keep their values
+
+    def _on_preset_export(self) -> None:
+        name = self.controls.current_preset()
+        if not name:
+            return
+        path = self._ask_save_path(name)
+        if not path:
+            return
+        try:
+            self.presets.export_file(name, Path(path))
+        except (PresetError, OSError) as e:
+            QMessageBox.warning(self, "Export preset", str(e))
+
+    def _on_preset_import(self) -> None:
+        path = self._ask_open_path()
+        if not path:
+            return
+        try:
+            imported = self.presets.import_file(Path(path))
+        except (PresetError, OSError) as e:
+            QMessageBox.warning(self, "Import preset", str(e))
+            return
+        self._activate_preset(imported.name)
 
     def _on_look_strength(self, pct: int) -> None:
         self._settings.setValue("look/strength", pct)
