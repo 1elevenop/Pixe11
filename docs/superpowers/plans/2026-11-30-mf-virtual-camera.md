@@ -226,3 +226,20 @@ softcam is gone. If one doesn't, add a YUY2 or RGB32 type converted in the sourc
   list exactly one EyeX1; Windows 10 keeps the DirectShow camera.
 - **Done when:** a real WhatsApp video call shows EyeX1, and Zoom, Meet/Chrome, Teams, Discord and OBS
   still do. Update README (camera section) and ROADMAP with the results.
+
+### Phase 4 progress (2026-12-03)
+
+- `fa4f1ba`: on Windows 11 `install_vcam.ps1` installs only the Windows camera and removes the DirectShow one
+  (`-DirectShow` keeps both); the app sends to whichever are installed. After it, DirectShow apps list one
+  camera, "EyeX1 (Windows Virtual Camera)", and the DirectShow CLSID is gone.
+- **Blocker: the Windows camera serves one app at a time.** With one client on it (the Camera app, or an
+  ffmpeg dshow capture getting 30 fps), a second ffmpeg capture gets 0 frames ("I/O error"), not even the
+  "No video" frame, so its stream never starts. The real webcam serves two ffmpeg captures at once (both
+  30 fps), and the DirectShow camera allowed several readers. So OBS plus a call would break.
+  - Not the shared buffer: a second source instance reuses the existing mapping.
+  - Not the missing descriptor attributes: copying `MF_DEVICESTREAM_FRAMESERVER_SHARED` (and the other
+    stream attributes) onto the stream descriptor changed nothing (tried, reverted).
+  - Open: whether Windows shares virtual cameras at all (test: two clients on Phone Link's virtual camera),
+    or a trace from inside Frame Server (`Environment` value on the FrameServer service, admin).
+- Until that is settled, `-DirectShow` (both cameras, two EyeX1 entries in DirectShow apps) keeps several apps
+  working at once.

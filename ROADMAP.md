@@ -179,3 +179,8 @@ most refined results.
       camera; a DLL still loaded by an app (Brave and NVIDIA Broadcast load it just by listing cameras) is moved
       aside and deleted at reboot
     - ❌ Phase 4: exactly one EyeX1 in every app, a real WhatsApp call; Windows 10 keeps DirectShow
+      - ✅ Windows 11 installs only the Windows camera (`-DirectShow` keeps both); the app follows what is installed
+      - ❌ The Windows camera serves one app at a time (a second client gets no frames; the real webcam and the
+        DirectShow camera serve several). Blocks dropping DirectShow until solved or accepted
+      - ❌ Per-app check (OBS, Discord, Edge/Brave, WhatsApp) and a real WhatsApp call
+      - ❌ Native Zoom and Teams (not installed here), Windows 10 path
