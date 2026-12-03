@@ -214,6 +214,9 @@ softcam is gone. If one doesn't, add a YUY2 or RGB32 type converted in the sourc
     Phone Link's), the dshow list shows no EyeX1; `eyex1cam.dll` moved aside and scheduled, mf folder deleted.
   - reinstall: exit 0; both CLSIDs back, one "EyeX1" and one "EyeX1 (Windows Virtual Camera)", the mf folder
     readable by Users and ALL APPLICATION PACKAGES; ffmpeg captured both (Windows camera at 30.0 fps).
+- Only Frame Server loads `eyex1mfcam.dll`: with the Windows Camera app showing EyeX1 (1080p30, frames
+  served) no process in the user's session had it mapped (WhatsApp running in the tray didn't either). So
+  stopping Frame Server is enough to free it, and the MF files need no move-aside.
 - App: Start/Stop already drove both (`VirtualCamOutputs.close`), now covered by a test; the camera card names
   WhatsApp and the Camera app when the Windows camera is installed. PyInstaller needs nothing new (ctypes only).
 
