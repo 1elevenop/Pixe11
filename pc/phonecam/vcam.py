@@ -7,9 +7,9 @@
   pc/tools/install_mfcam.ps1: what WhatsApp and the Camera app list. Frames go as NV12 into a buffer its
   media source creates (`MFOutput`).
 
-install_vcam.ps1 installs the Windows camera alone on Windows 11 (DirectShow apps see it as
-"EyeX1 (Windows Virtual Camera)"), the DirectShow camera on Windows 10, and both with -DirectShow.
-`default_output()` sends to whichever are installed.
+install_vcam.ps1 installs both on Windows 11 (Windows lets one app at a time use a virtual camera, so
+the DirectShow camera stays for several apps at once) and the DirectShow camera alone on Windows 10;
+-WindowsCameraOnly drops the DirectShow one. `default_output()` sends to whichever are installed.
 """
 from __future__ import annotations
 

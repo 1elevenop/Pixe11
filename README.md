@@ -34,11 +34,15 @@ powershell -ExecutionPolicy Bypass -File pc\tools\install_vcam.ps1
 
 The second asks for admin rights once (UAC) and installs two cameras into `C:\Program Files\EyeX1`:
 
-- a DirectShow camera, "EyeX1": Zoom, Meet/Chrome, Teams, Discord and OBS list it;
-- on Windows 11, a Windows (Media Foundation) camera, listed as "EyeX1" in WhatsApp and the Windows Camera
-  app, and as "EyeX1 (Windows Virtual Camera)" in DirectShow apps.
+- a DirectShow camera, "EyeX1": Zoom, Meet/Chrome, Teams, Discord and OBS list it, and several of them can
+  use it at once;
+- on Windows 11, a Windows (Media Foundation) camera for WhatsApp and the Windows Camera app. It is listed as
+  "EyeX1 (Windows Virtual Camera)" ("EyeX1" in the Camera app), in the other apps too.
 
-`install_vcam.ps1 -Uninstall` removes both. Installing or removing restarts the Windows camera service,
+So on Windows 11 most apps list EyeX1 twice: pick "EyeX1", and "EyeX1 (Windows Virtual Camera)" only where
+that is the one offered (WhatsApp). Windows lets only one app at a time use a virtual camera (Phone Link's
+too), which is why the DirectShow camera stays. `install_vcam.ps1 -WindowsCameraOnly` installs the Windows
+camera alone: one EyeX1 everywhere, one app at a time. `install_vcam.ps1 -Uninstall` removes both. Installing or removing restarts the Windows camera service,
 which briefly interrupts any camera in use (a webcam in a call too). Restart the EyeX1 app afterwards, and
 fully quit WhatsApp (it keeps running in the tray) so it lists the new camera. Start/Stop virtual camera in
 the app drives both.
