@@ -27,6 +27,7 @@ import dev.phonecam.camera.CameraCaps
 import dev.phonecam.camera.CameraController
 import dev.phonecam.camera.ControlHandler
 import dev.phonecam.camera.Size2
+import dev.phonecam.camera.SizeCap
 import dev.phonecam.camera.availableCodecs
 import dev.phonecam.camera.helloJson
 import dev.phonecam.camera.previewSize
@@ -101,7 +102,7 @@ class StreamService : Service() {
     private var cameraId = "0"
     private var codecs = listOf("h264")
     private var preview: Surface? = null
-    private val fallback = ConfigFallback()
+    private val fallback = ConfigFallback { ConfigFallback.chainFor(h264Sizes(cameraId), codecs) }
     private var cameras = mapOf<String, CameraCaps>()
     private var controls: ControlHandler? = null   // null until the camera list is read
     private var defaultCameraId = "0"               // HELLO's first camera
@@ -306,6 +307,10 @@ class StreamService : Service() {
 
     // ---- control thread ----
 
+    /** Sizes the H.264 encoder and camera [id] can stream (empty when unknown). */
+    private fun h264Sizes(id: String): List<SizeCap> =
+        cameras[id]?.let { it.codecSizes["h264"] ?: it.sizes }.orEmpty()
+
     private fun readCameras() {
         codecs = availableCodecs()
         val caps = withDefaultFirst(readCameraCaps(cameraManager, codecs, ::log))   // HELLO index 0 = default camera
@@ -313,6 +318,8 @@ class StreamService : Service() {
         cameras = caps.associateBy { it.id }
         cameraId = caps.firstOrNull()?.id ?: cameraId
         defaultCameraId = cameraId
+        // Weak or software-only encoders may not offer 1080p: start with what this camera can stream.
+        cameras[cameraId]?.let { c -> cfg = cfg.fitTo(c.codecSizes[cfg.codec] ?: c.sizes, codecs) ?: cfg }
         previewSize = previewSize(lensCharacteristics(cameraManager, cameraId), cfg)
         controls = ControlHandler(
             cameras[cameraId] ?: CameraCaps(cameraId),
