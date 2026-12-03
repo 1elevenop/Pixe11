@@ -124,7 +124,7 @@ def test_pipeline_end_to_end(fake_phone, make_pipeline):
     assert s["mbps"] > 0
     assert isinstance(s["hw"], bool)
     assert s["vcam"] == "Fake Cam"
-    assert s["audio"] == "CABLE Input"
+    assert s["audio"] == "CABLE Output (VB-Audio Virtual Cable)"  # the mic apps must pick
     assert s["battery"] == 80 and s["charging"] is True and s["temp_c"] == 30.0
     assert rec.hellos and rec.hellos[0]["cameras"][0]["id"] == "0"
     assert "streaming" in rec.states

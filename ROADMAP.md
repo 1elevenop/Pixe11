@@ -154,10 +154,17 @@ most refined results.
 7. ✅ Output quality: let the user lower the virtual camera's output to 720p (independent of the source size) (2026-12-03: card 02 Quality Source / 720p, remembered; the short side is scaled to 720 right after mirror/rotate, in the same swscale pass as Zoom, so the colour table and effects then run on the smaller frame; 1080p -> 1280x720, upright 720x1280; measured with `tools.bench_pipeline`, CPU path, Dreamy look: resize 1.8 ms, then colour + look effects + camera BGR 24.4 -> 12.7 ms per frame; checked live on the GPU: the camera gets 1280x720, six Source/720p switches with a look on, no GPU errors)
 8. ❌ Phone, card 02: switch off sending the phone's audio (camera only, less load on the phone)
 9. ❌ Phone, card 02: switch off sending the phone's camera (mic only, less load on the phone)
-10. ❌ Phone mic hard to find in Windows: it arrives as "CABLE Output (VB-Audio Virtual Cable)", not under an
+10. ✅ Phone mic hard to find in Windows: it arrives as "CABLE Output (VB-Audio Virtual Cable)", not under an
     EyeX1/Samsung name (checked 2026-11-29: EyeX1 plays into "CABLE Input"; the "Galaxy S25 Ultra Hands-Free"
     mic is the phone's Bluetooth link). Options: show the device name in the app + a short guide, rename the
     endpoint, or an own "EyeX1 Microphone" driver
+    - ✅ Device name + guide (2026-12-03): card 02 always shows which microphone to pick in Zoom/Teams/Discord
+      (the real VB-Cable recording device, looked up by name, WASAPI so it isn't cut to 31 characters) and that
+      "… Hands-Free" is the phone's Bluetooth link; red "VB-Cable not found" when it's missing. The status bar now
+      says "Mic: CABLE Output (…)" (the device to pick) instead of "CABLE Input" (where EyeX1 plays)
+    - ❌ Rename the VB-Cable capture endpoint to "EyeX1 Microphone" (admin; changes it for every app; may be
+      reset by a VB-Cable update)
+    - ❌ An own "EyeX1 Microphone" audio driver
 11. ❌ Settings icon at the bottom-right of the PC window: accent colour picker (red by default, any colour)
     and a Dark/Light theme switch
 12. ❌ Usage timer: a small timer starts when the camera, the mic or both are in use, so the user sees how
