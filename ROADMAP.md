@@ -161,7 +161,7 @@ most refined results.
     - ✅ Device name + guide (2026-12-03): card 02 always shows which microphone to pick in Zoom/Teams/Discord
       (the real VB-Cable recording device, looked up by name, WASAPI so it isn't cut to 31 characters) and that
       "… Hands-Free" is the phone's Bluetooth link; red "VB-Cable not found" when it's missing. The status bar now
-      says "Mic: CABLE Output (…)" (the device to pick) instead of "CABLE Input" (where EyeX1 plays)
+      names the recording device to pick (looked up) instead of "CABLE Input" (where EyeX1 plays)
     - ✅ Rename (2026-12-03): `pc\tools\rename_mic.ps1` renames VB-Cable's recording endpoint to "EyeX1
       Microphone (VB-Audio Virtual Cable)" (`-Restore` puts "CABLE Output" back, `-List` only shows the match).
       It sets the endpoint description through the audio property store, like Windows Sound settings: no admin
