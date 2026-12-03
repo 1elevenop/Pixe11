@@ -532,6 +532,9 @@ class Pipeline:
             "gpu": self._gpu_used and self._look is not None,
             "vcam": vcam,
             "audio": self._audio_mic if self._audio_ok else self._audio_error,
+            # usage timer: EyeX1 is delivering video to the virtual camera / phone audio to VB-Cable
+            "camera_active": bool(self._vcam_enabled and phone_video and self._vcam.device and fps > 0),
+            "mic_active": bool(self._client is not None and self._audio_ok and status.get("audio") is not False),
         }
         if self._source is not None:
             stats["source"] = self._source.name

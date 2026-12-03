@@ -192,10 +192,22 @@ most refined results.
       "(VB-Audio Virtual Cable)" suffix, because WDM-KS keeps listing the kernel pin as "CABLE Output (VB-Audio
       Point)"
     - ❌ An own "EyeX1 Microphone" audio driver
-11. ❌ Settings icon at the bottom-right of the PC window: accent colour picker (red by default, any colour)
-    and a Dark/Light theme switch
-12. ❌ Usage timer: a small timer starts when the camera, the mic or both are in use, so the user sees how
-    long; log the last 100 durations. PC: in the bottom-right settings; phone: in card 02
+11. ✅ Settings icon at the bottom-right of the PC window: accent colour picker (red by default, any colour)
+    and a Dark/Light theme switch (2026-12-04: a gear at the right of the status bar opens a settings popup;
+    8 accent swatches (red first) + "Custom..." for any colour, Dark/Light, both applied live and remembered
+    (`ui/theme`, `ui/accent`). `theme.py` now has a dark and a light palette; text on the accent is black or
+    white by its luminance, the danger red stays red whatever the accent, and the tab/primary-button colours
+    are their own tokens per palette. Checked by eye offscreen: dark + red/violet, light + blue/amber, the
+    popup in both; not yet looked at in the packaged exe)
+12. ✅ Usage timer: a small timer starts when the camera, the mic or both are in use, so the user sees how
+    long; log the last 100 durations. PC: in the bottom-right settings; phone: in card 02 (2026-12-04)
+    - "In use" = EyeX1 is delivering it: video into the virtual camera / phone audio into VB-Cable on the PC;
+      a connected PC getting the camera / mic on the phone. Whether an app is actually watching can't be
+      told: softcam's connected flag never resets once an app has connected
+    - PC: "Camera + mic 12:34" next to the gear; the popup lists the last 100 sessions (start, what, how
+      long), "Clear history"; sessions under 1 s are not logged; `usage/history` (JSON). `usage.py`, tested
+    - Phone: card 02 shows the running time, "Usage history" lists the last 100 (with Clear); kept in the
+      app's preferences. `UsageLog.kt`, unit-tested; not yet run on a phone
 13. ✅ EyeX1 in WhatsApp and the Windows Camera app (requested 2026-11-30): they list only Media Foundation
     cameras, and EyeX1 is a DirectShow filter. Add a Media Foundation virtual camera (`MFCreateVirtualCamera`,
     Windows 11). Plan: `docs/superpowers/plans/2026-11-30-mf-virtual-camera.md`. Until then, WhatsApp Web in

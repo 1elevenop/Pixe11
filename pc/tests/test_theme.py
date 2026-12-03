@@ -86,3 +86,22 @@ def test_card_animates_height_when_shown(qapp):
     QTest.qWait(theme.MOTION["enter"] + 150)
     assert card.frame.isVisible() and card.frame.maximumHeight() == QWIDGETSIZE_MAX
     card.close()
+
+
+def test_on_colour_picks_readable_text():
+    assert theme.on_colour("#ffffff") == "#000000" and theme.on_colour("#000000") == "#ffffff"
+    assert theme.on_colour(theme.DEFAULT_ACCENT) == "#000000"  # as the original token
+    assert theme.on_colour("#3d7bff") == "#000000" and theme.on_colour("#1a237e") == "#ffffff"
+
+
+def test_set_theme_light_and_custom_accent(qapp):
+    theme.set_theme("light", "#1A237E")
+    c = theme.COLORS
+    assert theme.current_mode() == "light" and c["accent"] == "#1a237e" and c["on_accent"] == "#ffffff"
+    assert c["bg"] == theme.PALETTES["light"]["bg"] and c["danger"] != c["accent"]
+    qss = theme.stylesheet()
+    assert "#1a237e" in qss and theme.PALETTES["light"]["on_tab"] in qss and "{{" not in qss
+    theme.set_theme("purple", "not a colour")  # unknown values fall back
+    assert theme.current_mode() == "dark" and c["accent"] == theme.DEFAULT_ACCENT
+    # every token the stylesheet uses exists in both palettes
+    assert set(theme.PALETTES["dark"]) == set(theme.PALETTES["light"])

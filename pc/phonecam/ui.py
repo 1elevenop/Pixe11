@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, QPointF, QRectF, QSettings, Qt, Signal
+from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QCloseEvent,
     QIcon,
@@ -54,7 +54,10 @@ from . import audio, gpu
 from .pipeline import AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
+from . import theme
+from .settings_panel import SettingsPanel, gear_icon
 from .theme import ASSETS_DIR, mono, qcolor, set_props
+from .usage import UsageTimer, format_duration, history_from_json, history_to_json
 from .vcam import apps_hint
 from .widgets import Card, Segmented
 
@@ -202,6 +205,9 @@ class MainWindow(QMainWindow):
         self.resize(1500, 820)
         self._pipeline = pipeline if pipeline is not None else Pipeline()
         self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
+        theme.restyle(self._settings.value("ui/theme", "dark", type=str),
+                      self._settings.value("ui/accent", theme.DEFAULT_ACCENT, type=str))
+        self.usage = UsageTimer(history_from_json(self._settings.value("usage/history", "", type=str)))
         self.presets = PresetStore(presets_dir if presets_dir is not None else default_presets_dir())
         self.presets.refresh()
         self._connected = False
@@ -499,7 +505,76 @@ class MainWindow(QMainWindow):
         for w in (self.fps_label, self.mbps_label, self.decode_label, self.battery_label,
                   self.temp_label, self.vcam_label, self.audio_label):
             bar.addWidget(w)
+        self.usage_label = QLabel()
+        self.usage_label.setToolTip("How long EyeX1 has been delivering the camera, the phone mic or both")
+        bar.addPermanentWidget(self.usage_label)
+        self.settings_button = QPushButton()
+        self.settings_button.setIcon(gear_icon(qcolor("text_2")))
+        self.settings_button.setToolTip("Settings: theme, accent colour, usage history")
+        self.settings_button.setAccessibleName("Settings")
+        self.settings_button.setFixedSize(32, 26)
+        set_props(self.settings_button, role="icon")
+        self.settings_button.clicked.connect(self.show_settings)
+        bar.addPermanentWidget(self.settings_button)
+        self.settings_panel = SettingsPanel(self)
+        self.settings_panel.theme_changed.connect(lambda mode: self.set_theme(mode, None))
+        self.settings_panel.accent_changed.connect(lambda accent: self.set_theme(None, accent))
+        self.settings_panel.clear_history.connect(self._clear_usage)
+        self._usage_tick = QTimer(self)
+        self._usage_tick.setInterval(1000)
+        self._usage_tick.timeout.connect(self._show_usage)
+        self._usage_tick.start()
+        self._show_usage()
         self._reset_stats()
+
+    # -- settings: theme, accent, usage timer --------------------------------
+
+    def show_settings(self) -> None:
+        self.settings_panel.set_state(theme.current_mode(), theme.COLORS["accent"])
+        self._show_usage()
+        self.settings_panel.set_usage(self.usage_label.text(), self.usage.history)
+        corner = self.settings_button.mapToGlobal(QPoint(self.settings_button.width(), 0))
+        self.settings_panel.popup_at(corner)
+
+    def set_theme(self, mode: str | None, accent: str | None) -> None:
+        """Dark/Light and the accent colour, applied live and remembered; None keeps the current one."""
+        mode = mode or theme.current_mode()
+        accent = theme.normalise_accent(accent or theme.COLORS["accent"])
+        theme.restyle(mode, accent)
+        self._settings.setValue("ui/theme", theme.current_mode())
+        self._settings.setValue("ui/accent", accent)
+        self.settings_panel.set_state(theme.current_mode(), accent)
+        self.settings_button.setIcon(gear_icon(qcolor("text_2")))
+        self.preview.update()
+
+    def _update_usage(self, camera: bool, mic: bool) -> None:
+        if self.usage.update(camera, mic) is not None:
+            self._save_usage()
+        self._show_usage()
+
+    def _stop_usage(self) -> None:
+        if self.usage.stop() is not None:
+            self._save_usage()
+        self._show_usage()
+
+    def _save_usage(self) -> None:
+        self._settings.setValue("usage/history", history_to_json(self.usage.history))
+
+    def _clear_usage(self) -> None:
+        self.usage.history.clear()
+        self._save_usage()
+        self._show_usage()
+
+    def _show_usage(self) -> None:
+        if self.usage.running:
+            what = ("Camera + mic" if self.usage.camera and self.usage.mic
+                    else "Camera" if self.usage.camera else "Mic" if self.usage.mic else "In use")
+            text = f"{what} {format_duration(self.usage.elapsed())}"
+        else:
+            text = "Not in use"
+        self.usage_label.setText(text)
+        if self.settings_panel.isVisible():
+            self.settings_panel.set_usage(text, self.usage.history)
 
     def _reset_stats(self) -> None:
         self.fps_label.setText("-- fps")
@@ -571,6 +646,7 @@ class MainWindow(QMainWindow):
         set_props(self.vcam_button, role="" if on else "primary")
         if not on:
             self.vcam_label.setText("Virtual camera: off")
+            self._update_usage(False, self.usage.mic)
 
     def _connect(self) -> None:
         mode = self.source_mode()
@@ -619,6 +695,7 @@ class MainWindow(QMainWindow):
         self._connected = False
         self._pipeline.disconnect()
         self._update_buttons()
+        self._stop_usage()
 
     def _update_buttons(self) -> None:
         self.connect_button.setEnabled(not self._connected)
@@ -656,6 +733,7 @@ class MainWindow(QMainWindow):
             self.preview.clear()  # mic only: no stale last frame
         self.vcam_label.setText(f"Virtual camera: {s.get('vcam', '--')}")
         self.audio_label.setText(f"Mic: {s.get('audio', '--')}")
+        self._update_usage(bool(s.get("camera_active")), bool(s.get("mic_active")))
 
     def _show_phone_battery(self, pct: int, charging: bool) -> None:
         """'Phone battery 85% · charging' in the Source card; red at LOW_BATTERY % or less when not charging."""
@@ -691,6 +769,7 @@ class MainWindow(QMainWindow):
             self.controls.set_hello(None)
             self.preview.clear()
             self._reset_stats()
+            self._stop_usage()
 
     def _on_phones(self, phones: list[FoundPhone]) -> None:
         self.phone_list.clear()
