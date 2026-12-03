@@ -34,9 +34,6 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
-                android:drawableTop="@drawable/mascot_figure"
-                android:drawablePadding="@dimen/space_8"
-                android:gravity="center"
                 android:text="Press Start" />
         </FrameLayout>
 
@@ -106,7 +103,7 @@
                             android:layout_height="36dp"
                             android:adjustViewBounds="true"
                             android:contentDescription="EyeX1"
-                            android:src="@drawable/ic_eyex1_logo" />
+                            android:src="@drawable/ic_eyex1_mark" />
                     </LinearLayout>
 
                     <TextView
@@ -172,22 +169,6 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/space_4"
                         android:text="Off: the phone stops capturing it. One stays on." />
-
-                    <TextView
-                        android:id="@+id/usage"
-                        style="@style/Epoch.Text.Mono"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_8"
-                        android:text="Not in use" />
-
-                    <Button
-                        android:id="@+id/usageHistory"
-                        style="@style/Epoch.Button.Secondary"
-                        android:layout_width="match_parent"
-                        android:layout_height="@dimen/touch_target"
-                        android:layout_marginTop="@dimen/space_8"
-                        android:text="Usage history" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>

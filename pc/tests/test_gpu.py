@@ -47,62 +47,6 @@ def work():
             out = g.apply(film_processor(look, 1.0, Adjustments(**kw), seed=5), frame, W, H)
             d = np.abs(cpu.astype(int) - out.astype(int))
             res[f"slider:{name}:{look_key}"] = {"max": int(d.max()), "mean": float(d.mean()), "same": float((d == 0).mean())}
-    # step 4b: transform + colour table on the GPU must be the CPU's bytes exactly
-    from phonecam.effects import bake
-    from phonecam.transform import nv12_transform
-    tab_a = bake(Adjustments(exposure=.4, saturation=30, grade_shadows_sat=40, mix_red_hue=25))
-    worst = 0
-    for mirror in (False, True):
-        for flip in (False, True):
-            for rot in (0, 90, 180, 270):
-                for tab in (None, tab_a):
-                    buf, ow, oh = nv12_transform(frame, W, H, mirror, flip, rot)
-                    cpu = buf if tab is None else tab.apply(buf, ow, oh)
-                    out, gw, gh = g.process(frame, W, H, mirror, flip, rot, tables=tab)
-                    worst = max(worst, 999 if (gw, gh) != (ow, oh) else int(np.abs(cpu.astype(int) - out.astype(int)).max()))
-    res["4b_exact_max"] = worst
-    tab_b = bake(Adjustments(exposure=-.5, temperature=40))  # same size: must not reuse tab_a's upload
-    out = g.process(frame, W, H, tables=tab_b)[0]
-    res["4b_new_table_max"] = int(np.abs(tab_b.apply(frame, W, H).astype(int) - out.astype(int)).max())
-    res["4b_noop_same"] = bool((g.process(frame, W, H)[0] == frame).all())
-    for look_key in ("dreamy", "cinestill800t", "portra400"):  # the whole chain with effects
-        mk = lambda: film_processor(looks.LOOKS_BY_KEY[look_key], 1.0, Adjustments(fx_sharpen=40), seed=5)
-        buf, ow, oh = nv12_transform(frame, W, H, True, False, 90)
-        cpu = mk().apply(tab_a.apply(buf, ow, oh), ow, oh)
-        out = g.process(frame, W, H, True, False, 90, tables=tab_a, proc=mk())[0]
-        d = np.abs(cpu.astype(int) - out.astype(int))
-        res[f"4b_chain:{look_key}"] = {"max": int(d.max()), "mean": float(d.mean())}
-    # the pipeline routes the chain to the GPU (and to CPU transform/zoom + GPU colour with Zoom/720p)
-    import av
-    sys.path.insert(0, "tests")
-    from test_pipeline import FakeAudio, Opener
-    from phonecam.pipeline import Pipeline
-    from phonecam.vcam import VirtualCamOutput
-    av_frame = av.VideoFrame.from_ndarray(frame, format="nv12")
-    def run(use_gpu, setup):
-        gpu.set_enabled(use_gpu)
-        pl = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
-        setup(pl)
-        out = pl._transformed(av_frame)
-        used = pl._gpu_used
-        pl._gpu_release()
-        return out, used
-    cases = {
-        "mirror_colour_look": lambda pl: (pl.set_transform(True, False, 90), pl.set_colour(tab_a),
-                                          pl.set_look(film_processor(looks.LOOKS_BY_KEY["dreamy"], 1.0, Adjustments(), seed=5))),
-        "colour_only": lambda pl: pl.set_colour(tab_a),
-        "zoom_colour_look": lambda pl: (pl.set_transform(True, False, 0), pl.set_zoom(1.5, 0.2, -0.1), pl.set_colour(tab_a),
-                                        pl.set_look(film_processor(looks.LOOKS_BY_KEY["cinestill800t"], 1.0, Adjustments(), seed=5))),
-        "cap_720_colour": lambda pl: (pl.set_output_max(240), pl.set_colour(tab_a)),
-    }
-    for name, setup in cases.items():
-        (gb, gw, gh, _), gused = run(True, setup)
-        (cb, cw, ch, _), cused = run(False, setup)
-        same = (gw, gh) == (cw, ch)
-        d = np.abs(gb.astype(int) - cb.astype(int)) if same else None
-        res[f"pipe:{name}"] = {"size_same": same, "gpu_used": gused, "cpu_used_gpu": cused,
-                               "max": int(d.max()) if same else 999, "mean": float(d.mean()) if same else 999.0}
-    gpu.set_enabled(True)
     try:
         g.apply(looks.LookProcessor(looks.LOOKS_BY_KEY["bw"], 1.0), frame[:-2], W, H)
         res["bad_shape"] = "accepted"
@@ -197,22 +141,3 @@ def test_a_gpu_error_falls_back_to_the_cpu_once(monkeypatch):
     assert np.array_equal(out, cpu) and p._gpu_failed and not p._gpu_used
     p._look_effects(proc, frame, 64, 36, owned=False)  # no second attempt, no second message
     assert sum("GPU effects stopped" in m for m in messages) <= 1
-
-
-def test_gpu_transform_and_colour_table_are_exact(gpu_results):
-    assert gpu_results["4b_exact_max"] == 0  # every mirror/flip/rotate, with and without a table
-    assert gpu_results["4b_new_table_max"] == 0  # a new bake of the same size is uploaded
-    assert gpu_results["4b_noop_same"]
-
-
-def test_gpu_whole_chain_matches_the_cpu(gpu_results):
-    for key in ("dreamy", "cinestill800t", "portra400"):
-        r = gpu_results[f"4b_chain:{key}"]
-        assert r["max"] <= 3 and r["mean"] < 0.5, (key, r)
-
-
-def test_pipeline_sends_the_chain_to_the_gpu(gpu_results):
-    for name in ("mirror_colour_look", "colour_only", "zoom_colour_look", "cap_720_colour"):
-        r = gpu_results[f"pipe:{name}"]
-        assert r["size_same"] and r["gpu_used"] and not r["cpu_used_gpu"], (name, r)
-        assert r["max"] <= 3 and r["mean"] < 0.5, (name, r)

@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, QSettings, Qt, Signal
 from PySide6.QtGui import (
     QCloseEvent,
     QIcon,
@@ -54,10 +54,7 @@ from . import audio, gpu
 from .pipeline import AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
-from . import theme
-from .settings_panel import SettingsPanel, gear_icon
-from .theme import ASSETS_DIR, glow, mono, qcolor, set_props
-from .usage import UsageTimer, format_duration, history_from_json, history_to_json
+from .theme import ASSETS_DIR, mono, qcolor, set_props
 from .vcam import apps_hint
 from .widgets import Card, Segmented
 
@@ -149,7 +146,6 @@ class PreviewWidget(QWidget):
         self._buf: np.ndarray | None = None  # keeps the QImage's memory alive
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self._mascot = QImage(str(ASSETS_DIR / "mascot-figure.png"))  # shown while there is no video
         self.setCursor(Qt.CursorShape.CrossCursor)
 
     def has_frame(self) -> bool:
@@ -179,19 +175,8 @@ class PreviewWidget(QWidget):
         p.fillRect(self.rect(), qcolor("surface"))
         rect = self._image_rect()
         if rect is None:
-            text_rect = self.rect()
-            if not self._mascot.isNull() and self.height() >= 260:
-                h = min(160, self.height() // 3)
-                w = h * self._mascot.width() / self._mascot.height()
-                top = (self.height() - h - 36) / 2
-                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-                p.setOpacity(0.85)
-                p.drawImage(QRectF((self.width() - w) / 2, top, w, h), self._mascot)
-                p.setOpacity(1.0)
-                text_rect = self.rect().adjusted(0, int(top + h + 12), 0, 0)
-                text_rect.setHeight(24)
             p.setPen(qcolor("text_3"))
-            p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, "No video")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No video")
         else:
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(rect, self._img)
@@ -217,9 +202,6 @@ class MainWindow(QMainWindow):
         self.resize(1500, 820)
         self._pipeline = pipeline if pipeline is not None else Pipeline()
         self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
-        theme.restyle(self._settings.value("ui/theme", "dark", type=str),
-                      self._settings.value("ui/accent", theme.DEFAULT_ACCENT, type=str))
-        self.usage = UsageTimer(history_from_json(self._settings.value("usage/history", "", type=str)))
         self.presets = PresetStore(presets_dir if presets_dir is not None else default_presets_dir())
         self.presets.refresh()
         self._connected = False
@@ -293,7 +275,8 @@ class MainWindow(QMainWindow):
         scroll.setWidget(self.controls)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._controls_scroll = scroll  # its width is set by _fit_controls once every setting is restored
+        scroll.setFixedWidth(self.controls.sizeHint().width() + scroll.verticalScrollBar().sizeHint().width()
+                             + 2 * scroll.frameWidth())
         layout.addWidget(scroll)
         self.setCentralWidget(central)
         self._restore_cards()
@@ -315,7 +298,6 @@ class MainWindow(QMainWindow):
         remembered = self._settings.value("effects/preset", "", type=str)
         self._refresh_presets(remembered if self.presets.get(remembered) is not None else "")
         self._restoring = False
-        self._fit_controls()
         self._update_colour()  # one bake for the restored LUT, look and effects together
         self._update_film()
 
@@ -323,18 +305,6 @@ class MainWindow(QMainWindow):
         self._browser.start()
 
     # -- construction ---------------------------------------------------
-
-    def _fit_controls(self) -> None:
-        """The right-hand panel as wide as its content needs, with combos that don't grow later."""
-        scroll = self._controls_scroll
-        for combo in self.controls.findChildren(QComboBox):
-            # Qt's default sizes a combo to its longest entry when first shown (long preset or camera
-            # names), which widened the panel past this fixed width and clipped every row
-            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(10)
-        self.controls.ensurePolished()
-        scroll.setFixedWidth(self.controls.sizeHint().width() + scroll.verticalScrollBar().sizeHint().width()
-                             + 2 * scroll.frameWidth())
 
     def cards(self) -> list[Card]:
         return sorted(self.centralWidget().findChildren(Card), key=lambda card: card.index)
@@ -369,9 +339,13 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(8, 0, 0, 0)
         row.setSpacing(10)
         self.logo_label = QLabel()
-        row.addWidget(glow(self.logo_label, radius=32, strength=235))
-        row.addWidget(glow(set_props(QLabel(APP_NAME), role="brand"), radius=24, strength=225))
-        self._paint_logo()
+        pix = QPixmap(str(ASSETS_DIR / "eyex1-mark.png"))
+        if not pix.isNull():
+            pix = pix.scaledToHeight(56, Qt.TransformationMode.SmoothTransformation)
+            pix.setDevicePixelRatio(2.0)  # 28 px tall, sharp on HiDPI screens
+        self.logo_label.setPixmap(pix)
+        row.addWidget(self.logo_label)
+        row.addWidget(set_props(QLabel(APP_NAME), role="brand"))
         row.addStretch(1)
         return row
 
@@ -392,7 +366,7 @@ class MainWindow(QMainWindow):
         self.source_pages.setCurrentIndex(self.source_seg.currentIndex())
         self.source_seg.currentIndexChanged.connect(self._on_source_mode)
         buttons = QHBoxLayout()
-        self.connect_button = glow(set_props(QPushButton(), role="primary"), radius=24, strength=210)
+        self.connect_button = set_props(QPushButton(), role="primary")
         self.connect_button.clicked.connect(self._connect)
         self.disconnect_button = QPushButton()
         self.disconnect_button.clicked.connect(self._disconnect)
@@ -525,100 +499,7 @@ class MainWindow(QMainWindow):
         for w in (self.fps_label, self.mbps_label, self.decode_label, self.battery_label,
                   self.temp_label, self.vcam_label, self.audio_label):
             bar.addWidget(w)
-        self.usage_icon = QLabel()
-        self.usage_icon.setPixmap(theme.tinted_icon("timer", size=16))
-        bar.addPermanentWidget(self.usage_icon)
-        self.usage_label = set_props(QLabel(), role="value")
-        self.usage_label.setToolTip("How long EyeX1 has been delivering the camera, the phone mic or both")
-        bar.addPermanentWidget(self.usage_label)
-        self.settings_button = QPushButton()
-        self.settings_button.setIcon(gear_icon(qcolor("accent")))
-        glow(self.settings_button, radius=18, strength=210)
-        self.settings_button.setToolTip("Settings: theme, accent colour, usage history")
-        self.settings_button.setAccessibleName("Settings")
-        self.settings_button.setFixedSize(32, 26)
-        set_props(self.settings_button, role="icon")
-        self.settings_button.clicked.connect(self.show_settings)
-        bar.addPermanentWidget(self.settings_button)
-        self.settings_panel = SettingsPanel(self)
-        self.settings_panel.theme_changed.connect(lambda mode: self.set_theme(mode, None))
-        self.settings_panel.accent_changed.connect(lambda accent: self.set_theme(None, accent))
-        self.settings_panel.clear_history.connect(self._clear_usage)
-        self._usage_tick = QTimer(self)
-        self._usage_tick.setInterval(1000)
-        self._usage_tick.timeout.connect(self._show_usage)
-        self._usage_tick.start()
-        self._show_usage()
         self._reset_stats()
-
-    # -- settings: theme, accent, usage timer --------------------------------
-
-    def _paint_logo(self) -> None:
-        """The mascot logo with its X1X in the accent: top-left, window icon, settings popup."""
-        img = theme.accent_logo(ASSETS_DIR / "eyex1-icon.png")
-        if img.isNull():
-            return
-        self.setWindowIcon(QIcon(QPixmap.fromImage(img)))
-        pix = QPixmap.fromImage(img).scaledToHeight(80, Qt.TransformationMode.SmoothTransformation)
-        pix.setDevicePixelRatio(2.0)  # 40 px tall, sharp on HiDPI screens
-        self.logo_label.setPixmap(pix)
-
-    def _paint_accent_art(self) -> None:
-        """Everything drawn in the accent that a stylesheet can't colour: logo, icons."""
-        self._paint_logo()
-        for card in self.cards():
-            card.refresh_icon()
-        if hasattr(self, "settings_button"):
-            self.settings_button.setIcon(gear_icon(qcolor("accent")))
-            self.usage_icon.setPixmap(theme.tinted_icon("timer", size=16))
-            self.settings_panel.refresh_art()
-
-    def show_settings(self) -> None:
-        self.settings_panel.set_state(theme.current_mode(), theme.COLORS["accent"])
-        self._show_usage()
-        self.settings_panel.set_usage(self.usage_label.text(), self.usage.history)
-        corner = self.settings_button.mapToGlobal(QPoint(self.settings_button.width(), 0))
-        self.settings_panel.popup_at(corner)
-
-    def set_theme(self, mode: str | None, accent: str | None) -> None:
-        """Dark/Light and the accent colour, applied live and remembered; None keeps the current one."""
-        mode = mode or theme.current_mode()
-        accent = theme.normalise_accent(accent or theme.COLORS["accent"])
-        theme.restyle(mode, accent)
-        self._settings.setValue("ui/theme", theme.current_mode())
-        self._settings.setValue("ui/accent", accent)
-        self.settings_panel.set_state(theme.current_mode(), accent)
-        self._paint_accent_art()
-        self.preview.update()
-
-    def _update_usage(self, camera: bool, mic: bool) -> None:
-        if self.usage.update(camera, mic) is not None:
-            self._save_usage()
-        self._show_usage()
-
-    def _stop_usage(self) -> None:
-        if self.usage.stop() is not None:
-            self._save_usage()
-        self._show_usage()
-
-    def _save_usage(self) -> None:
-        self._settings.setValue("usage/history", history_to_json(self.usage.history))
-
-    def _clear_usage(self) -> None:
-        self.usage.history.clear()
-        self._save_usage()
-        self._show_usage()
-
-    def _show_usage(self) -> None:
-        if self.usage.running:
-            what = ("Camera + mic" if self.usage.camera and self.usage.mic
-                    else "Camera" if self.usage.camera else "Mic" if self.usage.mic else "In use")
-            text = f"{what} {format_duration(self.usage.elapsed())}"
-        else:
-            text = "Not in use"
-        self.usage_label.setText(text)
-        if self.settings_panel.isVisible():
-            self.settings_panel.set_usage(text, self.usage.history)
 
     def _reset_stats(self) -> None:
         self.fps_label.setText("-- fps")
@@ -690,7 +571,6 @@ class MainWindow(QMainWindow):
         set_props(self.vcam_button, role="" if on else "primary")
         if not on:
             self.vcam_label.setText("Virtual camera: off")
-            self._update_usage(False, self.usage.mic)
 
     def _connect(self) -> None:
         mode = self.source_mode()
@@ -739,7 +619,6 @@ class MainWindow(QMainWindow):
         self._connected = False
         self._pipeline.disconnect()
         self._update_buttons()
-        self._stop_usage()
 
     def _update_buttons(self) -> None:
         self.connect_button.setEnabled(not self._connected)
@@ -763,9 +642,9 @@ class MainWindow(QMainWindow):
         self.mbps_label.setText(f"{s.get('mbps', 0):.1f} Mbit/s")
         if "source" in s:
             self.mbps_label.setText("")
-            self.decode_label.setText(s["source"] + (" · GPU" if s.get("gpu") else ""))
+            self.decode_label.setText(s["source"] + (" · GPU effects" if s.get("gpu") else ""))
         else:
-            self.decode_label.setText(("HW decode" if s.get("hw") else "SW decode") + (" · GPU" if s.get("gpu") else ""))
+            self.decode_label.setText(("HW decode" if s.get("hw") else "SW decode") + (" · GPU effects" if s.get("gpu") else ""))
         if "battery" in s:
             self.battery_label.setText(f"Battery {s['battery']}%" + (" (charging)" if s.get("charging") else ""))
             self._show_phone_battery(int(s["battery"]), bool(s.get("charging")))
@@ -777,7 +656,6 @@ class MainWindow(QMainWindow):
             self.preview.clear()  # mic only: no stale last frame
         self.vcam_label.setText(f"Virtual camera: {s.get('vcam', '--')}")
         self.audio_label.setText(f"Mic: {s.get('audio', '--')}")
-        self._update_usage(bool(s.get("camera_active")), bool(s.get("mic_active")))
 
     def _show_phone_battery(self, pct: int, charging: bool) -> None:
         """'Phone battery 85% · charging' in the Source card; red at LOW_BATTERY % or less when not charging."""
@@ -813,7 +691,6 @@ class MainWindow(QMainWindow):
             self.controls.set_hello(None)
             self.preview.clear()
             self._reset_stats()
-            self._stop_usage()
 
     def _on_phones(self, phones: list[FoundPhone]) -> None:
         self.phone_list.clear()
@@ -1160,12 +1037,6 @@ class MainWindow(QMainWindow):
 
     def _apply_lut(self) -> None:
         self._update_colour()  # 0 % (or no LUT) leaves it out of the colour table
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        if not getattr(self, "_fitted_on_show", False):  # the stylesheet's padding is known only now
-            self._fitted_on_show = True
-            self._fit_controls()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._browser.stop()

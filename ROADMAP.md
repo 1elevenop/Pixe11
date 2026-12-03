@@ -49,14 +49,6 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
     lock `stop()` needs; they still call the codec directly), and an encoder with no output for 4 s
     (`media/StallWatch.kt`, unit-tested) counts as a failed config, so the fallback chain takes over. Not
     reproduced in 6 later HEVC runs, so the watchdog has not yet fired on a real stall
-  - ✅ Android 9 emulator (AVD `eyex1_api28`, Google APIs x86_64, emulated cameras, 2026-12-04): the back
-    camera lists only 1280x720, so the start config came up as 720p30 H.264 on its own (the no-1080p path
-    above, for real): 174/174 frames decoded at 29 fps, audio 100 packets/s; front camera 224/224 decoded.
-    A 720p 6 Mbit/s re-request was confirmed only after the probe's 15 s deadline while the PC was busy
-    (tests, a build and the emulator at once): to re-run on a quiet PC
-  - ❌ Android 12, 14 and 15 emulators (`eyex1_api31/34/35`, images installed): booted, installed and built
-    HELLO, but the stream test did not finish (a probe setup mistake, then the API 31 boot timed out); re-run
-    `emu_test.ps1`-style: boot, `install -g`, tap Start, read the code with `run-as`, `probe_phone.py`
   - ❌ Real phones: a Pixel, Android 9/10 and 12, 14/15
 - ✅ Phones without HEVC / with weak encoders (2026-12-03): the start config is fitted to what the default camera's
   encoder offers (720p when 1080p is not listed); a failing config falls back to last good, then 1080p30 (or 720p)
@@ -87,9 +79,7 @@ Colour sliders cost nothing extra per frame; spatial effects (blur, grain, lens�
   a slider change shows after ~0.3 s (60 ms wait + ~0.25 s bake on a worker thread; latest change wins);
   with colour mix and grading in use the bake is ~0.45 s; it is still one table pass per frame
   (3.2–4.5 ms at 1080p depending on the run)
-- ✅ 1080p60 with a look, by measurement (2026-12-04, after step 4b): GPU output chain 3.7 ms (mirror + colour +
-  Dreamy) + d3d11va decode 4.7 + camera BGR 1.7 + preview 1.5 ≈ 11.6 ms of the 16.7 ms budget (was ~10 ms
-  output path alone). Not yet run live at 60 fps from a phone
+- ❌ 1080p60 with a look: ~10 ms output path + ~5 ms decode + ~2 ms camera BGR is right at the 16.7 ms budget → speed step 4b
 
 **A. Basic light & tone**
 - ✅ 1 Exposure · ✅ 2 Contrast · ✅ 3 Highlights · ✅ 4 Shadows · ✅ 5 Whites · ✅ 6 Blacks
@@ -144,21 +134,9 @@ so the first frame after it costs ~8 ms instead of ~24 ms.
   1080p frame 8–15 ms → 1.7–5 ms; whole output path with LUT + look + effects 18.8 → 10.1 ms
   (20.9 → 14.6 ms with mirror on); at 2160p look effects 55–62 ms → 3–5 ms. Checked in a packaged build
   (log: "GPU ready")
-- ✅ 4b GPU for the rest (2026-12-04): `GpuEffects.process` runs mirror/flip/rotate and the colour table as a
-  first GPU pass (texture lookups, the same bytes as `nv12_transform` + `NV12Tables.apply`: byte-exact in all
-  16 mirror/flip/rotate cases, tested), then the look's effects, with one upload and one readback. Zoom and
-  the 720p cap keep the CPU transform + swscale, then the GPU does colour + effects. The pipeline uses it
-  whenever there is a transform, a colour table or look effects; the CPU path stays as the fallback (no GPU,
-  the user's switch, a GL error); the status bar says "GPU". Per 1080p frame, `tools.bench_pipeline` on an
-  RTX 3080 Ti: colour only 2.8 → 1.3 ms; colour + Dreamy 6.2 → 3.7 ms; mirror + colour + Dreamy 9.0 →
-  3.7 ms; rotate 90 + colour + Dreamy 3.9 ms. Same result as the CPU within 3 code values (tested through
-  the pipeline, Zoom and 720p included). Kept on the CPU on purpose: the glow maps (1/8 size, built from the
-  post-colour Y, which is read back only when the look has glow or halation, so both paths match) and the
-  camera's NV12→BGR (a second 6 MB readback would cost about what swscale's 1.7 ms saves, and the Windows
-  camera and the preview need NV12 anyway)
-- ✅ 4c Section C's spatial sliders on the GPU: already so (grain, glow, halation, light leaks, vignette,
-  sharpen, clarity/soften and chromatic aberration all run in the two effect shaders, each checked against
-  the CPU in `test_gpu.py`); Zoom stays on swscale
+- ❌ 4b GPU for the rest: transform, colour table and the camera's NV12→BGR in the same GPU pass, the glow
+  maps too (what is left on the CPU: ~4 ms colour table, ~3 ms mirror/rotate, ~2 ms BGR, ~3 ms glow maps)
+- ❌ 4c Section C's new spatial sliders written as GPU shaders from the start
 - ❌ 5 Re-measure decode on a real phone stream (d3d11va 4.8 ms incl. copy vs software 1.7 ms on a test clip)
 - Measured before (1080p, this PC): decode 4.8 · transform 2.5–2.9 · LUT 3.1 · look 13.5–14.8 ·
   effects 2.8 · camera NV12→BGR 1.8 · preview 1.9 → worst case ~32 ms/frame
@@ -214,22 +192,10 @@ most refined results.
       "(VB-Audio Virtual Cable)" suffix, because WDM-KS keeps listing the kernel pin as "CABLE Output (VB-Audio
       Point)"
     - ❌ An own "EyeX1 Microphone" audio driver
-11. ✅ Settings icon at the bottom-right of the PC window: accent colour picker (red by default, any colour)
-    and a Dark/Light theme switch (2026-12-04: a gear at the right of the status bar opens a settings popup;
-    8 accent swatches (red first) + "Custom..." for any colour, Dark/Light, both applied live and remembered
-    (`ui/theme`, `ui/accent`). `theme.py` now has a dark and a light palette; text on the accent is black or
-    white by its luminance, the danger red stays red whatever the accent, and the tab/primary-button colours
-    are their own tokens per palette. Checked by eye offscreen: dark + red/violet, light + blue/amber, the
-    popup in both; not yet looked at in the packaged exe)
-12. ✅ Usage timer: a small timer starts when the camera, the mic or both are in use, so the user sees how
-    long; log the last 100 durations. PC: in the bottom-right settings; phone: in card 02 (2026-12-04)
-    - "In use" = EyeX1 is delivering it: video into the virtual camera / phone audio into VB-Cable on the PC;
-      a connected PC getting the camera / mic on the phone. Whether an app is actually watching can't be
-      told: softcam's connected flag never resets once an app has connected
-    - PC: "Camera + mic 12:34" next to the gear; the popup lists the last 100 sessions (start, what, how
-      long), "Clear history"; sessions under 1 s are not logged; `usage/history` (JSON). `usage.py`, tested
-    - Phone: card 02 shows the running time, "Usage history" lists the last 100 (with Clear); kept in the
-      app's preferences. `UsageLog.kt`, unit-tested; not yet run on a phone
+11. ❌ Settings icon at the bottom-right of the PC window: accent colour picker (red by default, any colour)
+    and a Dark/Light theme switch
+12. ❌ Usage timer: a small timer starts when the camera, the mic or both are in use, so the user sees how
+    long; log the last 100 durations. PC: in the bottom-right settings; phone: in card 02
 13. ✅ EyeX1 in WhatsApp and the Windows Camera app (requested 2026-11-30): they list only Media Foundation
     cameras, and EyeX1 is a DirectShow filter. Add a Media Foundation virtual camera (`MFCreateVirtualCamera`,
     Windows 11). Plan: `docs/superpowers/plans/2026-11-30-mf-virtual-camera.md`. Until then, WhatsApp Web in
@@ -268,32 +234,3 @@ most refined results.
       WhatsApp video call to the phone showed EyeX1 on the far end; with the Camera app on the Windows camera,
       two DirectShow captures ran at the same time
       - ❌ Native Zoom and Teams (not installed here), the Windows 10 path
-14. ✅ Mascot as the logo (requested 2026-12-04): the bunny with red "X1X" goggles on black
-    (`art/mascot/head-goggles-logo.webp`, the user's choice) is the logo; the full-body flat bunny
-    (`figure-flat.webp`) is the small mascot art. `pc/tools/make_mascot_assets.py` builds every asset from
-    `art/mascot`: PC window icon, 40 px top-left logo, `eyex1.ico` for the exe and shortcuts (16-32 px use
-    the face only so X1X stays readable), the mascot over "No video" in the preview and a small mark in the
-    settings popup; phone launcher icon (adaptive, with a monochrome layer for themed icons), the status
-    bar notification icon, the logo next to the pairing code and the mascot over "Press Start". The
-    other two images (white-background head, 3D plush) are in `art/mascot` for later. Checked offscreen on
-    the PC in both themes; the phone build compiles, not yet looked at on a phone
-    - ✅ Whole ears (2026-12-04): the first source cut the ear tips off. The user supplied the final logo
-      with whole ears (`art/mascot/head-goggles-logo.webp`); every icon is rebuilt from it (the whole head
-      on black; the Android launcher art sized so the ears stay inside a round mask; 16-32 px keep the
-      face crop so X1X stays readable)
-15. ✅ Right-hand panel clipped its rows (reported 2026-12-04; also on master): the panel's width was fixed
-    when the window was built, but Qt grows a combo box to its longest entry when first shown (the preset
-    list holds long look names), so the Effects card needed 507 px in a 372 px panel and every row lost its
-    right edge (look names, Clear, Save as, AE). Now the panel's combos keep a fixed minimum length, the
-    preset buttons sit on their own row under the list, the "⋯" button (a glyph the font lacks) reads
-    "More", and the width is measured again on first show: 370 px needed, 370 px given
-16. ✅ Accent everywhere + neon (requested 2026-12-04): the accent colour now drives the card tabs (outlined,
-    accent text), section headings, slider values, the brand name, the usage timer, slider fill and handle,
-    the gear, and the logo's "X1X" (recoloured from red at run time, top-left, window icon and settings
-    popup). Section icons for each card (Source, Virtual camera, Stream, Camera & output, Looks & LUT,
-    Effects) plus a timer icon were drawn in Affinity as neon line icons with an outer glow
-    (`art/icons/eyex1-icons.afdesign`, exported white on transparent to `phonecam/assets/icons`) and are
-    tinted with the accent, glow included. A neon glow (zero-offset accent shadow) sits on the logo, brand
-    name, card tabs, Connect and the gear, and follows the accent and theme live. Body text stays neutral
-    for readability. Checked offscreen in dark and light with red, violet, blue and amber; tested
-    (`test_theme.py`)
