@@ -56,7 +56,7 @@ from .presets import Preset, PresetError, PresetStore, apply as apply_preset, ch
 from .sources import ImageSource, WebcamSource, list_webcams
 from . import theme
 from .settings_panel import SettingsPanel, gear_icon
-from .theme import ASSETS_DIR, mono, qcolor, set_props
+from .theme import ASSETS_DIR, glow, mono, qcolor, set_props
 from .usage import UsageTimer, format_duration, history_from_json, history_to_json
 from .vcam import apps_hint
 from .widgets import Card, Segmented
@@ -369,13 +369,9 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(8, 0, 0, 0)
         row.setSpacing(10)
         self.logo_label = QLabel()
-        pix = QPixmap(str(ASSETS_DIR / "eyex1-icon.png"))  # the mascot logo
-        if not pix.isNull():
-            pix = pix.scaledToHeight(80, Qt.TransformationMode.SmoothTransformation)
-            pix.setDevicePixelRatio(2.0)  # 40 px tall, sharp on HiDPI screens
-        self.logo_label.setPixmap(pix)
-        row.addWidget(self.logo_label)
-        row.addWidget(set_props(QLabel(APP_NAME), role="brand"))
+        row.addWidget(glow(self.logo_label, radius=32, strength=235))
+        row.addWidget(glow(set_props(QLabel(APP_NAME), role="brand"), radius=24, strength=225))
+        self._paint_logo()
         row.addStretch(1)
         return row
 
@@ -396,7 +392,7 @@ class MainWindow(QMainWindow):
         self.source_pages.setCurrentIndex(self.source_seg.currentIndex())
         self.source_seg.currentIndexChanged.connect(self._on_source_mode)
         buttons = QHBoxLayout()
-        self.connect_button = set_props(QPushButton(), role="primary")
+        self.connect_button = glow(set_props(QPushButton(), role="primary"), radius=24, strength=210)
         self.connect_button.clicked.connect(self._connect)
         self.disconnect_button = QPushButton()
         self.disconnect_button.clicked.connect(self._disconnect)
@@ -529,11 +525,15 @@ class MainWindow(QMainWindow):
         for w in (self.fps_label, self.mbps_label, self.decode_label, self.battery_label,
                   self.temp_label, self.vcam_label, self.audio_label):
             bar.addWidget(w)
-        self.usage_label = QLabel()
+        self.usage_icon = QLabel()
+        self.usage_icon.setPixmap(theme.tinted_icon("timer", size=16))
+        bar.addPermanentWidget(self.usage_icon)
+        self.usage_label = set_props(QLabel(), role="value")
         self.usage_label.setToolTip("How long EyeX1 has been delivering the camera, the phone mic or both")
         bar.addPermanentWidget(self.usage_label)
         self.settings_button = QPushButton()
-        self.settings_button.setIcon(gear_icon(qcolor("text_2")))
+        self.settings_button.setIcon(gear_icon(qcolor("accent")))
+        glow(self.settings_button, radius=18, strength=210)
         self.settings_button.setToolTip("Settings: theme, accent colour, usage history")
         self.settings_button.setAccessibleName("Settings")
         self.settings_button.setFixedSize(32, 26)
@@ -553,6 +553,26 @@ class MainWindow(QMainWindow):
 
     # -- settings: theme, accent, usage timer --------------------------------
 
+    def _paint_logo(self) -> None:
+        """The mascot logo with its X1X in the accent: top-left, window icon, settings popup."""
+        img = theme.accent_logo(ASSETS_DIR / "eyex1-icon.png")
+        if img.isNull():
+            return
+        self.setWindowIcon(QIcon(QPixmap.fromImage(img)))
+        pix = QPixmap.fromImage(img).scaledToHeight(80, Qt.TransformationMode.SmoothTransformation)
+        pix.setDevicePixelRatio(2.0)  # 40 px tall, sharp on HiDPI screens
+        self.logo_label.setPixmap(pix)
+
+    def _paint_accent_art(self) -> None:
+        """Everything drawn in the accent that a stylesheet can't colour: logo, icons."""
+        self._paint_logo()
+        for card in self.cards():
+            card.refresh_icon()
+        if hasattr(self, "settings_button"):
+            self.settings_button.setIcon(gear_icon(qcolor("accent")))
+            self.usage_icon.setPixmap(theme.tinted_icon("timer", size=16))
+            self.settings_panel.refresh_art()
+
     def show_settings(self) -> None:
         self.settings_panel.set_state(theme.current_mode(), theme.COLORS["accent"])
         self._show_usage()
@@ -568,7 +588,7 @@ class MainWindow(QMainWindow):
         self._settings.setValue("ui/theme", theme.current_mode())
         self._settings.setValue("ui/accent", accent)
         self.settings_panel.set_state(theme.current_mode(), accent)
-        self.settings_button.setIcon(gear_icon(qcolor("text_2")))
+        self._paint_accent_art()
         self.preview.update()
 
     def _update_usage(self, camera: bool, mic: bool) -> None:

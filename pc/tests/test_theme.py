@@ -105,3 +105,28 @@ def test_set_theme_light_and_custom_accent(qapp):
     assert theme.current_mode() == "dark" and c["accent"] == theme.DEFAULT_ACCENT
     # every token the stylesheet uses exists in both palettes
     assert set(theme.PALETTES["dark"]) == set(theme.PALETTES["light"])
+
+
+def test_accent_art_follows_the_accent(qapp):
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QLabel
+
+    theme.set_theme("dark", "#3d7bff")
+    for name in ("source", "vcam", "stream", "output", "looks", "effects", "timer"):
+        pix = theme.tinted_icon(name, size=16)
+        assert not pix.isNull() and pix.width() == 32  # drawn at 2x
+        img = pix.toImage().convertToFormat(pix.toImage().Format.Format_ARGB32)  # not premultiplied
+        solid = [img.pixelColor(x, y) for x in range(32) for y in range(32) if img.pixelColor(x, y).alpha() >= 250]
+        assert solid and all(abs(c.red() - 61) + abs(c.green() - 123) + abs(c.blue() - 255) < 12 for c in solid), name
+    logo = theme.accent_logo(theme.ASSETS_DIR / "eyex1-icon.png")
+    reds = blues = 0
+    for y in range(0, logo.height(), 2):
+        for x in range(0, logo.width(), 2):
+            c = logo.pixelColor(x, y)
+            reds += c.red() > 200 and c.green() < 60 and c.blue() < 60
+            blues += c.blue() > 200 and c.red() < 90 and c.green() < 150
+    assert reds == 0 and blues > 100  # X1X recoloured, nothing red left
+    label = theme.glow(QLabel("x"))
+    assert label.graphicsEffect().color().name() == "#3d7bff"
+    theme.restyle("light", "#ec4899")
+    assert label.graphicsEffect().color().name() == "#ec4899"  # glows follow the accent

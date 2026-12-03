@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .theme import ASSETS_DIR, COLORS, DEFAULT_ACCENT, mono, normalise_accent, set_props
+from .theme import ASSETS_DIR, COLORS, DEFAULT_ACCENT, accent_logo, glow, mono, normalise_accent, set_props
 from .usage import Session, format_duration
 from .widgets import Segmented
 
@@ -88,13 +88,8 @@ class SettingsPanel(QFrame):
 
         head = QHBoxLayout()
         head.setSpacing(10)
-        mark = QLabel()
-        pix = QPixmap(str(ASSETS_DIR / "eyex1-mark.png"))
-        if not pix.isNull():
-            pix = pix.scaledToHeight(56, Qt.TransformationMode.SmoothTransformation)
-            pix.setDevicePixelRatio(2.0)  # 28 px, sharp on HiDPI
-            mark.setPixmap(pix)
-        head.addWidget(mark)
+        self._mark = QLabel()
+        head.addWidget(glow(self._mark, radius=14, strength=150))
         head.addWidget(set_props(QLabel("Settings"), role="title"), 1)
         lay.addLayout(head)
 
@@ -144,6 +139,15 @@ class SettingsPanel(QFrame):
         foot.addWidget(clear)
         lay.addLayout(foot)
         self._accent = DEFAULT_ACCENT
+        self.refresh_art()
+
+    def refresh_art(self) -> None:
+        """The small mark with its X1X in the current accent."""
+        img = accent_logo(ASSETS_DIR / "eyex1-mark.png")
+        if not img.isNull():
+            pix = QPixmap.fromImage(img).scaledToHeight(56, Qt.TransformationMode.SmoothTransformation)
+            pix.setDevicePixelRatio(2.0)  # 28 px, sharp on HiDPI
+            self._mark.setPixmap(pix)
 
     @staticmethod
     def _swatch_qss(colour: str) -> str:

@@ -80,7 +80,7 @@ class SliderRow(QWidget):
     def __init__(self, parent: QWidget | None = None, debounce_ms: int = DEBOUNCE_MS):
         super().__init__(parent)
         self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.label = mono(QLabel())
+        self.label = set_props(mono(QLabel()), role="value")
         self.label.setMinimumWidth(70)
         self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row = QHBoxLayout(self)
@@ -230,7 +230,7 @@ class ControlPanel(QWidget):
 
     def _build_camera(self, box: Card) -> None:
         form = _form(box)
-        form.addRow(set_props(QLabel("Phone camera"), role="secondary"))
+        form.addRow(set_props(QLabel("Phone camera"), role="section"))
         self.zoom = SliderRow()
         self.zoom.changed.connect(lambda r: self._send({"cmd": "zoom", "ratio": r}))
         form.addRow("Zoom", self.zoom)
@@ -278,7 +278,7 @@ class ControlPanel(QWidget):
 
     def _build_output(self, box: Card) -> None:
         form = _form(box)
-        form.addRow(set_props(QLabel("Output (every source)"), role="secondary"))
+        form.addRow(set_props(QLabel("Output (every source)"), role="section"))
         self.mirror_check = QCheckBox("Mirror")
         self.flip_check = QCheckBox("Flip")
         row = QHBoxLayout()
@@ -305,7 +305,7 @@ class ControlPanel(QWidget):
         return box
 
     def _build_looks(self, box: Card) -> None:
-        box.add(set_props(QLabel("Looks"), role="secondary"))
+        box.add(set_props(QLabel("Looks"), role="section"))
         track = set_props(QFrame(), role="segmented")
         grid = QGridLayout(track)
         grid.setContentsMargins(3, 3, 3, 3)
@@ -356,7 +356,7 @@ class ControlPanel(QWidget):
 
     def _build_lut(self, box: Card) -> None:
         form = _form(box)
-        form.addRow(set_props(QLabel("LUT (applied before the look)"), role="secondary"))
+        form.addRow(set_props(QLabel("LUT (applied before the look)"), role="section"))
         self.lut_name_label = QLabel()
         self.lut_name_label.setWordWrap(True)
         form.addRow(self.lut_name_label)
@@ -400,7 +400,7 @@ class ControlPanel(QWidget):
         form = _form(box)  # one form, so every slider lines up
         sections = list(dict.fromkeys(sl.section for sl in SLIDERS))
         for section in sections:
-            form.addRow(set_props(QLabel(section), role="secondary"))
+            form.addRow(set_props(QLabel(section), role="section"))
             banded = [sl for sl in SLIDERS if sl.section == section and sl.band]
             if banded:
                 self.pickers[section] = BandPicker(self, banded, form)

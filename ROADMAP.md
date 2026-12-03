@@ -287,3 +287,13 @@ most refined results.
     right edge (look names, Clear, Save as, AE). Now the panel's combos keep a fixed minimum length, the
     preset buttons sit on their own row under the list, the "⋯" button (a glyph the font lacks) reads
     "More", and the width is measured again on first show: 370 px needed, 370 px given
+16. ✅ Accent everywhere + neon (requested 2026-12-04): the accent colour now drives the card tabs (outlined,
+    accent text), section headings, slider values, the brand name, the usage timer, slider fill and handle,
+    the gear, and the logo's "X1X" (recoloured from red at run time, top-left, window icon and settings
+    popup). Section icons for each card (Source, Virtual camera, Stream, Camera & output, Looks & LUT,
+    Effects) plus a timer icon were drawn in Affinity as neon line icons with an outer glow
+    (`art/icons/eyex1-icons.afdesign`, exported white on transparent to `phonecam/assets/icons`) and are
+    tinted with the accent, glow included. A neon glow (zero-offset accent shadow) sits on the logo, brand
+    name, card tabs, Connect and the gear, and follows the accent and theme live. Body text stays neutral
+    for readability. Checked offscreen in dark and light with red, violet, blue and amber; tested
+    (`test_theme.py`)

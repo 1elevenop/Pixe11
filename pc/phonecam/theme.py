@@ -9,13 +9,18 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtGui import QColor, QFontDatabase
-from PySide6.QtWidgets import QApplication, QWidget
+import weakref
+
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFontDatabase, QImage, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication, QGraphicsDropShadowEffect, QWidget
 
 log = logging.getLogger(__name__)
 
 FONTS_DIR = Path(__file__).resolve().parent / "fonts"
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"  # logo PNGs (eyex1-icon, eyex1-mark)
+ICONS_DIR = ASSETS_DIR / "icons"  # neon section icons drawn in Affinity (art/icons): white + glow on alpha
 
 DEFAULT_ACCENT = "#f5332c"
 THEMES = ("dark", "light")
@@ -107,6 +112,65 @@ def current_mode() -> str:
 set_theme()
 
 
+# -- accent art: icons, the logo's X1X and neon glows follow the accent -------------------------
+
+def tinted_icon(name: str, colour: str | None = None, size: int = 20, ratio: float = 2.0) -> QPixmap:
+    """Section icon `name` (assets/icons) in `colour` (default: the accent), glow included,
+    `size` px on screen (drawn at `ratio`x for HiDPI). A null pixmap when the file is missing."""
+    src = QImage(str(ICONS_DIR / f"{name}.png"))
+    if src.isNull():
+        return QPixmap()
+    px = int(size * ratio)
+    img = src.scaled(px, px, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    img = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    p = QPainter(img)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)  # keep alpha, take the colour
+    p.fillRect(img.rect(), QColor(colour or COLORS["accent"]))
+    p.end()
+    pix = QPixmap.fromImage(img)
+    pix.setDevicePixelRatio(ratio)
+    return pix
+
+
+def accent_logo(path: Path, colour: str | None = None) -> QImage:
+    """The logo with its red "X1X" recoloured to `colour` (default: the accent); white and black kept."""
+    img = QImage(str(path)).convertToFormat(QImage.Format.Format_RGBA8888)
+    if img.isNull():
+        return img
+    a = np.array(img.constBits(), np.uint8).reshape(img.height(), img.width(), 4).copy()
+    r, g, b = (a[..., i].astype(np.int32) for i in range(3))
+    red = np.clip(r - np.maximum(g, b), 0, 255)  # how red a pixel is (0 for white, black, grey)
+    if red.any():
+        c = QColor(colour or COLORS["accent"])
+        k = red / 255.0
+        grey = np.minimum(g, b)  # the white/grey part of an anti-aliased edge
+        for i, v in enumerate((c.red(), c.green(), c.blue())):
+            a[..., i] = np.clip(grey + k * (v - grey), 0, 255).astype(np.uint8) * (red > 0) + a[..., i] * (red == 0)
+    out = QImage(a.data, a.shape[1], a.shape[0], a.shape[1] * 4, QImage.Format.Format_RGBA8888)
+    return out.copy()
+
+
+_glows: "weakref.WeakSet[QGraphicsDropShadowEffect]" = weakref.WeakSet()
+
+
+def glow(widget: QWidget, radius: float = 18, strength: int = 200) -> QWidget:
+    """A neon glow in the accent around `widget` (a zero-offset coloured shadow); follows the accent."""
+    effect = QGraphicsDropShadowEffect(widget)
+    effect.setOffset(0, 0)
+    effect.setBlurRadius(radius)
+    effect.setProperty("strength", strength)
+    _paint_glow(effect)
+    widget.setGraphicsEffect(effect)
+    _glows.add(effect)
+    return widget
+
+
+def _paint_glow(effect: QGraphicsDropShadowEffect) -> None:
+    c = QColor(COLORS["accent"])
+    c.setAlpha(int(effect.property("strength") or 200))
+    effect.setColor(c)
+
+
 def qcolor(name: str) -> QColor:
     """A token colour as a QColor, for code that paints (e.g. the preview background)."""
     return QColor(COLORS[name])
@@ -161,10 +225,10 @@ QScrollArea {{ border: none; }}
 QPushButton[role="tab"] {{
     font-family: "{MONO}";
     font-size: {t["small"]}px;
-    font-weight: 400;
-    color: {c["on_tab"]};
-    background: {c["tab"]};
-    border: 1px solid {c["tab"]};
+    font-weight: 500;
+    color: {c["accent"]};
+    background: {c["surface"]};
+    border: 1px solid {c["accent"]};
     border-radius: 0;
     border-top-left-radius: {r["control"]}px;
     border-top-right-radius: {r["control"]}px;
@@ -172,8 +236,8 @@ QPushButton[role="tab"] {{
     min-height: 0;
 }}
 QPushButton[role="tab"][expanded="false"] {{ border-radius: {r["control"]}px; }}
-QPushButton[role="tab"]:hover {{ background: {c["tab_hover"]}; border-color: {c["tab_hover"]}; }}
-QPushButton[role="tab"]:focus {{ border-color: {c["tab"]}; text-decoration: underline; }}
+QPushButton[role="tab"]:hover {{ background: {c["raised"]}; }}
+QPushButton[role="tab"]:focus {{ text-decoration: underline; }}
 QFrame[role="card"] {{
     background: {c["surface"]};
     border: 1px solid {c["border"]};
@@ -181,11 +245,14 @@ QFrame[role="card"] {{
 }}
 QFrame[role="card"] QLabel {{ background: transparent; color: {c["text_2"]}; }}
 QFrame[role="card"] QLabel[mono="true"], QFrame[role="card"] QLabel[role="title"] {{ color: {c["text"]}; }}
-QLabel[role="title"] {{ font-size: {t["large"]}px; font-weight: 500; }}
+QLabel[role="title"] {{ font-size: {t["large"]}px; font-weight: 500; color: {c["accent"]}; }}
+QFrame[role="card"] QLabel[role="title"] {{ color: {c["accent"]}; }}
+QLabel[role="section"], QFrame[role="card"] QLabel[role="section"] {{ color: {c["accent"]}; font-weight: 500; }}
+QLabel[role="value"], QFrame[role="card"] QLabel[role="value"] {{ color: {c["accent"]}; }}
 QLabel[role="secondary"] {{ color: {c["text_2"]}; }}
 QLabel[role="error"], QFrame[role="card"] QLabel[role="error"] {{ color: {c["danger"]}; }}
 QLabel[role="hint"] {{ color: {c["text_3"]}; }}
-QLabel[role="brand"] {{ font-size: {t["title"]}px; font-weight: 500; color: {c["text"]}; }}
+QLabel[role="brand"] {{ font-size: {t["title"]}px; font-weight: 600; color: {c["accent"]}; }}
 
 /* buttons */
 QPushButton {{
@@ -266,13 +333,14 @@ QCheckBox::indicator:checked:disabled {{ background: {c["text_3"]}; border-color
 QCheckBox::indicator:focus {{ border-color: {c["accent"]}; }}
 
 QSlider::groove:horizontal {{ height: 4px; background: {c["raised_selected"]}; border-radius: 2px; }}
-QSlider::sub-page:horizontal {{ background: {c["text_2"]}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {c["accent"]}; border-radius: 2px; }}
 QSlider::handle:horizontal {{
-    width: 14px; height: 14px; margin: -5px 0;
-    background: {c["text"]};
-    border-radius: 7px;
+    width: 14px; height: 14px; margin: -7px 0;  /* 18 px with the border, centred on the 4 px groove */
+    background: {c["accent"]};
+    border: 2px solid {c["text"]};
+    border-radius: 9px;
 }}
-QSlider::handle:horizontal:focus, QSlider::handle:horizontal:hover {{ background: {c["accent"]}; }}
+QSlider::handle:horizontal:focus, QSlider::handle:horizontal:hover {{ background: {c["text"]}; border-color: {c["accent"]}; }}
 QSlider::sub-page:horizontal:disabled {{ background: {c["raised_hover"]}; }}
 QSlider::handle:horizontal:disabled {{ background: {c["text_3"]}; }}
 
@@ -311,6 +379,8 @@ def restyle(mode: str, accent: str | None) -> None:
     """Switch theme and accent live: new tokens, then the stylesheet re-applied to the whole app
     (Qt re-polishes every widget). Widgets that paint with `qcolor` need an `update()`."""
     set_theme(mode, accent)
+    for effect in list(_glows):
+        _paint_glow(effect)
     app = QApplication.instance()
     if app is not None:
         app.setStyleSheet(stylesheet())
