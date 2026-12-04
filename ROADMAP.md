@@ -10,7 +10,7 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 1. ✅ Merge PR #10 (reapplies #8, which #9 reverted): settings popup, usage timer, mascot logo, GPU chain, accent + neon UI
 2. ✅ Full PC test suite in one run on the merged code (2026-12-04, with the logo, Media, easing and aspect
    changes: 483 passed, 2 skipped (GPU-only), 25 min)
-3. ❌ Android 12, 14 and 15 emulator stream tests: images and AVDs are installed (§2)
+3. ✅ Android 12, 14 and 15 emulator stream tests (2026-12-05, all streamed back and front camera with audio, §2)
 4. ✅ Smoother effect and zoom changes: ease between old and new values instead of jumping (§4.6)
 5. ✅ Sources: videos and GIFs as well as still images (§4.5)
 6. ✅ Aspect ratio with letterboxing (§Effects C)
@@ -53,7 +53,7 @@ and an own "EyeX1 Microphone" driver.
 - ✅ Remember which cards are open between runs
 - ✅ Tests: toggle state, persistence; screenshot check (PC suite 333 passed)
 
-### 2. Android 9+ on any phone ❌
+### 2. Android 9+ on any phone ✅
 - ✅ Already built for Android 9+ (minSdk 28), any CPU type, no root
 - ✅ Installs and opens on Samsung Galaxy S25 Ultra, Android 17 (2026-11-29; streaming tested 2026-12-03, below)
 - ✅ S25 Ultra: both telephotos. Samsung's logical back camera only ever switches to the ultrawide, main and
@@ -83,9 +83,12 @@ and an own "EyeX1 Microphone" driver.
     above, for real): 174/174 frames decoded at 29 fps, audio 100 packets/s; front camera 224/224 decoded.
     A 720p 6 Mbit/s re-request was confirmed only after the probe's 15 s deadline while the PC was busy
     (tests, a build and the emulator at once): to re-run on a quiet PC
-  - ❌ Android 12, 14 and 15 emulators (`eyex1_api31/34/35`, images installed): booted, installed and built
-    HELLO, but the stream test did not finish (a probe setup mistake, then the API 31 boot timed out); re-run
-    `emu_test.ps1`-style: boot, `install -g`, tap Start, read the code with `run-as`, `probe_phone.py`
+  - ✅ Android 12, 14 and 15 emulators (`eyex1_api31/34/35`, 2026-12-05, debug build of master 02405ca; boot
+    headless, `install -g`, tap Start, code via `run-as`, `adb forward`, `probe_phone.py` 10 s + 8 s front camera).
+    Each booted in 10–12 s; HELLO lists the back camera at 720p30 only, the front at 720p/1080p30 (plus a hidden
+    front lens "1:4" / "1:5"), H.264 only, so the start config came up 720p30 on its own. Back camera: 283 / 284 /
+    277 frames, every one decoded, 30 fps; audio 100 packets/s. Front camera (switch_camera): 292 / 296 / 292
+    decoded at ~27 fps (720p kept: the phone keeps its stream config across a camera switch). All three OK
   - ➖ Real phones: a Pixel, Android 9/10 and 12, 14/15
 - ✅ Phones without HEVC / with weak encoders (2026-12-03): the start config is fitted to what the default camera's
   encoder offers (720p when 1080p is not listed); a failing config falls back to last good, then 1080p30 (or 720p)
