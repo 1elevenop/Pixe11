@@ -12,6 +12,16 @@ def _default_theme():
     theme.restyle("dark", theme.DEFAULT_ACCENT)  # also the app's stylesheet, if a test changed it
 
 
+@pytest.fixture(autouse=True)
+def _instant_changes(monkeypatch):
+    """Colour/look fades and zoom easing off, so a test sees a setting on the next frame; the
+    easing tests turn them back on."""
+    from phonecam.pipeline import Pipeline
+
+    monkeypatch.setattr(Pipeline, "FADE_S", 0.0)
+    monkeypatch.setattr(Pipeline, "ZOOM_TAU", 0.0)
+
+
 @pytest.fixture
 def fake_phone():
     phone = FakePhone()

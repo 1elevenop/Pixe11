@@ -500,6 +500,126 @@ def test_image_source_streams_to_vcam_fitted_and_transformed(tmp_path):
     assert states[-1] == "stopped"
 
 
+def test_zoom_eases_to_the_slider_and_lands_exactly(monkeypatch):
+    monkeypatch.setattr(Pipeline, "ZOOM_TAU", 0.08)
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+
+    def step(dt):
+        p._zoom_at = time.monotonic() - dt
+        p._step_zoom()
+        return p._zoom[0]
+
+    p.set_zoom(100, 0, 0)
+    assert p._zoom == (0.0, 0.0, 0.0)  # not before the next frame
+    seen = [step(0.033) for _ in range(30)]
+    assert 0 < seen[0] < 50 and seen == sorted(seen)  # moves gradually, never back
+    assert seen[-1] == 100.0 and p.zoom_crop(1920, 1080)[2] == 640  # exactly 3x at the end
+    p.set_zoom(0, 0, 0)
+    assert 0 < step(0.033) < 100
+    for _ in range(40):
+        step(0.033)
+    assert p._zoom == (0.0, 0.0, 0.0) and p.zoom_crop(1920, 1080) is None  # back to 1x: the one-pass path
+
+
+class WhiteTable:
+    """Stands in for lut.NV12Tables: everything white."""
+
+    def apply(self, buf, w, h):
+        out = buf.copy()
+        out[:h] = 235
+        out[h:] = 128
+        return out
+
+
+def test_new_colour_table_fades_in(monkeypatch):
+    import av
+
+    from phonecam import gpu
+
+    monkeypatch.setattr(Pipeline, "FADE_S", 0.25)
+    monkeypatch.setattr(gpu, "available", lambda: False)
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    frame = av.VideoFrame.from_ndarray(np.full((72, 64), 16, np.uint8), format="nv12")  # black 64x48
+    p.set_colour(WhiteTable())
+    old_and_new = p._fade[:2]
+    assert old_and_new[0] is None  # fades from no colour table
+    lumas = []
+    for t in (0.0, 0.06, 0.125, 0.19, 0.24, 0.26):  # seconds into the fade
+        if p._fade is not None:
+            p._fade = old_and_new + (time.monotonic() - t,)
+        lumas.append(float(p._transformed(frame)[0][:48].mean()))
+    assert lumas[0] < 20 and lumas[-1] == 235  # starts at the old picture, ends on the new one
+    assert lumas == sorted(lumas) and 60 < lumas[2] < 190  # rises through the middle
+    assert p._fade is None  # finished
+
+
+def test_look_switches_at_once_when_effects_run_on_the_cpu(monkeypatch):
+    monkeypatch.setattr(Pipeline, "FADE_S", 0.25)
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    p._gpu_used = False
+    p.set_look(object())
+    assert p._fade is None  # a CPU look would cost twice as much while fading
+    p._gpu_used = True
+    p.set_look(object())
+    assert p._fade is not None
+
+
+def test_letterbox_bars_frame_the_output():
+    from phonecam.pipeline import letterbox_bars, paint_bars
+
+    assert letterbox_bars(1920, 1080, None) is None
+    assert letterbox_bars(1920, 1080, 16 / 9) is None  # already that shape
+    assert letterbox_bars(1920, 1080, 21 / 9) == ("rows", 128, 822)  # bars above and below
+    assert letterbox_bars(1920, 1080, 1.0) == ("cols", 420, 1080)  # a centred square
+    assert letterbox_bars(1080, 1920, 9 / 16) is None
+    buf = np.full((1080 * 3 // 2, 1920), 200, np.uint8)
+    paint_bars(buf, 1920, 1080, ("cols", 420, 1080))
+    y, uv = buf[:1080], buf[1080:]
+    assert (y[:, :420] == 16).all() and (y[:, 1500:] == 16).all() and (y[:, 420:1500] == 200).all()
+    assert (uv[:, :420] == 128).all() and (uv[:, 1500:] == 128).all() and (uv[:, 420:1500] == 200).all()
+
+
+def test_aspect_bars_go_on_after_the_effects_and_taps_on_them_are_off_picture(tmp_path):
+    from phonecam.sources import ImageSource
+
+    path = tmp_path / "grey.png"
+    write_png(path, np.full((480, 640, 3), 180, np.uint8))
+    opener = Opener()
+    p = Pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    p.set_aspect(1.0)
+    try:
+        p.start_source(ImageSource(str(path)))
+        assert wait_for(lambda: opener.frame_count() >= 2, 3.0)
+        y = opener.cams[0].frames[-1][:480]
+        assert opener.cams[0].size == (640, 480)  # the camera keeps its size
+        assert (y[:, :80] == 16).all() and (y[:, 560:] == 16).all() and y[:, 80:560].mean() > 150
+        assert not p.visible(0.05, 0.5) and p.visible(0.5, 0.5)
+        p.set_aspect(None)
+        assert wait_for(lambda: opener.cams[0].frames[-1][:480, :80].mean() > 150, 2.0)
+        assert p.visible(0.05, 0.5)
+    finally:
+        p.disconnect()
+
+
+def test_video_file_streams_changing_frames_to_vcam(tmp_path):
+    from phonecam.sources import ImageSource
+    from tests.test_sources import write_clip
+
+    path = tmp_path / "ramp.mp4"
+    write_clip(path, [20, 230] * 10, codec="mpeg4", fmt="mp4", pix_fmt="yuv420p", rate=20)
+    opener = Opener()
+    p = Pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    try:
+        p.start_source(ImageSource(str(path)))
+        assert wait_for(lambda: opener.frame_count() >= 12, 3.0)
+        cam = opener.cams[0]
+        assert cam.size == (64, 48)
+        means = {round(float(f[:48].mean()) / 50) for f in cam.frames[-8:]}
+        assert len(means) == 2  # dark and light frames alternate: the video plays
+    finally:
+        p.disconnect()
+
+
 def test_bad_image_reports_source_failed(tmp_path):
     from phonecam.sources import ImageSource
 
@@ -511,7 +631,7 @@ def test_bad_image_reports_source_failed(tmp_path):
     try:
         p.start_source(ImageSource(str(bad)))
         assert wait_for(lambda: "source_failed" in states, 3.0)
-        assert "cannot open image not-an-image.png" in messages[-1]
+        assert "cannot open not-an-image.png" in messages[-1]
     finally:
         p.disconnect()
 

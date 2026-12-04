@@ -7,12 +7,13 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
 Every ❌ below, grouped by what it needs. The details and measurements stay in the numbered sections.
 
 **A. Can be done now, on this PC (no extra hardware)**
-1. ❌ Merge PR #10 (reapplies #8, which #9 reverted): settings popup, usage timer, mascot logo, GPU chain, accent + neon UI
-2. ❌ Full PC test suite in one run on the merged code (~20 min; so far run in parts, all green)
+1. ✅ Merge PR #10 (reapplies #8, which #9 reverted): settings popup, usage timer, mascot logo, GPU chain, accent + neon UI
+2. ✅ Full PC test suite in one run on the merged code (2026-12-04, with the logo, Media, easing and aspect
+   changes: 483 passed, 2 skipped (GPU-only), 25 min)
 3. ❌ Android 12, 14 and 15 emulator stream tests: images and AVDs are installed (§2)
-4. ❌ Smoother effect and zoom changes: ease between old and new values instead of jumping (§4.6)
-5. ❌ Sources: videos and GIFs as well as still images (§4.5)
-6. ❌ Aspect ratio with letterboxing (§Effects C; low value: video apps crop to their own shape)
+4. ✅ Smoother effect and zoom changes: ease between old and new values instead of jumping (§4.6)
+5. ✅ Sources: videos and GIFs as well as still images (§4.5)
+6. ✅ Aspect ratio with letterboxing (§Effects C)
 
 **B. Needs the user's phones (Redmi Note 8 Pro, Galaxy S25 Ultra)**
 7. ❌ Re-measure decode on a real phone stream: d3d11va vs software (speed step 5)
@@ -137,7 +138,11 @@ so the first frame after it costs ~8 ms instead of ~24 ms.
 - ✅ Grain + Grain size (0 = Auto) · ✅ Vignette (negative = darker corners, like the recipes)
 - ✅ Chromatic aberration · ✅ Light leaks (drift slowly along the top edge)
 - ✅ Zoom & frame: Zoom (up to 3×), Pan X, Pan Y; tap-to-focus follows the zoom
-- ❌ Aspect ratio (not built: video apps crop to their own shape; would need letterboxing)
+- ✅ Aspect ratio (2026-12-04): card 02 "Aspect" (Full frame, 21:9, 2:1, 16:9, 4:3, 1:1, 9:16; remembered)
+  frames the picture to that shape with black bars (limited-range black), centred; the camera keeps its size.
+  The bars go on after every effect, so looks, vignette and grain never touch them, and the one-pass GPU chain
+  is unchanged; a tap on a bar doesn't move the phone's focus. It masks, it doesn't rescale: 1:1 shows the
+  centre square of a 16:9 picture
 
 **Dropped from the old 54-item list (and why)**
 - RGB calibration, tone/RGB/red/green/blue curves, fade, matte: the LUT, tone sliders and Blacks do this
@@ -217,8 +222,20 @@ most refined results.
 3. ✅ Merge the Looks and LUT cards into one (2026-12-03: card 05 "Looks & LUT")
 4. ✅ Effect presets (2026-12-03; user presets are JSON files in `%LOCALAPPDATA%\EyeX1\presets`): save the Effects card's slider settings as named presets in the app, apply them any time,
    and export/import them as files
-5. ❌ Sources: videos and GIFs as well as still images
-6. ❌ Smoother effect and zoom changes (ease between old and new values instead of jumping)
+5. ✅ Sources: videos and GIFs as well as still images (2026-12-04): the source "Image" is now "Media" and takes
+   pictures, GIFs and videos (mp4, mov, m4v, mkv, webm, avi). A file with more than one frame plays on a loop,
+   without sound: frames are picked by their timestamps against a clock that moves one output frame per read,
+   so a GIF keeps its own per-frame delays (output 30 fps) and a video its frame rate (output = its rate,
+   1-60). Settings key and source name stay "image". Known limit: the clock counts frames, not wall time, so a
+   file the PC can't decode in real time (say 4K60 in software) plays slower instead of dropping frames
+6. ✅ Smoother effect and zoom changes (2026-12-04): Zoom, Pan X and Pan Y ease toward the slider on every frame
+   (exponential, time constant 80 ms; snaps exactly onto the target, so back at 1x the one-pass GPU path
+   returns). A new colour table (LUT, look colour, colour sliders: a bake takes 0.1-0.4 s, so there are no
+   in-between tables) cross-fades in over 0.25 s (smoothstep), blending the old and new chain's output. A
+   look's effects fade the same way when the GPU runs them; on the CPU they switch at once (fading would run
+   them twice per frame), and a colour-only fade then blends before the effects and runs them once. A change
+   during a fade starts again from the previous target. Tests turn both off (`tests/conftest.py`) except the
+   easing tests. Not yet watched live
 7. ✅ Output quality: let the user lower the virtual camera's output to 720p (independent of the source size) (2026-12-03: card 02 Quality Source / 720p, remembered; the short side is scaled to 720 right after mirror/rotate, in the same swscale pass as Zoom, so the colour table and effects then run on the smaller frame; 1080p -> 1280x720, upright 720x1280; measured with `tools.bench_pipeline`, CPU path, Dreamy look: resize 1.8 ms, then colour + look effects + camera BGR 24.4 -> 12.7 ms per frame; checked live on the GPU: the camera gets 1280x720, six Source/720p switches with a look on, no GPU errors)
 8. ✅ Phone, card 02: switch off sending the phone's audio (camera only, less load on the phone) (2026-12-03: card 02 "Send to PC" on the phone, Microphone switch, remembered; off = no recording at all (unlike the PC's mic checkbox, which sends silence); STATUS `audio:false`, and the PC disables its "Phone microphone" checkbox and shows "Mic: off on the phone")
 9. ✅ Phone, card 02: switch off sending the phone's camera (mic only, less load on the phone) (2026-12-03: Camera switch in the same card; off = no encoder and the camera closed, preview included; at least one switch stays on; both apply live during a session; STATUS `video:false`, and the PC releases the virtual camera instead of holding the last frame and clears its preview. checked on the S25 Ultra over USB with a scripted client: camera off -> video stops within 1 s, STATUS `video:false`, `dumpsys media.camera` shows no active EyeX1 client, the mic keeps flowing; camera on -> CONFIG + keyframe, 30 fps again; mic off -> no AUDIO, no recording in `dumpsys audio`; mic on -> 100 packets/s again. While the camera is off the preview surface stays attached under a black cover: re-adding it right after the encoder restarts made a second camera session that killed the Qualcomm encoder)
@@ -317,6 +334,11 @@ most refined results.
       highlights become a few bands and the diamond grill and sparkle lose their fine detail (mean difference
       6 code values; 0.5 lost the shading, 0.05 added cracked facets without looking closer). Not used in the
       apps yet
+    - ✅ New logo (2026-12-04, the user's choice): a black bunny head with a white outline, angry eyes and a
+      toothy grin (`art/mascot/bunny-logo.png`) replaces the X1X-goggles bunny. `make_mascot_assets.py` builds
+      every icon from it (whole head; 16-32 px and the notification icon use the eyes and grin only). It's black
+      and white, so the accent no longer tints the logo (the recolour still works on red art). The goggles
+      files stay in `art/mascot`, not built. Checked as a contact sheet; not yet looked at in the running apps
 15. ✅ Right-hand panel clipped its rows (reported 2026-12-04; also on master): the panel's width was fixed
     when the window was built, but Qt grows a combo box to its longest entry when first shown (the preset
     list holds long look names), so the Effects card needed 507 px in a 372 px panel and every row lost its

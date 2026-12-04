@@ -51,7 +51,7 @@ from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
 from . import audio, gpu
-from .pipeline import AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
+from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
 from . import theme
@@ -66,8 +66,9 @@ LOW_BATTERY = 20  # % at or below which the phone battery line turns red (when n
 
 APP_NAME = "EyeX1"
 DEFAULT_PORT = 4747
-SOURCES = [("phone", "Phone"), ("webcam", "Webcam"), ("image", "Image")]
-IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)"
+SOURCES = [("phone", "Phone"), ("webcam", "Webcam"), ("image", "Media")]
+IMAGE_FILTER = ("Pictures and videos (*.png *.jpg *.jpeg *.bmp *.webp *.gif *.mp4 *.mov *.m4v *.mkv *.webm *.avi);;"
+                "All files (*)")
 STATE_TEXT = {
     "connecting": "Connecting...",
     "streaming": "Streaming",
@@ -302,6 +303,8 @@ class MainWindow(QMainWindow):
         self.set_vcam_enabled(self._settings.value("vcam/enabled", True, type=bool))
         self.set_output_quality(self._settings.value("output/max_height", 0, type=int))
         self.quality_seg.currentIndexChanged.connect(lambda _i: self.set_output_quality(self.quality_seg.currentData()))
+        self.set_aspect(self._settings.value("output/aspect", 0.0, type=float))
+        self.aspect_combo.currentIndexChanged.connect(lambda _i: self.set_aspect(self.aspect_combo.currentData()))
         self.set_gpu_enabled(self._settings.value("output/gpu", True, type=bool))
         self.gpu_check.toggled.connect(self.set_gpu_enabled)
         lut_path = self._settings.value("output/lut_path", "", type=str)
@@ -456,13 +459,13 @@ class MainWindow(QMainWindow):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        hint = set_props(QLabel("A still image as the camera picture (no phone needed)"), role="secondary")
+        hint = set_props(QLabel("A picture, GIF or video as the camera (GIFs and videos loop, without sound; no phone needed)"), role="secondary")
         hint.setWordWrap(True)
         lay.addWidget(hint)
         self.image_label = mono(QLabel())
         self.image_label.setWordWrap(True)
         lay.addWidget(self.image_label)
-        choose = QPushButton("Choose image...")
+        choose = QPushButton("Choose file...")
         choose.clicked.connect(self._choose_image)
         lay.addWidget(choose)
         lay.addStretch(1)
@@ -490,6 +493,12 @@ class MainWindow(QMainWindow):
         self.quality_seg.setToolTip("720p sends a smaller picture to the virtual camera, whatever the source "
                                     "size: less work for the PC and the call")
         form.addRow("Quality", self.quality_seg)
+        self.aspect_combo = QComboBox()
+        self.aspect_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        for label, ratio in ASPECTS:
+            self.aspect_combo.addItem(label, ratio)
+        self.aspect_combo.setToolTip("Frame the picture to this shape with black bars (the camera keeps its size)")
+        form.addRow("Aspect", self.aspect_combo)
         box.add(form)
         self.gpu_check = QCheckBox("Hardware acceleration (GPU)")
         if gpu.ready():
@@ -508,6 +517,15 @@ class MainWindow(QMainWindow):
         self.quality_seg.blockSignals(False)
         self._pipeline.set_output_max(max_h or None)
         self._settings.setValue("output/max_height", max_h)
+
+    def set_aspect(self, ratio: float) -> None:
+        """The output's picture shape (pipeline.ASPECTS; 0 = full frame); remembered."""
+        i = next((k for k, (_l, r) in enumerate(ASPECTS) if abs(r - (ratio or 0)) < 0.01), 0)
+        self.aspect_combo.blockSignals(True)
+        self.aspect_combo.setCurrentIndex(i)
+        self.aspect_combo.blockSignals(False)
+        self._pipeline.set_aspect(ASPECTS[i][1] or None)
+        self._settings.setValue("output/aspect", ASPECTS[i][1])
 
     def set_gpu_enabled(self, on: bool) -> None:
         """The Hardware acceleration switch; remembered."""
@@ -667,7 +685,7 @@ class MainWindow(QMainWindow):
 
     def _choose_image(self) -> None:
         start = str(Path(self._settings.value("source/image", "", type=str)).parent)
-        path, _ = QFileDialog.getOpenFileName(self, "Choose image", start, IMAGE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Choose picture or video", start, IMAGE_FILTER)
         if path:
             self.set_image(path)
 
@@ -680,7 +698,7 @@ class MainWindow(QMainWindow):
 
     def _show_image_name(self) -> None:
         path = self._settings.value("source/image", "", type=str)
-        self.image_label.setText(Path(path).name if path else "No image chosen")
+        self.image_label.setText(Path(path).name if path else "No file chosen")
 
     def set_vcam_enabled(self, on: bool) -> None:
         """The virtual camera switch: off closes the EyeX1 camera (the preview keeps running)."""
@@ -705,7 +723,7 @@ class MainWindow(QMainWindow):
         if mode == "image":
             path = self._settings.value("source/image", "", type=str)
             if not path:
-                self._on_message("Choose an image first.")
+                self._on_message("Choose a picture or video first.")
                 return
             self._start_local(ImageSource(path))
             return
@@ -826,7 +844,7 @@ class MainWindow(QMainWindow):
         self.address_edit.setText(item.data(Qt.ItemDataRole.UserRole))
 
     def _on_preview_clicked(self, x: float, y: float) -> None:
-        if not self.controls.focus_point_enabled():
+        if not self.controls.focus_point_enabled() or not self._pipeline.visible(x, y):  # not on an aspect bar
             return
         # The preview shows the output, so invert what was really applied (incl. the phone's rotation).
         size = self._pipeline.output_size
