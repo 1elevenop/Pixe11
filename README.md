@@ -206,3 +206,9 @@ reflects what the selected camera and codec can do.
 - **EyeX1 camera missing:** run `pc\tools\install_vcam.ps1` (see Install the EyeX1 camera), then restart the app that should see it. "EyeX1 camera is in use by another program" means a second EyeX1 app is already sending to it.
 - **Choppy or growing delay at high settings:** lower bitrate or frame rate; 2160p needs a strong 5 GHz link. Watch the fps/Mbit/s readout and phone temperature/battery in the stats bar.
 - **Packaged exe problems:** read `%LOCALAPPDATA%\EyeX1\eyex1.log`.
+
+## License
+
+EyeX1 is released under the MIT License (`LICENSE`). Third-party components and their licences are listed in
+`THIRD-PARTY-NOTICES.md`; the packaged PC app includes GPL-2.0-or-later codec libraries through PyAV, so that
+folder as a whole is distributed under the GPL (details there).

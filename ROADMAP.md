@@ -27,6 +27,16 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
    ("EyeX1 · 192.168.29.15:4747 · code 1633", Stop action). Android 16 shows a silent notification's small icon
    neither in the status bar nor in the shade, so the monochrome `ic_notification` itself was not visible there)
 
+**C. Public release (2026-12-05)**
+10. ✅ MIT `LICENSE`, `THIRD-PARTY-NOTICES.md` and GNU licence texts in `licenses/`, bundled into the packaged PC app
+   with every dependency's dist-info. PyAV's FFmpeg links x264/x265 (GPL-2.0+), so the packaged PC folder ships under the GPL
+11. ❌ Prebuilt downloads on GitHub Releases: `EyeX1.exe` folder, both camera DLLs with an installer that needs no
+   Visual Studio, and the release APK
+12. ❌ README: say the stream is unencrypted on the LAN (only the pairing code and lockout protect it)
+13. ❌ One version number for PC and phone (PC 0.1.0, phone 0.2.0)
+14. ❌ CI running the PC and Android unit tests on every PR
+15. ❌ Decide whether `docs/superpowers/` and `CLAUDE.md` stay in the public repo; make the repo public
+
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
 phones, a real low-end phone for the 720p fallback, the native Zoom and Teams apps and the Windows 10 path,
 and an own "EyeX1 Microphone" driver.
