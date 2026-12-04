@@ -4,12 +4,17 @@
 # windowed (no console; logs go to %LOCALAPPDATA%/EyeX1/eyex1.log). Ship the whole
 # dist/EyeX1 folder. The EyeX1 cameras (DirectShow, and the Windows camera on Windows 11) are
 # installed separately with tools/install_vcam.ps1; vcam.py reaches both through ctypes, so nothing extra is bundled.
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 hiddenimports = collect_submodules("zeroconf")  # Cython modules imported from compiled code
 binaries = []
 datas = [("phonecam/fonts", "phonecam/fonts"),   # Geist TTFs + OFL licence
-         ("phonecam/assets", "phonecam/assets")]  # EyeX1 logo
+         ("phonecam/assets", "phonecam/assets"),  # EyeX1 logo
+         ("../LICENSE", "."),                     # licences: see THIRD-PARTY-NOTICES.md
+         ("../THIRD-PARTY-NOTICES.md", "."),
+         ("../licenses", "licenses")]
+for dist in ("av", "numpy", "PySide6", "shiboken6", "sounddevice", "zeroconf", "ifaddr", "cffi", "pycparser"):
+    datas += copy_metadata(dist)  # each package's *.dist-info, licence files included
 
 a = Analysis(
     ["phonecam_launcher.py"],
