@@ -1,6 +1,6 @@
 # EyeX1 roadmap
 
-Living to-do list. Update the marks after every change: ✅ done · ❌ not done yet.
+Living to-do list. Update the marks after every change: ✅ done · ❌ not done yet · ➖ dropped.
 
 ## Open tasks (2026-12-04)
 
@@ -16,18 +16,20 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 6. ✅ Aspect ratio with letterboxing (§Effects C)
 
 **B. Needs the user's phones (Redmi Note 8 Pro, Galaxy S25 Ultra)**
-7. ❌ Re-measure decode on a real phone stream: d3d11va vs software (speed step 5)
-8. ❌ 1080p60 with a look, live from a phone (the bench says it fits: ~11.6 of 16.7 ms)
-9. ❌ Look at the phone's new usage timer (card 02), launcher and notification icons on a phone
+7. ✅ Re-measure decode on a real phone stream: d3d11va vs software (speed step 5; Redmi, 2026-12-04)
+8. ✅ 1080p60 with a look, live from a phone (S25 Ultra over Wi-Fi, 2026-12-04, §1080p60): no look 59.3 fps, Portra 400
+   ~58.5 fps, Dreamy ~55 fps with dips to ~32. The Redmi tops out at 1080p30 (H.264 only): ~12.4 ms per frame there
+8b. ❌ Dreamy at 1080p60 doesn't hold 60 fps: decode takes 4–6 ms at 60 fps (2.8 at 30) and the chain 8 ms, ~16.6 ms
+   per frame with the camera conversion and preview; find what slows decode at 60 fps (GPU shared with the effects?)
+9. ✅ Look at the phone's new usage timer (card 02), launcher and notification icons on a phone (Redmi, LineageOS 23.2 /
+   Android 16, release build of master 02405ca, 2026-12-04: card 02 counted a live session ("Camera + mic 1:05"),
+   Usage history listed the last 5 sessions; the bunny shows in the app drawer and as the notification's icon
+   ("EyeX1 · 192.168.29.15:4747 · code 1633", Stop action). Android 16 shows a silent notification's small icon
+   neither in the status bar nor in the shade, so the monochrome `ic_notification` itself was not visible there)
 
-**C. Needs other hardware or software**
-10. ❌ Real phones: a Pixel, Android 9/10, 12 and 14/15 (§2)
-11. ❌ A real low-end phone without 1080p: the 720p fallback (ran on the Android 9 emulator) (§2)
-12. ❌ Native Zoom and Teams desktop apps, and the Windows 10 camera path (§4.13)
-
-**D. Parked**
-13. ❌ An own "EyeX1 Microphone" audio driver (§4.10): a kernel driver Windows loads only when signed (EV
-    certificate + Microsoft attestation); `pc/tools/rename_mic.ps1` already shows the mic under that name
+Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
+phones, a real low-end phone for the 720p fallback, the native Zoom and Teams apps and the Windows 10 path,
+and an own "EyeX1 Microphone" driver.
 
 ## Done so far
 
@@ -58,7 +60,7 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
   3× lens when zoomed (measured: never the 5× even at 10×), so the phone now also lists hidden lenses ("0:6",
   "0:7") streamed by requesting the physical lens; the PC shows them as "Tele 3×" / "Tele 5×" (verified on the
   phone: lens 7 active, picture a 5× view). Hidden lenses have fixed zoom and no tap-to-focus yet
-- ❌ Test streaming on other phones (Samsung, Pixel/AOSP, other Xiaomi; Android 9, 12, 14/15)
+- ➖ Test streaming on other phones (Samsung, Pixel/AOSP, other Xiaomi; Android 9, 12, 14/15)
   - ✅ Android 10 emulator (AVD `eyex1_api29`, emulated cameras, 2026-12-03): software-only `OMX.google.h264.encoder`,
     no HEVC (HELLO lists only h264), 1080p30 and 720p30 both stream at 29 fps with every frame decoded
     (`tools/probe_phone.py`)
@@ -84,13 +86,13 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
   - ❌ Android 12, 14 and 15 emulators (`eyex1_api31/34/35`, images installed): booted, installed and built
     HELLO, but the stream test did not finish (a probe setup mistake, then the API 31 boot timed out); re-run
     `emu_test.ps1`-style: boot, `install -g`, tap Start, read the code with `run-as`, `probe_phone.py`
-  - ❌ Real phones: a Pixel, Android 9/10 and 12, 14/15
+  - ➖ Real phones: a Pixel, Android 9/10 and 12, 14/15
 - ✅ Phones without HEVC / with weak encoders (2026-12-03): the start config is fitted to what the default camera's
   encoder offers (720p when 1080p is not listed); a failing config falls back to last good, then 1080p30 (or 720p)
   for that camera, then 720p30 H.264 at 6 Mbit/s, then stops; the bitrate is clamped to the encoder's range.
   HEVC is offered only with a hardware encoder, and the PC only asks for codecs in HELLO. Unit tests cover the
   chain; the 720p fallback itself has not yet run on a phone that lacks 1080p
-  - ❌ Verify on a real low-end phone
+  - ➖ Verify on a real low-end phone
 - ✅ Release build
   - ✅ `assembleRelease` with signing from a gitignored `android/keystore.properties`; version 0.2.0 (code 2);
     build and sideload guide: `docs/android-release.md`
@@ -117,6 +119,14 @@ Colour sliders cost nothing extra per frame; spatial effects (blur, grain, lens�
 - ✅ 1080p60 with a look, by measurement (2026-12-04, after step 4b): GPU output chain 3.7 ms (mirror + colour +
   Dreamy) + d3d11va decode 4.7 + camera BGR 1.7 + preview 1.5 ≈ 11.6 ms of the 16.7 ms budget (was ~10 ms
   output path alone). Not yet run live at 60 fps from a phone
+  - Live from the Redmi (2026-12-04, 1080p30 H.264 16 Mbit/s, the phone's maximum; real Pipeline, Dreamy look +
+    its colour table, mirror): output chain 6.1 ms mean / 8.0 p95 on the GPU (17.6 / 19.0 on the CPU) + d3d11va
+    decode 2.8 + camera BGR 1.8 + preview 1.7 ≈ 12.4 ms per frame on the GPU: fits 16.7 ms, ~30 fps held for 15 s.
+    The CPU path (~24 ms) fits 30 fps but not 60
+  - Live 1080p60 from the S25 Ultra (2026-12-04, H.264 20 Mbit/s over Wi-Fi, real Pipeline, GPU, mirror; the camera
+    conversion is not in these numbers, add ~1.8 ms): no look (probe) 59.3 fps; Portra 400: decode 4.0 ms mean /
+    5.8 p95, chain 6.4 / 9.4, preview 1.8 (every 2nd frame), ~58.5 fps; Dreamy: decode 5.9 / 8.8, chain 8.0 / 11.5,
+    ~55 fps with dips to ~32. So ~16.6 ms per frame with Dreamy: at the edge, unlike the bench's 11.6 (decode 4.7)
 
 **A. Basic light & tone**
 - ✅ 1 Exposure · ✅ 2 Contrast · ✅ 3 Highlights · ✅ 4 Shadows · ✅ 5 Whites · ✅ 6 Blacks
@@ -190,7 +200,9 @@ so the first frame after it costs ~8 ms instead of ~24 ms.
 - ✅ 4c Section C's spatial sliders on the GPU: already so (grain, glow, halation, light leaks, vignette,
   sharpen, clarity/soften and chromatic aberration all run in the two effect shaders, each checked against
   the CPU in `test_gpu.py`); Zoom stays on swscale
-- ❌ 5 Re-measure decode on a real phone stream (d3d11va 4.8 ms incl. copy vs software 1.7 ms on a test clip)
+- ✅ 5 Re-measure decode on a real phone stream (d3d11va 4.8 ms incl. copy vs software 1.7 ms on a test clip)
+  (2026-12-04, the Redmi's own 1080p30 H.264 16 Mbit/s stream, ~200 frames each, decode + copy to RAM: d3d11va
+  2.8 ms mean / 3.2 p95, software 4.1 / 4.9. On a real stream the hardware decoder wins, so it stays the default)
 - Measured before (1080p, this PC): decode 4.8 · transform 2.5–2.9 · LUT 3.1 · look 13.5–14.8 ·
   effects 2.8 · camera NV12→BGR 1.8 · preview 1.9 → worst case ~32 ms/frame
 - After steps 1–3 (same run, `uv run python -m tools.bench_pipeline`, a slower run than above): worst case
@@ -215,7 +227,7 @@ Notes: exposure depends on the source; grain size and roughness are separate con
 need overlays (light leaks, dust, borders); tone curve, HSL, colour grading and RGB calibration give the
 most refined results.
 
-### 4. Next round (requested 2026-11-29) ❌
+### 4. Next round (requested 2026-11-29) ✅
 1. ✅ Hardware acceleration on/off (2026-12-03: "Hardware acceleration (GPU)" in card 02, remembered; off = the look effects run on the CPU from the next frame; greyed out when there is no OpenGL 3.3): a toggle so the user decides whether EyeX1 uses the GPU (was automatic, or
    `EYEX1_NO_GPU=1`)
 2. ✅ Merge the Output and Camera cards into one (2026-12-03: card 04 "Camera & output", Output first since it works for every source; cards are now 01-06, so open/closed states start fresh for the merged cards)
@@ -256,7 +268,7 @@ most refined results.
       A VB-Cable reinstall/update brings "CABLE Output" back: run it again. The app finds the mic by its
       "(VB-Audio Virtual Cable)" suffix, because WDM-KS keeps listing the kernel pin as "CABLE Output (VB-Audio
       Point)"
-    - ❌ An own "EyeX1 Microphone" audio driver
+    - ➖ An own "EyeX1 Microphone" audio driver
 11. ✅ Settings icon at the bottom-right of the PC window: accent colour picker (red by default, any colour)
     and a Dark/Light theme switch (2026-12-04: a gear at the right of the status bar opens a settings popup;
     8 accent swatches (red first) + "Custom..." for any colour, Dark/Light, both applied live and remembered
@@ -310,7 +322,7 @@ most refined results.
       are installed. Checked by the user: OBS, Discord, Edge/Brave and WhatsApp show live video, and a real
       WhatsApp video call to the phone showed EyeX1 on the far end; with the Camera app on the Windows camera,
       two DirectShow captures ran at the same time
-      - ❌ Native Zoom and Teams (not installed here), the Windows 10 path
+      - ➖ Native Zoom and Teams (not installed here), the Windows 10 path
 14. ✅ Mascot as the logo (requested 2026-12-04): the bunny with red "X1X" goggles on black
     (`art/mascot/head-goggles-logo.webp`, the user's choice) is the logo; the full-body flat bunny
     (`figure-flat.webp`) is the small mascot art. `pc/tools/make_mascot_assets.py` builds every asset from
