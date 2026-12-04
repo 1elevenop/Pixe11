@@ -566,7 +566,7 @@ def test_image_source_and_vcam_switch(qapp, settings, tmp_path):
         win.source_seg.setCurrentIndex(win.source_seg.findData("image"))
         assert (win.connect_button.text(), win.disconnect_button.text()) == ("Start", "Stop")
         win._connect()
-        assert win.message_label.text() == "Choose an image first."
+        assert win.message_label.text() == "Choose an image or video first."
         win.set_image(str(img))
         assert win.image_label.text() == "away.png"
         win._connect()
@@ -796,10 +796,13 @@ def test_film_sliders_work_without_a_look_and_skip_the_colour_bake(qapp, setting
     c.effect_sliders["fx_zoom"].slider.setValue(50)
     c.effect_sliders["fx_pan_x"].slider.setValue(100)
     assert _wait(qapp, lambda: win._pipeline._zoom[0] == 50)
+    win._pipeline._step_zoom(0.0)  # no frames flow here: land on the target as the first frame would
     crop = win._pipeline.zoom_crop(1920, 1080)
     assert crop[0] + crop[2] == 1920  # panned fully right
     c.effects_reset_button.click()
     assert _wait(qapp, lambda: win._pipeline._look is None and not win._film_busy)
+    assert win._pipeline.zoom_crop(1920, 1080) is not None  # gliding back: the next frames ease out
+    win._pipeline._step_zoom(10.0)  # 10 s later
     assert win._pipeline.zoom_crop(1920, 1080) is None
     win.close()
 

@@ -53,7 +53,7 @@ from .lut import CubeError, CubeLut, load_cube
 from . import audio, gpu
 from .pipeline import AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
-from .sources import ImageSource, WebcamSource, list_webcams
+from .sources import WebcamSource, list_webcams, media_source
 from . import theme
 from .settings_panel import SettingsPanel, gear_icon
 from .theme import ASSETS_DIR, glow, mono, qcolor, set_props
@@ -66,8 +66,12 @@ LOW_BATTERY = 20  # % at or below which the phone battery line turns red (when n
 
 APP_NAME = "EyeX1"
 DEFAULT_PORT = 4747
-SOURCES = [("phone", "Phone"), ("webcam", "Webcam"), ("image", "Image")]
-IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)"
+SOURCES = [("phone", "Phone"), ("webcam", "Webcam"), ("image", "File")]
+FADE_S = 0.25
+ASPECTS = [("Source", 0.0), ("16:9", 16 / 9), ("4:3", 4 / 3), ("1:1", 1.0), ("9:16", 9 / 16)]
+IMAGE_FILTER = ("Images and videos (*.png *.jpg *.jpeg *.bmp *.webp *.gif *.mp4 *.mov *.m4v *.mkv *.webm *.avi *.wmv);;"
+                "Images (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;Videos (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.wmv);;"
+                "All files (*)")
 STATE_TEXT = {
     "connecting": "Connecting...",
     "streaming": "Streaming",
@@ -216,6 +220,7 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(QIcon(str(ASSETS_DIR / "eyex1-icon.png")))
         self.resize(1500, 820)
         self._pipeline = pipeline if pipeline is not None else Pipeline()
+        self._pipeline.fade_s = FADE_S  # effect, look and zoom changes ease in instead of jumping
         self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
         theme.restyle(self._settings.value("ui/theme", "dark", type=str),
                       self._settings.value("ui/accent", theme.DEFAULT_ACCENT, type=str))
@@ -302,6 +307,8 @@ class MainWindow(QMainWindow):
         self.set_vcam_enabled(self._settings.value("vcam/enabled", True, type=bool))
         self.set_output_quality(self._settings.value("output/max_height", 0, type=int))
         self.quality_seg.currentIndexChanged.connect(lambda _i: self.set_output_quality(self.quality_seg.currentData()))
+        self.set_output_aspect(self._settings.value("output/aspect", "Source", type=str))
+        self.aspect_seg.currentIndexChanged.connect(lambda _i: self.set_output_aspect(self.aspect_seg.currentData()))
         self.set_gpu_enabled(self._settings.value("output/gpu", True, type=bool))
         self.gpu_check.toggled.connect(self.set_gpu_enabled)
         lut_path = self._settings.value("output/lut_path", "", type=str)
@@ -456,13 +463,13 @@ class MainWindow(QMainWindow):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        hint = set_props(QLabel("A still image as the camera picture (no phone needed)"), role="secondary")
+        hint = set_props(QLabel("An image, video or GIF as the camera picture (no phone needed; videos loop, without sound)"), role="secondary")
         hint.setWordWrap(True)
         lay.addWidget(hint)
         self.image_label = mono(QLabel())
         self.image_label.setWordWrap(True)
         lay.addWidget(self.image_label)
-        choose = QPushButton("Choose image...")
+        choose = QPushButton("Choose image or video...")
         choose.clicked.connect(self._choose_image)
         lay.addWidget(choose)
         lay.addStretch(1)
@@ -490,6 +497,14 @@ class MainWindow(QMainWindow):
         self.quality_seg.setToolTip("720p sends a smaller picture to the virtual camera, whatever the source "
                                     "size: less work for the PC and the call")
         form.addRow("Quality", self.quality_seg)
+        self.aspect_seg = QComboBox()  # five shapes don't fit a segmented row in this column
+        self.aspect_seg.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.aspect_seg.setMinimumContentsLength(12)
+        for label, _ratio in ASPECTS:
+            self.aspect_seg.addItem("No bars (source shape)" if label == "Source" else label, label)
+        self.aspect_seg.setToolTip("Black bars around the picture so the camera has this shape "
+                                   "(most call apps crop to their own shape anyway)")
+        form.addRow("Shape", self.aspect_seg)
         box.add(form)
         self.gpu_check = QCheckBox("Hardware acceleration (GPU)")
         if gpu.ready():
@@ -508,6 +523,16 @@ class MainWindow(QMainWindow):
         self.quality_seg.blockSignals(False)
         self._pipeline.set_output_max(max_h or None)
         self._settings.setValue("output/max_height", max_h)
+
+    def set_output_aspect(self, name: str) -> None:
+        """Letterbox the output to "16:9", "4:3", "1:1" or "9:16"; "Source" = no bars. Remembered."""
+        ratios = dict(ASPECTS)
+        name = name if name in ratios else "Source"
+        self.aspect_seg.blockSignals(True)
+        self.aspect_seg.setCurrentIndex(self.aspect_seg.findData(name))
+        self.aspect_seg.blockSignals(False)
+        self._pipeline.set_aspect(ratios[name] or None)
+        self._settings.setValue("output/aspect", name)
 
     def set_gpu_enabled(self, on: bool) -> None:
         """The Hardware acceleration switch; remembered."""
@@ -667,7 +692,7 @@ class MainWindow(QMainWindow):
 
     def _choose_image(self) -> None:
         start = str(Path(self._settings.value("source/image", "", type=str)).parent)
-        path, _ = QFileDialog.getOpenFileName(self, "Choose image", start, IMAGE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Choose an image or video", start, IMAGE_FILTER)
         if path:
             self.set_image(path)
 
@@ -680,7 +705,7 @@ class MainWindow(QMainWindow):
 
     def _show_image_name(self) -> None:
         path = self._settings.value("source/image", "", type=str)
-        self.image_label.setText(Path(path).name if path else "No image chosen")
+        self.image_label.setText(Path(path).name if path else "Nothing chosen")
 
     def set_vcam_enabled(self, on: bool) -> None:
         """The virtual camera switch: off closes the EyeX1 camera (the preview keeps running)."""
@@ -705,9 +730,9 @@ class MainWindow(QMainWindow):
         if mode == "image":
             path = self._settings.value("source/image", "", type=str)
             if not path:
-                self._on_message("Choose an image first.")
+                self._on_message("Choose an image or video first.")
                 return
-            self._start_local(ImageSource(path))
+            self._start_local(media_source(path))
             return
         addr = parse_address(self.address_edit.text())
         code = self.code_edit.text().strip()
@@ -829,8 +854,12 @@ class MainWindow(QMainWindow):
         if not self.controls.focus_point_enabled():
             return
         # The preview shows the output, so invert what was really applied (incl. the phone's rotation).
+        point = self._pipeline.canvas_to_picture(x, y)  # undo the letterbox bars first
+        if point is None:
+            return  # a click on a bar
+        x, y = point
         size = self._pipeline.output_size
-        if size is not None:  # undo Zoom & Pan first, then the rotation and mirroring
+        if size is not None:  # then Zoom & Pan, then the rotation and mirroring
             x, y = unzoom(x, y, self._pipeline.zoom_crop(*size), *size)
         sx, sy = preview_to_stream(x, y, *self._pipeline.effective_transform())
         self._send_control({"cmd": "focus_point", "x": round(sx, 4), "y": round(sy, 4)})

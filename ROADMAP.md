@@ -7,12 +7,12 @@ Living to-do list. Update the marks after every change: ✅ done · ❌ not done
 Every ❌ below, grouped by what it needs. The details and measurements stay in the numbered sections.
 
 **A. Can be done now, on this PC (no extra hardware)**
-1. ❌ Merge PR #10 (reapplies #8, which #9 reverted): settings popup, usage timer, mascot logo, GPU chain, accent + neon UI
+1. ✅ Merge PR #10 (reapplies #8, which #9 reverted): settings popup, usage timer, mascot logo, GPU chain, accent + neon UI
 2. ❌ Full PC test suite in one run on the merged code (~20 min; so far run in parts, all green)
 3. ❌ Android 12, 14 and 15 emulator stream tests: images and AVDs are installed (§2)
-4. ❌ Smoother effect and zoom changes: ease between old and new values instead of jumping (§4.6)
-5. ❌ Sources: videos and GIFs as well as still images (§4.5)
-6. ❌ Aspect ratio with letterboxing (§Effects C; low value: video apps crop to their own shape)
+4. ✅ Smoother effect and zoom changes: ease between old and new values instead of jumping (§4.6)
+5. ✅ Sources: videos and GIFs as well as still images (§4.5)
+6. ✅ Aspect ratio with letterboxing (§Effects C; low value: video apps crop to their own shape)
 
 **B. Needs the user's phones (Redmi Note 8 Pro, Galaxy S25 Ultra)**
 7. ❌ Re-measure decode on a real phone stream: d3d11va vs software (speed step 5)
@@ -137,7 +137,10 @@ so the first frame after it costs ~8 ms instead of ~24 ms.
 - ✅ Grain + Grain size (0 = Auto) · ✅ Vignette (negative = darker corners, like the recipes)
 - ✅ Chromatic aberration · ✅ Light leaks (drift slowly along the top edge)
 - ✅ Zoom & frame: Zoom (up to 3×), Pan X, Pan Y; tap-to-focus follows the zoom
-- ❌ Aspect ratio (not built: video apps crop to their own shape; would need letterboxing)
+- ✅ Aspect ratio (2026-12-04): card 02 "Shape" (a list: No bars / 16:9 / 4:3 / 1:1 / 9:16), remembered (`output/aspect`, not in
+  effect presets). Black bars (Y 16, U/V 128) added after colour and effects, so the look never tints them; the output
+  keeps the picture's short side (portrait 1080x1920 at 16:9 -> 1920x1080 with a 608x1080 picture), the picture is
+  scaled in the same swscale pass as Zoom and the 720p cap. Tap-to-focus ignores clicks on a bar
 
 **Dropped from the old 54-item list (and why)**
 - RGB calibration, tone/RGB/red/green/blue curves, fade, matte: the LUT, tone sliders and Blacks do this
@@ -217,8 +220,17 @@ most refined results.
 3. ✅ Merge the Looks and LUT cards into one (2026-12-03: card 05 "Looks & LUT")
 4. ✅ Effect presets (2026-12-03; user presets are JSON files in `%LOCALAPPDATA%\EyeX1\presets`): save the Effects card's slider settings as named presets in the app, apply them any time,
    and export/import them as files
-5. ❌ Sources: videos and GIFs as well as still images
-6. ❌ Smoother effect and zoom changes (ease between old and new values instead of jumping)
+5. ✅ Sources: videos and GIFs as well as still images (2026-12-04: the Image source is now "File" (images, videos, GIFs); a file
+   with more than one picture (video, animated GIF/WebP) plays looped, without its sound, at a steady 30 fps: each
+   frame is the file's frame for the time since it started, so uneven GIF delays keep their speed (a delay under
+   20 ms plays as 20 ms, like browsers); fitted into 1920x1080 like images; only shown frames are converted; after
+   a stall it carries on instead of racing to catch up)
+6. ✅ Smoother effect and zoom changes (ease between old and new values instead of jumping) (2026-12-04, 0.25 s:
+   Zoom & Pan glide to the new value (exponential, lands exactly on it, so 1x goes back to the GPU single pass);
+   a new colour table (LUT, look, colour sliders) or effects processor crossfades from the old one, both rendered
+   and blended per byte with a smoothstep weight, on the CPU and GPU paths alike. One fade at a time: a change
+   arriving mid-fade starts when it ends. No fade across a size/rotation change, at the start of a stream, or when
+   one render already takes over 12 ms (the CPU path with several effects), where doubling the work would drop frames)
 7. ✅ Output quality: let the user lower the virtual camera's output to 720p (independent of the source size) (2026-12-03: card 02 Quality Source / 720p, remembered; the short side is scaled to 720 right after mirror/rotate, in the same swscale pass as Zoom, so the colour table and effects then run on the smaller frame; 1080p -> 1280x720, upright 720x1280; measured with `tools.bench_pipeline`, CPU path, Dreamy look: resize 1.8 ms, then colour + look effects + camera BGR 24.4 -> 12.7 ms per frame; checked live on the GPU: the camera gets 1280x720, six Source/720p switches with a look on, no GPU errors)
 8. ✅ Phone, card 02: switch off sending the phone's audio (camera only, less load on the phone) (2026-12-03: card 02 "Send to PC" on the phone, Microphone switch, remembered; off = no recording at all (unlike the PC's mic checkbox, which sends silence); STATUS `audio:false`, and the PC disables its "Phone microphone" checkbox and shows "Mic: off on the phone")
 9. ✅ Phone, card 02: switch off sending the phone's camera (mic only, less load on the phone) (2026-12-03: Camera switch in the same card; off = no encoder and the camera closed, preview included; at least one switch stays on; both apply live during a session; STATUS `video:false`, and the PC releases the virtual camera instead of holding the last frame and clears its preview. checked on the S25 Ultra over USB with a scripted client: camera off -> video stops within 1 s, STATUS `video:false`, `dumpsys media.camera` shows no active EyeX1 client, the mic keeps flowing; camera on -> CONFIG + keyframe, 30 fps again; mic off -> no AUDIO, no recording in `dumpsys audio`; mic on -> 100 packets/s again. While the camera is off the preview surface stays attached under a black cover: re-adding it right after the encoder restarts made a second camera session that killed the Qualcomm encoder)

@@ -711,3 +711,112 @@ def test_vcam_reopens_when_phone_video_comes_back(fake_phone, make_pipeline):
     assert wait_for(lambda: opener.frame_count() >= 5, 3.0)
     p.on_status({"battery": 50, "video": False})  # the fake phone keeps streaming; its next STATUS has no key
     assert wait_for(lambda: len(opener.cams) == 2 and opener.cams[1].frames, 3.0), len(opener.cams)
+
+
+# -- easing, crossfades and letterboxing -----------------------------------------------------------
+
+def _grey_frame(w=64, h=48, y=100):
+    import av
+
+    buf = np.full((h * 3 // 2, w), 128, np.uint8)
+    buf[:h] = y
+    return av.VideoFrame.from_ndarray(buf, format="nv12")
+
+
+class _StepClock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def _bare_pipeline(fade_s=0.25):
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    p.fade_s, p._clock = fade_s, _StepClock()
+    return p
+
+
+def test_zoom_glides_to_the_target_and_lands_on_it():
+    p = _bare_pipeline()
+    frame = _grey_frame(1920, 1080)
+    p._transformed(frame)
+    p.set_zoom(100, 0, 0)
+    assert p.zoom_crop(1920, 1080) is None  # nothing moves before the next frame
+    widths = []
+    for _ in range(16):
+        p._clock.t += 1 / 30
+        p._transformed(frame)
+        widths.append(p.zoom_crop(1920, 1080)[2])
+    assert widths == sorted(widths, reverse=True) and 1000 < widths[0] < 1920  # zooms in gradually
+    assert widths[-1] == 640  # exactly 3x after ~0.5 s
+    p.set_zoom(0, 0, 0)
+    p._clock.t += 1.0
+    p._transformed(frame)
+    assert p.zoom_crop(1920, 1080) is None
+
+
+def test_zoom_is_instant_without_fading():
+    p = _bare_pipeline(fade_s=0)
+    p.set_zoom(50, 0, 0)
+    assert p.zoom_crop(1920, 1080) is not None
+
+
+def test_colour_change_crossfades_then_settles():
+    from phonecam.colour import ColourBaker, ColourState  # noqa: F401
+    from phonecam.effects import Adjustments, bake
+
+    p = _bare_pipeline()
+    frame = _grey_frame()
+    plain = p._transformed(frame)[0][:48].mean()
+    p.set_colour(bake(Adjustments(exposure=2.0)))
+    levels = []
+    for _ in range(10):
+        levels.append(p._transformed(frame)[0][:48].mean())
+        p._clock.t += 0.05
+    assert levels[0] == pytest.approx(plain, abs=1)  # starts at the old look
+    assert levels == sorted(levels) and levels[-1] > plain + 40  # brightens step by step
+    assert plain + 5 < levels[3] < levels[-1] - 5  # really in between mid-fade
+    p.set_colour(None)
+    p._clock.t += 1.0
+    p._transformed(frame)  # starts the fade back
+    p._clock.t += 1.0
+    assert p._transformed(frame)[0][:48].mean() == pytest.approx(plain, abs=1)
+
+
+def test_heavy_frames_switch_without_a_crossfade(monkeypatch):
+    from phonecam.effects import Adjustments, bake
+
+    p = _bare_pipeline()
+    frame = _grey_frame()
+    plain = p._transformed(frame)[0][:48].mean()
+    p._render_s = 1.0  # as if one render took a second
+    p.set_colour(bake(Adjustments(exposure=2.0)))
+    assert p._transformed(frame)[0][:48].mean() > plain + 40
+
+
+@pytest.mark.parametrize("w,h,ratio,canvas,rect", [
+    (1920, 1080, None, (1920, 1080), (0, 0, 1920, 1080)),
+    (1920, 1080, 16 / 9, (1920, 1080), (0, 0, 1920, 1080)),
+    (1080, 1920, 16 / 9, (1920, 1080), (656, 0, 608, 1080)),
+    (1920, 1080, 4 / 3, (1440, 1080), (0, 134, 1440, 810)),
+    (1920, 1080, 1.0, (1080, 1080), (0, 236, 1080, 608)),
+    (1920, 1080, 9 / 16, (1080, 1920), (0, 656, 1080, 608)),
+])
+def test_aspect_layout(w, h, ratio, canvas, rect):
+    assert pipeline_mod.aspect_layout(w, h, ratio) == (canvas, rect)
+
+
+def test_letterbox_adds_black_bars_and_maps_clicks_back():
+    p = _bare_pipeline(fade_s=0)
+    p.set_aspect(1.0)
+    buf, w, h, _ = p._transformed(_grey_frame(64, 32, y=200))
+    assert (w, h) == (32, 32) and p.output_size == (32, 16)
+    cw, ch, (x, y, pw, ph) = p.canvas
+    assert (x, y, pw, ph) == (0, 8, 32, 16)
+    assert (buf[:8] == 16).all() and (buf[24:32] == 16).all() and (buf[8:24] == 200).all()
+    assert (buf[32:] == 128).all()  # neutral chroma in the bars and the grey picture
+    assert p.canvas_to_picture(0.5, 0.5) == (0.5, 0.5)
+    assert p.canvas_to_picture(0.5, 0.1) is None  # on the top bar
+    p.set_aspect(None)
+    assert p._transformed(_grey_frame(64, 32))[1:3] == (64, 32) and p.canvas is None

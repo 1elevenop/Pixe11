@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -74,6 +75,50 @@ def capped_size(w: int, h: int, max_h: int | None) -> tuple[int, int]:
     return max(2, round(w * s / 2) * 2), max(2, round(h * s / 2) * 2)
 
 
+FADE_HEAVY_S = 0.012  # a frame that already takes this long to render switches without a crossfade
+ZOOM_SNAP = 0.3  # eased Zoom / Pan within this of the target (of 100) land on it
+
+
+def aspect_layout(w: int, h: int, ratio: float | None) -> tuple[tuple[int, int], tuple[int, int, int, int]]:
+    """Letterboxing: the (W, H) output for a w x h picture shown at `ratio` (W/H), and where the
+    picture goes in it (x, y, pw, ph), all even. The output keeps the picture's short side; the
+    picture is scaled to fit inside, the rest is black bars. None = no bars, the picture itself."""
+    if not ratio:
+        return (w, h), (0, 0, w, h)
+    short = min(w, h)
+    cw, ch = (round(short * ratio / 2) * 2, short) if ratio >= 1 else (short, round(short / ratio / 2) * 2)
+    cw, ch = max(2, cw), max(2, ch)
+    s = min(cw / w, ch / h)
+    pw, ph = min(cw, max(2, round(w * s / 2) * 2)), min(ch, max(2, round(h * s / 2) * 2))
+    return (cw, ch), ((cw - pw) // 4 * 2, (ch - ph) // 4 * 2, pw, ph)
+
+
+def nv12_letterbox(buf: np.ndarray, pw: int, ph: int, canvas: tuple[int, int],
+                   rect: tuple[int, int, int, int]) -> np.ndarray:
+    """The pw x ph NV12 picture pasted into a black canvas (Y 16, U/V 128) at rect's (x, y)."""
+    cw, ch = canvas
+    x, y = rect[0], rect[1]
+    out = np.empty((ch * 3 // 2, cw), np.uint8)
+    out[:ch] = 16
+    out[ch:] = 128
+    out[y:y + ph, x:x + pw] = buf[:ph]
+    out[ch + y // 2:ch + (y + ph) // 2, x:x + pw] = buf[ph:ph + ph // 2]
+    return out
+
+
+def nv12_blend(new: np.ndarray, old: np.ndarray, weight: float) -> np.ndarray:
+    """new * weight + old * (1 - weight), per byte (Y and U/V alike), in 1/256 steps."""
+    k = int(round(min(1.0, max(0.0, weight)) * 256))
+    acc = new.astype(np.uint16)
+    acc *= k
+    tmp = old.astype(np.uint16)
+    tmp *= 256 - k
+    acc += tmp
+    acc += 128
+    acc >>= 8
+    return acc.astype(np.uint8)
+
+
 def unzoom(x: float, y: float, crop: tuple[int, int, int, int] | None, w: int, h: int) -> tuple[float, float]:
     """A point on the zoomed output (0..1) as a point on the unzoomed output (0..1)."""
     if crop is None:
@@ -111,8 +156,21 @@ class Pipeline:
         self._gpu_local = threading.local()  # each worker thread's gpu.GpuEffects (GL contexts are per thread)
         self._gpu_failed = False  # a GL error switches the look effects to the CPU for this session
         self._gpu_used = False  # the last frame's look effects ran on the GPU
-        self._zoom = (0.0, 0.0, 0.0)  # Effects card Zoom, Pan X, Pan Y (-100..100 / 0..100)
-        self.output_size: tuple[int, int] | None = None  # (w, h) of the last output frame
+        self._zoom = (0.0, 0.0, 0.0)  # Effects card Zoom, Pan X, Pan Y (-100..100 / 0..100): the target
+        self._zoom_cur = (0.0, 0.0, 0.0)  # what is on screen, easing toward _zoom
+        self._zoom_t: float | None = None  # clock at the last zoom step
+        # Changes ease in over this many seconds (0 = at once): Zoom & Pan glide, a new colour table or
+        # effects processor crossfades from the old one. The UI turns it on; tests may step _clock.
+        self.fade_s = 0.0
+        self._clock = time.monotonic
+        self._shown: tuple = (None, None)  # (colour, look) the output is fading to (or showing)
+        self._fade_from: tuple | None = None  # (colour, look) it is fading from
+        self._fade_t0 = 0.0
+        self._fade_key: tuple | None = None  # input size and transform of the last frame (a change ends a fade)
+        self._render_s = 0.0  # time one render of the last frame took
+        self._aspect: float | None = None  # letterbox ratio (W/H), None = the picture's own shape
+        self.canvas: tuple[int, int, tuple[int, int, int, int]] | None = None  # (W, H, picture rect) with bars
+        self.output_size: tuple[int, int] | None = None  # (w, h) of the last output picture (bars not counted)
         self._max_h: int | None = None  # output quality cap (set_output_max)
 
         self.on_preview: Callable[[np.ndarray], None] = _noop
@@ -162,6 +220,7 @@ class Pipeline:
             self._rx_bytes = 0
         self._status = {}
         self._phone_rotation = 0
+        self._reset_fades()
         self._stop.clear()
         self._thread = threading.Thread(target=self._decode_loop, name="phonecam-decode", daemon=True)
         self._thread.start()
@@ -190,6 +249,11 @@ class Pipeline:
             self._source = None
             self._call(self.on_state, "stopped")
 
+    def _reset_fades(self) -> None:
+        """A new stream starts where the settings are: no glide, no crossfade."""
+        self._zoom_cur, self._zoom_t = self._zoom, None
+        self._shown, self._fade_from, self._fade_key = (self._colour, self._look), None, None
+
     def start_source(self, source) -> None:
         """Stream a local source (sources.ImageSource / WebcamSource) instead of the phone.
         States: "streaming" once the first frame is out, "source_failed" if it cannot open or
@@ -198,6 +262,7 @@ class Pipeline:
         self._status = {}
         self._phone_rotation = 0
         self._source = source
+        self._reset_fades()
         self._stop.clear()
         self._thread = threading.Thread(target=self._source_loop, args=(source,), name="phonecam-source",
                                         daemon=True)
@@ -236,15 +301,43 @@ class Pipeline:
         self._max_h = int(max_h) if max_h else None
 
     def set_zoom(self, zoom: float, pan_x: float, pan_y: float) -> None:
-        """Effects card Zoom (0..100 = 1x..3x) and Pan X / Pan Y (-100..100)."""
+        """Effects card Zoom (0..100 = 1x..3x) and Pan X / Pan Y (-100..100); glides there over
+        fade_s while frames flow."""
         self._zoom = (float(zoom), float(pan_x), float(pan_y))
+        if self.fade_s <= 0:
+            self._zoom_cur = self._zoom
+
+    def _step_zoom(self, now: float) -> None:
+        """Move the on-screen Zoom & Pan toward the target (an exponential glide, ~95 % in fade_s)."""
+        last, self._zoom_t = self._zoom_t, now
+        if self._zoom_cur == self._zoom:
+            return
+        if self.fade_s <= 0 or last is None:
+            self._zoom_cur = self._zoom
+            return
+        k = 1.0 - math.exp(-3.0 * max(0.0, now - last) / self.fade_s)
+        cur = tuple(c + (t - c) * k for c, t in zip(self._zoom_cur, self._zoom))
+        self._zoom_cur = self._zoom if all(abs(t - c) < ZOOM_SNAP for c, t in zip(cur, self._zoom)) else cur
 
     def zoom_crop(self, w: int, h: int) -> tuple[int, int, int, int] | None:
-        """The region of a w x h output frame that Zoom & Pan show, or None at 1x."""
+        """The region of a w x h output frame that Zoom & Pan show now (mid-glide too), or None at 1x."""
         from .effects import Adjustments, zoom_crop
 
-        z, px, py = self._zoom
+        z, px, py = self._zoom_cur
         return zoom_crop(Adjustments(fx_zoom=z, fx_pan_x=px, fx_pan_y=py), w, h) if z else None
+
+    def set_aspect(self, ratio: float | None) -> None:
+        """Letterbox the output to `ratio` (W/H, e.g. 16/9) with black bars; None = the picture's shape."""
+        self._aspect = float(ratio) if ratio else None
+
+    def canvas_to_picture(self, x: float, y: float) -> tuple[float, float] | None:
+        """A point on the output (0..1, bars included) as a point on the picture (0..1); None on a bar."""
+        canvas = self.canvas
+        if canvas is None:
+            return x, y
+        cw, ch, (px, py, pw, ph) = canvas
+        u, v = (x * cw - px) / pw, (y * ch - py) / ph
+        return (u, v) if 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0 else None
 
     def set_colour(self, tables: NV12Tables | None) -> None:
         """The output's colour table (colour.ColourBaker: LUT + look colour + effects colour);
@@ -440,30 +533,71 @@ class Pipeline:
         return int(cfg.get("fps", 30)) or 30, key
 
     def _transformed(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
+        """(nv12 buffer, width, height, changed?) of the output: _render, crossfaded while a new colour
+        table or effects processor eases in, then letterboxed when an aspect ratio is set."""
+        now = self._clock()
+        self._step_zoom(now)
+        mirror, flip, rotate = self.effective_transform()
+        key = (frame.width, frame.height, mirror, flip, rotate, self._max_h, self._aspect)
+        if key != self._fade_key:  # a new size or shape: no fade across it
+            self._fade_key, self._fade_from = key, None
+            self._shown = (self._colour, self._look)
+        if self._fade_from is not None and now - self._fade_t0 >= self.fade_s:
+            self._fade_from = None
+        want = (self._colour, self._look)
+        if want[0] is not self._shown[0] or want[1] is not self._shown[1]:
+            if self.fade_s <= 0 or self._render_s > FADE_HEAVY_S:
+                self._shown, self._fade_from = want, None
+            elif self._fade_from is None:  # mid-fade, a newer change waits for this fade to end
+                self._fade_from, self._shown, self._fade_t0 = self._shown, want, now
+        t0 = time.perf_counter()
+        buf, w, h, changed = self._render(frame, *self._shown)
+        self._render_s = time.perf_counter() - t0
+        if self._fade_from is not None:
+            old, ow, oh, _ = self._render(frame, *self._fade_from)
+            if (ow, oh) == (w, h):
+                t = (now - self._fade_t0) / self.fade_s
+                buf, changed = nv12_blend(buf, old, t * t * (3 - 2 * t)), True
+        self.output_size = (w, h)
+        tw, th = (frame.height, frame.width) if rotate % 180 else (frame.width, frame.height)
+        (cw, ch), rect = aspect_layout(*capped_size(tw, th, self._max_h), self._aspect)
+        if (cw, ch) == (w, h) or rect[2:] != (w, h):
+            self.canvas = None
+            return buf, w, h, changed
+        # _render already scaled the picture to rect's size (see _geometry)
+        self.canvas = (cw, ch, rect)
+        return nv12_letterbox(buf, w, h, (cw, ch), rect), cw, ch, True
+
+    def _geometry(self, tw: int, th: int) -> tuple[tuple[int, int, int, int] | None, tuple[int, int]]:
+        """(Zoom & Pan crop, size of the picture) for a transformed tw x th frame: the 720p cap, then
+        shrunk to fit inside the letterbox when an aspect ratio is set."""
+        out = capped_size(tw, th, self._max_h)
+        if self._aspect:
+            _canvas, (_x, _y, pw, ph) = aspect_layout(*out, self._aspect)
+            out = (pw, ph)
+        return self.zoom_crop(tw, th), out
+
+    def _render(self, frame: av.VideoFrame, colour, look) -> tuple[np.ndarray, int, int, bool]:
         """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, the colour table and the look's optical effects.
 
         On the GPU (gpu.py, step 4b) the whole chain is one upload and one readback, unless Zoom or
         the 720p cap needs swscale between the transform and the colour: then the transform and
         the resize stay on the CPU and the GPU does the colour and the effects."""
         mirror, flip, rotate = self.effective_transform()
-        colour, look = self._colour, self._look
         fx = look if look is not None and look.has_effects else None
         w0, h0 = frame.width, frame.height
         tw, th = (h0, w0) if rotate % 180 else (w0, h0)
-        crop = self.zoom_crop(tw, th)
-        out = capped_size(tw, th, self._max_h)
+        crop, out = self._geometry(tw, th)
         if crop is None and out == (tw, th) and (mirror or flip or rotate or colour is not None or fx is not None):
             done = self._gpu_chain(frame.to_ndarray(), w0, h0, mirror, flip, rotate, colour, fx)
             if done is not None:
                 buf, w, h = done
-                self.output_size = (w, h)
                 return buf, w, h, True
         buf, w, h = nv12_transform(frame.to_ndarray(), w0, h0, mirror, flip, rotate)
         changed = bool(mirror or flip or rotate)
         if crop is not None or out != (w, h):  # after mirror/rotate, so pan moves the way the picture looks
             buf, changed = nv12_zoom(buf, w, h, crop or (0, 0, w, h), out), True
             w, h = out
-        self.output_size = (w, h)
         if colour is not None or fx is not None:
             done = self._gpu_chain(buf, w, h, False, False, 0, colour, fx)
             if done is not None:

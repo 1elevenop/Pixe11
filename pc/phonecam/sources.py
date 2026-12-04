@@ -1,5 +1,5 @@
-"""Local video sources (no phone): a still image or a PC webcam, fed through the same output
-path as the phone stream (transform, LUT, virtual camera, preview).
+"""Local video sources (no phone): a still image, a video or GIF (looped), or a PC webcam, fed
+through the same output path as the phone stream (transform, LUT, virtual camera, preview).
 
 A source is opened and read on the pipeline's source thread:
     fps = source.open()       # may raise SourceError
@@ -92,6 +92,144 @@ class ImageSource:
 
     def close(self) -> None:
         self._frame = None
+
+
+def _decode_frames(path: str):
+    """(container, frame iterator) of a file's first video stream, decoded on ffmpeg's threads."""
+    c = av.open(path)
+    if not c.streams.video:
+        c.close()
+        raise SourceError(f"{os.path.basename(path)} has no picture")
+    stream = c.streams.video[0]
+    stream.thread_type = "AUTO"
+    return c, c.decode(stream)
+
+
+def is_animated(path: str) -> bool:
+    """True when the file has more than one picture (a video or an animated GIF/WebP)."""
+    try:
+        c, frames = _decode_frames(path)
+    except (OSError, av.FFmpegError, SourceError):
+        return False
+    try:
+        next(frames)
+        next(frames)
+        return True
+    except (StopIteration, OSError, av.FFmpegError):
+        return False
+    finally:
+        c.close()
+
+
+def media_source(path: str, fps: int = 30):
+    """The source for a picture file: VideoSource when it moves, else ImageSource."""
+    return VideoSource(path, fps) if is_animated(path) else ImageSource(path, fps)
+
+
+class VideoSource:
+    """A video file or an animated GIF, looped, without its sound. Delivered at a steady `fps`
+    (the virtual camera wants a constant rate): each read returns the file's frame for the time
+    since it started, repeating or skipping frames, so uneven GIF delays play at the right speed."""
+    name = "Video"
+    paced = True
+    MIN_FRAME_S = 0.02  # a GIF delay of 0 (or 1/100 s) plays at 50 fps, as browsers do
+
+    def __init__(self, path: str, fps: int = 30, clock=None):
+        import time
+
+        self.path, self.fps = path, fps
+        self._clock = clock or time.monotonic
+        self._container = None
+        self._frames = None
+        self._size: tuple[int, int] | None = None
+        self._cur: av.VideoFrame | None = None  # the frame on screen (NV12, fitted)
+        self._cur_end = 0.0  # where the frame on screen ends, in s from the loop's first frame
+        self._first_start = 0.0  # file time of the loop's first frame
+        self._t0 = 0.0  # clock when playing started
+        self._offset = 0.0  # seconds played in earlier loops
+
+    def open(self) -> int:
+        try:
+            self._container, self._frames = _decode_frames(self.path)
+            first = self._next_raw()
+        except (OSError, av.FFmpegError) as e:
+            self.close()
+            raise SourceError(f"cannot open video {os.path.basename(self.path)}: {e}") from None
+        if first is None:
+            self.close()
+            raise SourceError(f"{os.path.basename(self.path)} has no frames")
+        frame, start, end = first
+        self._size = fit_size(frame.width, frame.height)
+        self._cur, self._cur_end = self._convert(frame), end - start
+        self._t0, self._offset, self._first_start = self._clock(), 0.0, start
+        log.info("video source %s: %dx%d", self.path, *self._size)
+        return self.fps
+
+    def _next_raw(self):
+        """(frame, start s, end s) of the next decoded frame, or None at the end of the file."""
+        try:
+            frame = next(self._frames)
+        except StopIteration:
+            return None
+        start = float(frame.time) if frame.time is not None else 0.0
+        dur = None
+        if frame.duration and frame.time_base:
+            dur = float(frame.duration * frame.time_base)
+        if not dur:
+            rate = self._container.streams.video[0].average_rate
+            dur = 1 / float(rate) if rate else 1 / self.fps
+        return frame, start, start + max(self.MIN_FRAME_S, dur)
+
+    def _convert(self, frame: av.VideoFrame) -> av.VideoFrame:
+        w, h = self._size
+        return frame.reformat(width=w, height=h, format="nv12", dst_colorspace="ITU709", dst_color_range="MPEG")
+
+    def _rewind(self) -> None:
+        try:
+            self._container.seek(0)
+            self._frames = self._container.decode(self._container.streams.video[0])
+        except (OSError, av.FFmpegError):
+            self._container.close()
+            self._container, self._frames = _decode_frames(self.path)
+
+    def read(self) -> av.VideoFrame:
+        if self._cur is None:
+            raise SourceError("video not open")
+        t = self._clock() - self._t0 - self._offset  # file time (since the first frame) to show now
+        if t > self._cur_end + 1.0:  # far behind (a stall): carry on from here instead of racing
+            self._t0 += t - self._cur_end
+            t = self._cur_end
+        try:
+            while t >= self._cur_end:
+                nxt = self._next_raw()
+                if nxt is None:  # end: loop (a one-frame file just keeps its frame)
+                    self._offset += self._cur_end
+                    t -= self._cur_end
+                    self._rewind()
+                    nxt = self._next_raw()
+                    if nxt is None:
+                        raise SourceError(f"{os.path.basename(self.path)}: no frames after rewinding")
+                    first = True
+                else:
+                    first = False
+                frame, start, end = nxt
+                if first:
+                    self._first_start = start
+                end -= self._first_start
+                if t < end:  # convert only the frame that is shown
+                    self._cur = self._convert(frame)
+                self._cur_end = end
+        except (OSError, av.FFmpegError) as e:
+            raise SourceError(f"video {os.path.basename(self.path)} stopped: {e}") from None
+        return self._cur
+
+    def close(self) -> None:
+        c, self._container, self._frames, self._cur = self._container, None, None, None
+        if c is not None:
+            try:
+                c.close()
+            except Exception:
+                pass
 
 
 class WebcamSource:
