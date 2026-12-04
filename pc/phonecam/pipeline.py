@@ -98,7 +98,55 @@ def preview_to_stream(x: float, y: float, mirror: bool, flip: bool, rotate: int)
     return x, y
 
 
+ASPECTS = [("Full frame", 0.0), ("21:9", 21 / 9), ("2:1", 2.0), ("16:9", 16 / 9), ("4:3", 4 / 3),
+           ("1:1", 1.0), ("9:16", 9 / 16)]  # the output's picture shape; bars fill the rest
+
+
+def letterbox_bars(w: int, h: int, aspect: float | None) -> tuple[str, int, int] | None:
+    """Black bars that frame a w x h output to `aspect` (width / height), centred: ("rows", top, height) or
+    ("cols", left, width) of the visible part, even numbers; None when no bars are needed."""
+    if not aspect or w <= 0 or h <= 0 or abs(aspect - w / h) < 0.01:
+        return None
+    if aspect > w / h:  # wider than the frame: bars above and below
+        vis = max(2, min(h, round(w / aspect / 2) * 2))
+        return ("rows", (h - vis) // 4 * 2, vis)
+    vis = max(2, min(w, round(h * aspect / 2) * 2))  # narrower: bars left and right
+    return ("cols", (w - vis) // 4 * 2, vis)
+
+
+def paint_bars(buf: np.ndarray, w: int, h: int, bars: tuple[str, int, int]) -> None:
+    """Black (limited range: Y 16, UV 128) outside the visible part, in place."""
+    kind, start, size = bars
+    y, uv = buf[:h], buf[h:]
+    if kind == "rows":
+        y[:start], y[start + size:] = 16, 16
+        uv[:start // 2], uv[(start + size) // 2:] = 128, 128
+    else:  # UV bytes pair up with Y columns (U, V for pixels 2k, 2k+1), so the same byte ranges
+        y[:, :start], y[:, start + size:] = 16, 16
+        uv[:, :start], uv[:, start + size:] = 128, 128
+
+
+def blend_nv12(old: np.ndarray, new: np.ndarray, t: float) -> np.ndarray:
+    """`old` faded into `new` at t (0..1), on the raw NV12 bytes (Y and UV alike)."""
+    k = int(round(min(1.0, max(0.0, t)) * 256))
+    out = old.astype(np.uint16) * (256 - k)
+    out += new.astype(np.uint16) * k
+    return (out >> 8).astype(np.uint8)
+
+
+def ease(t: float) -> float:
+    """Smoothstep: slow at both ends."""
+    t = min(1.0, max(0.0, t))
+    return t * t * (3 - 2 * t)
+
+
 class Pipeline:
+    # Smoother changes (ROADMAP §4.6): a new colour table, and a look's effects when the GPU runs them,
+    # cross-fade in over FADE_S; Zoom and Pan ease toward the slider exponentially (time constant
+    # ZOOM_TAU). Tests set both to 0 (tests/conftest.py) unless they test the easing.
+    FADE_S = 0.25
+    ZOOM_TAU = 0.08
+
     def __init__(
         self,
         vcam: VirtualCamOutput | VirtualCamOutputs | None = None,
@@ -111,7 +159,12 @@ class Pipeline:
         self._gpu_local = threading.local()  # each worker thread's gpu.GpuEffects (GL contexts are per thread)
         self._gpu_failed = False  # a GL error switches the look effects to the CPU for this session
         self._gpu_used = False  # the last frame's look effects ran on the GPU
-        self._zoom = (0.0, 0.0, 0.0)  # Effects card Zoom, Pan X, Pan Y (-100..100 / 0..100)
+        self._zoom = (0.0, 0.0, 0.0)  # Zoom, Pan X, Pan Y on screen now (worker thread), easing to the target
+        self._zoom_target = (0.0, 0.0, 0.0)  # Effects card Zoom, Pan X, Pan Y (0..100 / -100..100)
+        self._zoom_at = time.monotonic()  # when the zoom last moved
+        # A colour or look change fades in: (old colour, old look, start); None = no fade running
+        self._fade: tuple | None = None
+        self._aspect: float | None = None  # the output's picture shape (set_aspect); None = full frame
         self.output_size: tuple[int, int] | None = None  # (w, h) of the last output frame
         self._max_h: int | None = None  # output quality cap (set_output_max)
 
@@ -204,8 +257,17 @@ class Pipeline:
         self._thread.start()
 
     def set_look(self, processor) -> None:
-        """A look's optical effects (looks.LookProcessor, colour=False) after the colour table; None = off."""
+        """A look's optical effects (looks.LookProcessor, colour=False) after the colour table; None = off.
+        It fades in when the GPU runs the effects; on the CPU (twice the cost while fading) it switches at once."""
+        old = self._look
+        if processor is not old and self._gpu_used:
+            self._start_fade(self._colour, old)
         self._look = processor
+
+    def _start_fade(self, old_colour, old_look) -> None:
+        """Fade from (old_colour, old_look), the settings until now, to the ones being set. A change during
+        a fade starts again from the previous target (a small jump instead of blending three states)."""
+        self._fade = (old_colour, old_look, time.monotonic()) if self.FADE_S > 0 else None
 
     def set_vcam_enabled(self, on: bool) -> None:
         """Off: nothing is sent to the virtual cameras and they are closed (apps lose the DirectShow camera;
@@ -235,12 +297,40 @@ class Pipeline:
         """Cap the output's short side (720 = 720p) whatever the source size; None = the source size."""
         self._max_h = int(max_h) if max_h else None
 
+    def set_aspect(self, aspect: float | None) -> None:
+        """Frame the output to this shape (width / height) with black bars, after every effect so the
+        look, vignette and grain never touch the bars; the camera keeps its size. None/0 = full frame."""
+        self._aspect = float(aspect) if aspect else None
+
+    def visible(self, x: float, y: float) -> bool:
+        """Whether a point (0..1) of the last output frame is in the picture, not on an aspect bar."""
+        size = self.output_size
+        bars = letterbox_bars(*size, self._aspect) if size else None
+        if bars is None:
+            return True
+        kind, start, n = bars
+        v, total = (y, size[1]) if kind == "rows" else (x, size[0])
+        return start <= v * total <= start + n
+
     def set_zoom(self, zoom: float, pan_x: float, pan_y: float) -> None:
-        """Effects card Zoom (0..100 = 1x..3x) and Pan X / Pan Y (-100..100)."""
-        self._zoom = (float(zoom), float(pan_x), float(pan_y))
+        """Effects card Zoom (0..100 = 1x..3x) and Pan X / Pan Y (-100..100); the picture eases there."""
+        self._zoom_target = (float(zoom), float(pan_x), float(pan_y))
+        if self.ZOOM_TAU <= 0:
+            self._zoom = self._zoom_target
+
+    def _step_zoom(self) -> None:
+        """Move the zoom on screen toward the target (worker thread, once per frame)."""
+        cur, target, now = self._zoom, self._zoom_target, time.monotonic()
+        dt, self._zoom_at = now - self._zoom_at, now
+        if cur == target:
+            return
+        k = 1.0 if self.ZOOM_TAU <= 0 else 1.0 - np.exp(-min(dt, 0.1) / self.ZOOM_TAU)
+        nxt = tuple(c + (t - c) * k for c, t in zip(cur, target))
+        # snap when close: an almost-1x zoom would keep the frame off the one-pass GPU path for good
+        self._zoom = target if all(abs(t - n) < 0.3 for n, t in zip(nxt, target)) else nxt
 
     def zoom_crop(self, w: int, h: int) -> tuple[int, int, int, int] | None:
-        """The region of a w x h output frame that Zoom & Pan show, or None at 1x."""
+        """The region of a w x h output frame that Zoom & Pan show now, or None at 1x."""
         from .effects import Adjustments, zoom_crop
 
         z, px, py = self._zoom
@@ -248,7 +338,10 @@ class Pipeline:
 
     def set_colour(self, tables: NV12Tables | None) -> None:
         """The output's colour table (colour.ColourBaker: LUT + look colour + effects colour);
-        None = no colour pass at all."""
+        None = no colour pass at all. A new table fades in (FADE_S)."""
+        old = self._colour
+        if tables is not old:
+            self._start_fade(old, self._look)
         self._colour = tables
 
     def effective_transform(self) -> tuple[bool, bool, int]:
@@ -440,13 +533,45 @@ class Pipeline:
         return int(cfg.get("fps", 30)) or 30, key
 
     def _transformed(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
-        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, the colour table and the look's optical effects.
+        """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, Zoom, the colour table and the
+        look's optical effects, with a running colour/look fade blended in, then the aspect bars."""
+        buf, w, h, changed = self._faded(frame)
+        bars = letterbox_bars(w, h, self._aspect)
+        if bars is not None:
+            if not changed:  # may still be the decoder's frame: draw on a copy
+                buf = buf.copy()
+            paint_bars(buf, w, h, bars)
+            changed = True
+        return buf, w, h, changed
+
+    def _faded(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
+        self._step_zoom()
+        colour, look, fade = self._colour, self._look, self._fade
+        if fade is not None:
+            t = (time.monotonic() - fade[2]) / self.FADE_S if self.FADE_S > 0 else 1.0
+            if t >= 1.0:
+                if self._fade is fade:  # unless a new change has just started another fade
+                    self._fade = None
+                fade = None
+        if fade is None:
+            return self._chain(frame, colour, look)
+        old_colour, old_look = fade[0], fade[1]
+        if old_look is look and look is not None and look.has_effects and not self._gpu_used:
+            # only the colour fades and the effects run on the CPU: blend before them, run them once
+            new, w, h, _ = self._chain(frame, colour, None)
+            old = self._chain(frame, old_colour, None)[0]
+            return self._look_effects(look, blend_nv12(old, new, ease(t)), w, h, True), w, h, True
+        old = self._chain(frame, old_colour, old_look)[0]
+        new, w, h, _ = self._chain(frame, colour, look)  # second, so output_size and _gpu_used are the new state's
+        return blend_nv12(old, new, ease(t)), w, h, True
+
+    def _chain(self, frame: av.VideoFrame, colour, look) -> tuple[np.ndarray, int, int, bool]:
+        """The output chain with the given colour table and look (either may be None).
 
         On the GPU (gpu.py, step 4b) the whole chain is one upload and one readback, unless Zoom or
         the 720p cap needs swscale between the transform and the colour: then the transform and
         the resize stay on the CPU and the GPU does the colour and the effects."""
         mirror, flip, rotate = self.effective_transform()
-        colour, look = self._colour, self._look
         fx = look if look is not None and look.has_effects else None
         w0, h0 = frame.width, frame.height
         tw, th = (h0, w0) if rotate % 180 else (w0, h0)

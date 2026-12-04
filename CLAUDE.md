@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-EyeX1 turns an Android phone (or a PC webcam, or a still image) into a Windows virtual camera named
+EyeX1 turns an Android phone (or a PC webcam, or a picture/GIF/video file) into a Windows virtual camera named
 **EyeX1**. The phone streams H.264/HEVC + mic over Wi-Fi; the PC app decodes, applies transform /
 colour / effects, and feeds the EyeX1 DirectShow camera (video) and VB-Cable (audio).
 
@@ -64,8 +64,13 @@ decode (d3d11va) -> nv12_transform (mirror/flip/rotate, + phone auto-rotate)
   -> ONE colour table          (colour.ColourBaker: LUT -> look colour -> effects colour sliders)
   -> optical effects           (looks.LookProcessor: glow/halation/leaks -> clarity -> sharpen -> vignette -> grain;
                                 GPU via gpu.GpuEffects, CPU fallback)
+  -> aspect bars               (pipeline.letterbox_bars / paint_bars, after every effect)
   -> vcam.send (NV12 -> BGR24) + preview (<=960 px wide, <=30 fps)
 ```
+
+Changes ease in: Zoom & Pan move toward the slider per frame (`Pipeline._step_zoom`), and a new colour
+table (or a GPU look) cross-fades in by running the old and new chain and blending (`Pipeline._faded`,
+`FADE_S`). Tests switch both off in `tests/conftest.py`; turn them back on with monkeypatch to test them.
 
 Frames stay **NV12 end to end**; nothing converts to RGB per frame on the CPU.
 
@@ -107,11 +112,11 @@ stripes.
 **UI**:
 - The Epoch design language. Every colour, spacing, radius and motion value is a token in `theme.py`; don't hard-code colours elsewhere. Geist fonts are bundled in `phonecam/fonts`.
 - Theme is live module state: `theme.set_theme(mode, accent)` fills `COLORS` from the dark/light `PALETTES`; `theme.restyle` re-applies the app stylesheet and recolours every `theme.glow` effect. `danger` stays red whatever the accent; `on_accent` is black or white by luminance. Tests reset it to dark + red in an autouse fixture (`tests/conftest.py`).
-- Accent-coloured text goes through stylesheet roles (`title`, `section`, `value`, `brand`, card tabs), not per-widget colours. What a stylesheet can't colour is redrawn by `MainWindow._paint_accent_art` on every accent change: the section icons (`theme.tinted_icon`; white-on-alpha PNGs in `phonecam/assets/icons`, drawn in Affinity, source `art/icons/eyex1-icons.afdesign`), the logo's X1X (`theme.accent_logo` recolours its red) and the gear.
+- Accent-coloured text goes through stylesheet roles (`title`, `section`, `value`, `brand`, card tabs), not per-widget colours. What a stylesheet can't colour is redrawn by `MainWindow._paint_accent_art` on every accent change: the section icons (`theme.tinted_icon`; white-on-alpha PNGs in `phonecam/assets/icons`, drawn in Affinity, source `art/icons/eyex1-icons.afdesign`), any red in the logo (`theme.accent_logo`; the current logo has none) and the gear.
 - Cards (`widgets.Card`) are numbered and collapsible, and their open state is remembered; a card's key picks its icon (`widgets.CARD_ICONS`).
 - The right-hand panel has a fixed width measured by `MainWindow._fit_controls` (again on first show). A combo that grows to its contents on show clips every row, so panel combos use `AdjustToMinimumContentsLengthWithIcon`.
 - Bottom-right: the usage timer and the gear that opens `settings_panel.SettingsPanel` (accent, Dark/Light, usage history). "In use" = EyeX1 is delivering video to the virtual camera / phone audio to VB-Cable (`camera_active` / `mic_active` in the stats); softcam's connected flag never resets, so it can't tell whether an app is watching. Logic in `usage.py` (phone: `UsageLog.kt`, card 02).
-- Logo: `art/mascot/head-goggles-logo.webp` (the user's bunny with whole ears) is the source of every icon, built by `tools/make_mascot_assets.py`. `branding/` holds the old pre-mascot logo and is not used.
+- Logo: `art/mascot/bunny-logo.png` (the user's black-and-white angry bunny) is the source of every icon, built by `tools/make_mascot_assets.py`. It has no red, so `theme.accent_logo` leaves it unchanged. The earlier goggles logo (`head-goggles-logo.*`) and `branding/` (pre-mascot) are kept but not used.
 
 ## Phone ↔ PC protocol
 

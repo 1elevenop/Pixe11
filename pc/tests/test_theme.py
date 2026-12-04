@@ -1,6 +1,6 @@
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QColor, QFontDatabase, QImage
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from phonecam import theme
@@ -107,7 +107,7 @@ def test_set_theme_light_and_custom_accent(qapp):
     assert set(theme.PALETTES["dark"]) == set(theme.PALETTES["light"])
 
 
-def test_accent_art_follows_the_accent(qapp):
+def test_accent_art_follows_the_accent(qapp, tmp_path):
     from PySide6.QtGui import QColor
     from PySide6.QtWidgets import QLabel
 
@@ -118,14 +118,18 @@ def test_accent_art_follows_the_accent(qapp):
         img = pix.toImage().convertToFormat(pix.toImage().Format.Format_ARGB32)  # not premultiplied
         solid = [img.pixelColor(x, y) for x in range(32) for y in range(32) if img.pixelColor(x, y).alpha() >= 250]
         assert solid and all(abs(c.red() - 61) + abs(c.green() - 123) + abs(c.blue() - 255) < 12 for c in solid), name
-    logo = theme.accent_logo(theme.ASSETS_DIR / "eyex1-icon.png")
-    reds = blues = 0
-    for y in range(0, logo.height(), 2):
-        for x in range(0, logo.width(), 2):
-            c = logo.pixelColor(x, y)
-            reds += c.red() > 200 and c.green() < 60 and c.blue() < 60
-            blues += c.blue() > 200 and c.red() < 90 and c.green() < 150
-    assert reds == 0 and blues > 100  # X1X recoloured, nothing red left
+    # the bunny logo is black and white: the accent recolour leaves it as it is
+    path = theme.ASSETS_DIR / "eyex1-icon.png"
+    assert theme.accent_logo(path) == QImage(str(path)).convertToFormat(QImage.Format.Format_RGBA8888)
+    # red art (as in the old X1X logo) still follows the accent; white stays white
+    red_art = QImage(4, 1, QImage.Format.Format_RGBA8888)
+    for x, col in enumerate(("#f7040d", "#f7040d", "#ffffff", "#000000")):
+        red_art.setPixelColor(x, 0, QColor(col))
+    red_png = tmp_path / "red.png"
+    red_art.save(str(red_png))
+    out = theme.accent_logo(red_png)
+    assert out.pixelColor(0, 0).blue() > 200 and out.pixelColor(0, 0).red() < 90
+    assert out.pixelColor(2, 0).name() == "#ffffff" and out.pixelColor(3, 0).name() == "#000000"
     label = theme.glow(QLabel("x"))
     assert label.graphicsEffect().color().name() == "#3d7bff"
     theme.restyle("light", "#ec4899")

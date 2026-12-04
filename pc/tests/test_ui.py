@@ -566,7 +566,7 @@ def test_image_source_and_vcam_switch(qapp, settings, tmp_path):
         win.source_seg.setCurrentIndex(win.source_seg.findData("image"))
         assert (win.connect_button.text(), win.disconnect_button.text()) == ("Start", "Stop")
         win._connect()
-        assert win.message_label.text() == "Choose an image first."
+        assert win.message_label.text() == "Choose a picture or video first."
         win.set_image(str(img))
         assert win.image_label.text() == "away.png"
         win._connect()
@@ -667,10 +667,14 @@ def test_output_quality_and_gpu_switch_are_remembered(qapp, settings):
     assert win._pipeline._max_h == 720 and settings.value("output/max_height", type=int) == 720
     win.set_gpu_enabled(False)
     assert not gpu.available() and settings.value("output/gpu", type=bool) is False
+    assert win.aspect_combo.currentText() == "Full frame" and win._pipeline._aspect is None
+    win.aspect_combo.setCurrentIndex(win.aspect_combo.findText("4:3"))
+    assert abs(win._pipeline._aspect - 4 / 3) < 1e-6
     win.close()
 
     win2, _ = make_window(settings)
     assert win2.quality_seg.currentData() == 720 and win2._pipeline._max_h == 720
+    assert win2.aspect_combo.currentText() == "4:3" and abs(win2._pipeline._aspect - 4 / 3) < 1e-6
     assert not gpu._enabled
     win2.set_gpu_enabled(True)
     assert gpu._enabled

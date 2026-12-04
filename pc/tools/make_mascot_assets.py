@@ -3,10 +3,10 @@
     uv run python tools/make_mascot_assets.py        (from pc/)
 
 Sources (the user's mascot, 2026-12-04):
-- head-goggles-logo.svg: THE LOGO as a vector (bunny head with whole ears, red "X1X" goggles, white lines
-  on black): head-goggles-logo.webp (the user's final version) traced in Affinity (27 paths, colours
-  snapped to black / white / #f7040d; editable head-goggles-logo.afdesign). Assets are built from the SVG
-- head-goggles-logo.webp: the raster original of the logo
+- bunny-logo.png: THE LOGO (since 2026-12-04, the user's choice): a black bunny head with a white outline,
+  angry eyes and a toothy grin, on black, 1254x1254. Assets are built from it. It has no red, so the
+  accent recolour (theme.accent_logo) leaves it as it is
+- head-goggles-logo.svg / .webp / .afdesign: the previous logo (red "X1X" goggles), kept, not built
 - head-goggles-dark.webp: the first version, ears cut off at the top (not used)
 - figure-flat.webp: full-body silhouette with a white outline on black (small mascot art)
 - head-goggles-light.webp, figure-plush.webp: kept for later use, not built into anything yet
@@ -168,11 +168,18 @@ def write_ico(images: list[QImage], path: Path) -> None:
 
 def main() -> None:
     QGuiApplication.instance() or QGuiApplication([])
-    full = load("head-goggles-logo.svg")  # 1254x1254 (the SVG's view box); its art spans x 276-993, y 153-1046
-    head = crop(full, 634 / 1254, 600 / 1254, 973 / 1254)  # the whole head, ears included, small margin
+    full = load("bunny-logo.png")  # 1254x1254; its art spans x 320-933, y 284-986
+    # pure grey: the PNG carries colour noise (<= 6 levels) that the accent recolour would pick up as red
+    full[..., :3] = full[..., :3].mean(axis=2, keepdims=True).astype(np.uint8)
+    head = crop(full, 627 / 1254, 635 / 1254, 780 / 1254)  # the whole head, ears included, small margin
     figure = outside_transparent(load("figure-flat.webp"))
-    # small sizes: the face only (goggles, nose, grin), so X1X stays readable at 16-32 px
-    face = crop(full, 0.506, 0.63, 0.574)  # goggles, nose and grin
+    # small sizes: the face only (eyes x 543-835 y 740-835, grin y 848-937), so it stays readable at 16-32 px
+    eyes_grin = np.zeros_like(full)
+    eyes_grin[..., 3] = 255
+    # without the head's outline, which the crop would cut
+    eyes_grin[725:845, 530:845] = full[725:845, 530:845]
+    eyes_grin[845:942, 585:800] = full[845:942, 585:800]
+    face = crop(eyes_grin, 689 / 1254, 838 / 1254, 360 / 1254)
 
     print("PC")
     save(rounded(scaled(head, 256, 256)), PC_ASSETS / "eyex1-icon.png")
