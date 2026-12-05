@@ -209,7 +209,7 @@ STDMETHODIMP MediaSource::Start(IMFPresentationDescriptor* pPresentationDescript
 		WINTRACE(L"MediaSource::Start stream[%i] selected:%i thisSelected:%i", index, selected, thisSelected);
 		if (selected && thisSelected)
 		{
-			// EyeX1: restart of a stream that is already running (e.g. the client changed resolution).
+			// Pixe11: restart of a stream that is already running (e.g. the client changed resolution).
 			// Media Foundation expects MEUpdatedStream, then the stream restarts with the current type;
 			// VCamSample sent nothing here and clients waited forever.
 			wil::com_ptr_nothrow<IUnknown> unk;

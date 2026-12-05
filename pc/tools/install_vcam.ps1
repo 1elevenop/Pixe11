@@ -1,14 +1,14 @@
-# Installs (or with -Uninstall removes) the EyeX1 cameras, asking for admin rights once (UAC).
-#   - The DirectShow camera "EyeX1" (eyex1cam.dll in C:\Program Files\EyeX1): Zoom, Meet, Teams, Discord, OBS.
+# Installs (or with -Uninstall removes) the Pixe11 cameras, asking for admin rights once (UAC).
+#   - The DirectShow camera "Pixe11" (eyex1cam.dll in C:\Program Files\EyeX1): Zoom, Meet, Teams, Discord, OBS.
 #     Several apps can use it at once.
 #   - Windows 11 (build 22000+) also: the Windows (Media Foundation) camera (install_mfcam.ps1,
-#     C:\Program Files\EyeX1\mf), for WhatsApp and the Camera app. It is listed as "EyeX1 (Windows Virtual
-#     Camera)" (just "EyeX1" in the Camera app), also in DirectShow apps, so those show EyeX1 twice. Windows
+#     C:\Program Files\EyeX1\mf), for WhatsApp and the Camera app. It is listed as "Pixe11 (Windows Virtual
+#     Camera)" (just "Pixe11" in the Camera app), also in DirectShow apps, so those show Pixe11 twice. Windows
 #     lets only one app at a time use a virtual camera (Phone Link's too), which is why the DirectShow camera
-#     stays. -WindowsCameraOnly installs the Windows camera alone: one EyeX1 everywhere, one app at a time.
+#     stays. -WindowsCameraOnly installs the Windows camera alone: one Pixe11 everywhere, one app at a time.
 #     Installing or removing stops the Windows Frame Server service, which interrupts any camera in use,
 #     including a webcam in a call.
-# Build first with build_vcam.ps1. Restart the EyeX1 app afterwards, and re-pick the camera in apps that
+# Build first with build_vcam.ps1. Restart the Pixe11 app afterwards, and re-pick the camera in apps that
 # remembered another one.
 #
 #   powershell -ExecutionPolicy Bypass -File pc\tools\install_vcam.ps1 [-Uninstall] [-WindowsCameraOnly]
@@ -36,13 +36,13 @@ try {
     $mfScript = Join-Path $PSScriptRoot 'install_mfcam.ps1'
     $win11 = [Environment]::OSVersion.Version.Build -ge 22000
 
-    Add-Type -Namespace EyeX1 -Name Native -MemberDefinition @'
+    Add-Type -Namespace Pixe11 -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
 public static extern bool MoveFileEx(string from, string to, int flags);
 '@
     function Remove-AtReboot([string]$path) {
         # [NullString]: PowerShell would pass $null as "" and MoveFileEx would fail
-        if ([EyeX1.Native]::MoveFileEx($path, [NullString]::Value, 4)) {   # MOVEFILE_DELAY_UNTIL_REBOOT
+        if ([Pixe11.Native]::MoveFileEx($path, [NullString]::Value, 4)) {   # MOVEFILE_DELAY_UNTIL_REBOOT
             Write-Output "in use by an app, deleted at next reboot: $path"
         } else {
             Write-Output "WARNING: could not schedule $path for deletion (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
@@ -85,7 +85,7 @@ public static extern bool MoveFileEx(string from, string to, int flags);
             elseif (Get-ChildItem $dir -Force) { Remove-AtReboot $dir }   # after the .old files above
             else { Remove-Item $dir -Force }
         }
-        Write-Output 'EyeX1 cameras removed'
+        Write-Output 'Pixe11 cameras removed'
     }
     else {
         if ($win11) { Invoke-MF }   # first: if it fails, a DirectShow camera already here stays

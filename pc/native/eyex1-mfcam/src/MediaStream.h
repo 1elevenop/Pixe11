@@ -61,7 +61,7 @@ private:
 	UINT _fps = 30;
 	LONGLONG _nextDue = 0; // QPC tick when the next frame is due
 	LONGLONG _qpcFreq = 0;
-	SharedFrames _frames;           // what the EyeX1 app sends
+	SharedFrames _frames;           // what the Pixe11 app sends
 	std::vector<BYTE> _frame;       // the frame read from it
 	std::vector<BYTE> _noSignal;    // shown when the app sends nothing; NV12 at the negotiated size
 	UINT _noSignalWidth = 0, _noSignalHeight = 0;

@@ -1,10 +1,10 @@
 # Third-party notices
 
-EyeX1's own code is MIT-licensed (`LICENSE`). It uses, and the packaged builds include, the parts below.
+Pixe11's own code is MIT-licensed (`LICENSE`). It uses, and the packaged builds include, the parts below.
 Full licence texts are in `licenses/` and, for the Python packages, in each package's `*.dist-info` folder
-inside the packaged PC app (`dist/EyeX1/_internal/`).
+inside the packaged PC app (`dist/Pixe11/_internal/`).
 
-## PC app (`EyeX1.exe`)
+## PC app (`Pixe11.exe`)
 
 | Component | Version | Licence | Source |
 |---|---|---|---|
@@ -26,18 +26,18 @@ inside the packaged PC app (`dist/EyeX1/_internal/`).
 | Lucide icons (13 SVGs) | 0.468.0 | ISC (`pc/phonecam/assets/lucide/LICENSE-ISC.txt`) | https://lucide.dev |
 
 **The packaged PC app as a whole.** PyAV's FFmpeg build links x264 and x265, which are GPL-2.0-or-later.
-EyeX1 only decodes video and never calls those encoders, but they are loaded with libavcodec, so the
-packaged `EyeX1.exe` folder is distributed under the terms of the GNU GPL version 2 or later. EyeX1's own
+Pixe11 only decodes video and never calls those encoders, but they are loaded with libavcodec, so the
+packaged `Pixe11.exe` folder is distributed under the terms of the GNU GPL version 2 or later. Pixe11's own
 source stays MIT (which is GPL-compatible) and is published in this repository; the sources of the
 GPL and LGPL parts are at the links above. The LGPL libraries (Qt, FFmpeg, zeroconf) are separate DLLs and
-Python modules in `dist/EyeX1/_internal/` and can be replaced with your own builds.
+Python modules in `dist/Pixe11/_internal/` and can be replaced with your own builds.
 
 ## Virtual cameras
 
 | Component | Licence | Source |
 |---|---|---|
-| softcam, base of the EyeX1 DirectShow camera (`pc/native/eyex1-cam`) | MIT, Copyright (c) 2020 tshino (`pc/native/eyex1-cam/LICENSE`) | https://github.com/tshino/softcam |
-| VCamSample, base of the EyeX1 Windows camera (`pc/native/eyex1-mfcam`) | MIT, Copyright (c) 2024-2026 Simon Mourier (`pc/native/eyex1-mfcam/LICENSE`) | https://github.com/smourier/VCamSample |
+| softcam, base of the Pixe11 DirectShow camera (`pc/native/eyex1-cam`) | MIT, Copyright (c) 2020 tshino (`pc/native/eyex1-cam/LICENSE`) | https://github.com/tshino/softcam |
+| VCamSample, base of the Pixe11 Windows camera (`pc/native/eyex1-mfcam`) | MIT, Copyright (c) 2024-2026 Simon Mourier (`pc/native/eyex1-mfcam/LICENSE`) | https://github.com/smourier/VCamSample |
 
 ## Phone app
 
@@ -46,5 +46,5 @@ No third-party libraries. The Geist fonts are bundled under the SIL OFL 1.1
 
 ## Not included
 
-VB-Cable (VB-Audio Virtual Cable) is not part of EyeX1 and is not redistributed. Users install it
+VB-Cable (VB-Audio Virtual Cable) is not part of Pixe11 and is not redistributed. Users install it
 themselves from https://vb-audio.com/Cable/ under VB-Audio's own terms.

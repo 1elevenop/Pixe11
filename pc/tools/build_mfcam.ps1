@@ -1,4 +1,4 @@
-# Builds the EyeX1 Media Foundation camera (Windows 11): pc\native\eyex1-mfcam -> pc\vcam\mf\
+# Builds the Pixe11 Media Foundation camera (Windows 11): pc\native\eyex1-mfcam -> pc\vcam\mf\
 #   eyex1mfcam.dll  the media source the Windows Frame Server loads
 #   eyex1mfreg.exe  registers / removes the camera (install, uninstall, hold <s>)
 #   eyex1mftest.exe reads frames from the DLL in-process (no Frame Server, no admin)

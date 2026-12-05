@@ -15,9 +15,9 @@ def test_nodes_links_and_flow(qapp):
     path.resize(900, path.HEIGHT)
     assert not path.flowing and not path._timer.isActive()
     path.set_node(0, "Phone", ["HEVC 1920×1080 · 30 fps", "29.9 fps · 15.8 Mbit/s", "dropped"], "live")
-    path.set_node(2, "EyeX1 camera", ["camera in use"], "nonsense")
+    path.set_node(2, "Pixe11 camera", ["camera in use"], "nonsense")
     assert path.nodes[0].tone == "live" and path.nodes[2].tone == "idle"  # unknown tones fall back
-    assert "Source: Phone (HEVC 1920×1080" in path.describe() and "Output: EyeX1 camera" in path.describe()
+    assert "Source: Phone (HEVC 1920×1080" in path.describe() and "Output: Pixe11 camera" in path.describe()
     path.set_link(0, "wi-fi · tcp")
     path.set_flow(True)
     assert path.flowing and path._timer.isActive()

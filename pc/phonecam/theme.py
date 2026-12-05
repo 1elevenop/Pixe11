@@ -1,4 +1,4 @@
-"""EyeX1 design tokens and the one Qt stylesheet built from them (Midnight or Light, any accent).
+"""Pixe11 design tokens and the one Qt stylesheet built from them (Midnight or Light, any accent).
 
 Every colour, size and font the PC window uses comes from here; widgets opt into variants with
 dynamic properties (`mono`, `role`, `segment`, `tone`) that the stylesheet selects on.

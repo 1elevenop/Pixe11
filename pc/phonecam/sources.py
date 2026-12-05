@@ -20,7 +20,7 @@ log = logging.getLogger("phonecam.sources")
 IMAGE_MAX = (1920, 1080)  # a still image is scaled to fit inside this box
 WEBCAM_MODES = [(1920, 1080, 30), (1280, 720, 30), None]  # tried in order; None = the device default
 # Our own output and the OBS one must never be offered as an input (it would feed itself).
-VIRTUAL_CAMERAS = ("EyeX1", "OBS Virtual Camera")
+VIRTUAL_CAMERAS = ("Pixe11", "EyeX1", "OBS Virtual Camera")  # EyeX1: the camera before the rename
 
 
 def parse_dshow_devices(messages: list[str]) -> list[str]:

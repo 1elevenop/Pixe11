@@ -1,15 +1,15 @@
-# PyInstaller spec: `uv run pyinstaller phonecam.spec` -> dist/EyeX1/EyeX1.exe
+# PyInstaller spec: `uv run pyinstaller phonecam.spec` -> dist/Pixe11/Pixe11.exe
 #
 # One-folder build (starts faster than one-file, which unpacks ~150 MB to %TEMP% on every launch),
-# windowed (no console; logs go to %LOCALAPPDATA%/EyeX1/eyex1.log). Ship the whole
-# dist/EyeX1 folder. The EyeX1 cameras (DirectShow, and the Windows camera on Windows 11) are
+# windowed (no console; logs go to %LOCALAPPDATA%/Pixe11/pixe11.log). Ship the whole
+# dist/Pixe11 folder. The Pixe11 cameras (DirectShow, and the Windows camera on Windows 11) are
 # installed separately with tools/install_vcam.ps1; vcam.py reaches both through ctypes, so nothing extra is bundled.
 from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 hiddenimports = collect_submodules("zeroconf")  # Cython modules imported from compiled code
 binaries = []
 datas = [("phonecam/fonts", "phonecam/fonts"),   # Geist TTFs + OFL licence
-         ("phonecam/assets", "phonecam/assets"),  # EyeX1 logo
+         ("phonecam/assets", "phonecam/assets"),  # Pixe11 logo
          ("../LICENSE", "."),                     # licences: see THIRD-PARTY-NOTICES.md
          ("../THIRD-PARTY-NOTICES.md", "."),
          ("../licenses", "licenses")]
@@ -32,9 +32,9 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="EyeX1",
+    name="Pixe11",
     icon="phonecam/assets/eyex1.ico",
     console=False,
     upx=False,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="EyeX1", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="Pixe11", upx=False)

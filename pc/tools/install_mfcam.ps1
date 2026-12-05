@@ -1,8 +1,8 @@
-# Installs (or with -Uninstall removes) the EyeX1 Media Foundation camera (Windows 11, build 22000+).
+# Installs (or with -Uninstall removes) the Pixe11 Media Foundation camera (Windows 11, build 22000+).
 # Run elevated:
 #   powershell -ExecutionPolicy Bypass -File pc\tools\install_mfcam.ps1 [-Uninstall] [-Log FILE]
 # Copies pc\vcam\mf (from build_mfcam.ps1) to %ProgramFiles%\EyeX1\mf, registers the COM DLL and creates a
-# System-lifetime "EyeX1" camera that survives reboots. Frame Server (LOCAL SERVICE) and packaged apps load the
+# System-lifetime "Pixe11" camera that survives reboots. Frame Server (LOCAL SERVICE) and packaged apps load the
 # DLL, so it must live where they can read it: Program Files inherits read access for Users and
 # ALL APPLICATION PACKAGES.
 # It stops the Frame Server service (so no old DLL stays loaded), which interrupts every camera in use,

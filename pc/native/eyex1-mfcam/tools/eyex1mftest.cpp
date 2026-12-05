@@ -1,4 +1,4 @@
-// eyex1mftest: loads eyex1mfcam.dll in-process (no Frame Server, no admin) and plays the EyeX1 app's part
+// eyex1mftest: loads eyex1mfcam.dll in-process (no Frame Server, no admin) and plays the Pixe11 app's part
 // through a Local\ frame mapping (EYEX1_MF_MAPPING), then checks what the source serves:
 //   - every format: no-signal before the app writes; the app's frames at the negotiated rate, no gaps;
 //     no-signal again 1 s after the app stops

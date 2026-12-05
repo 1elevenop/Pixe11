@@ -72,7 +72,7 @@ class JitterBuffer:
 
 MIC_SUBSTR = "CABLE Output"
 MIC_SUFFIX = "(VB-Audio Virtual Cable)"  # Windows adds the interface name; a rename keeps it
-# What apps list as the microphone EyeX1 feeds (VB-Cable's recording side); used when it can't be looked up.
+# What apps list as the microphone Pixe11 feeds (VB-Cable's recording side); used when it can't be looked up.
 MIC_FALLBACK = "CABLE Output (VB-Audio Virtual Cable)"
 
 
@@ -99,7 +99,7 @@ def find_output_device(substr: str = "CABLE Input") -> int | None:
 
 
 def cable_present(substr: str = "CABLE Input") -> bool:
-    """True when VB-Cable's playback side (where EyeX1 plays the phone mic) exists."""
+    """True when VB-Cable's playback side (where Pixe11 plays the phone mic) exists."""
     try:
         return find_output_device(substr) is not None
     except Exception:
@@ -108,7 +108,7 @@ def cable_present(substr: str = "CABLE Input") -> bool:
 
 
 def mic_name() -> str | None:
-    """The full name apps show for the microphone EyeX1 feeds, or None when VB-Cable is missing.
+    """The full name apps show for the microphone Pixe11 feeds, or None when VB-Cable is missing.
     WASAPI is preferred because MME cuts names to 31 characters."""
     try:
         # By the "(VB-Audio Virtual Cable)" suffix first: it survives a rename (tools/rename_mic.ps1 or Windows

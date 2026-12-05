@@ -1,4 +1,4 @@
-"""The signal path: SOURCE ──▶ EYEX1 ──▶ OUTPUT, drawn above the preview.
+"""The signal path: SOURCE ──▶ PIXE11 ──▶ OUTPUT, drawn above the preview.
 
 The centrepiece of the window. Three technical panels joined by links; while video flows the
 links carry moving cobalt dashes with a soft light under them, and an idle link is a dotted
@@ -50,8 +50,8 @@ class SignalPath(QWidget):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.nodes = [Node("Source", "phone", "Phone"), Node("EyeX1", "engine", "Pipeline"),
-                      Node("Output", "camera", "EyeX1 camera")]
+        self.nodes = [Node("Source", "phone", "Phone"), Node("Pixe11", "engine", "Pipeline"),
+                      Node("Output", "camera", "Pixe11 camera")]
         self.links = ["", ""]
         self.flowing = False
         self._phase = 0.0

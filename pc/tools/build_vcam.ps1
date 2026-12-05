@@ -1,4 +1,4 @@
-# Builds the EyeX1 cameras for install_vcam.ps1:
+# Builds the Pixe11 cameras for install_vcam.ps1:
 #   - the DirectShow camera (pc\native\eyex1-cam, x64 Release) -> pc\vcam\eyex1cam.dll;
 #   - on Windows 11, the Media Foundation camera (build_mfcam.ps1) -> pc\vcam\mf\.
 # Needs VS 2022 Build Tools (C++); the Windows camera also needs a Windows 11 SDK.

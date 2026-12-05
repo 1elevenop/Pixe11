@@ -1,0 +1,44 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start streaming on the phone
+        2. Connect from the PC app
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model and Android version
+      placeholder: Pixel 8, Android 16
+  - type: input
+    id: app
+    attributes:
+      label: Where you see it
+      placeholder: Zoom, Meet, Teams, OBS, WhatsApp, the Pixe11 preview ...
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Paste the end of %LOCALAPPDATA%\Pixe11\pixe11.log. Remove anything private (IP addresses, pairing codes).
+      render: text

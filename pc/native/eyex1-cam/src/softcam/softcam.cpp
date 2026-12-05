@@ -7,7 +7,7 @@
 #include <softcamcore/SenderAPI.h>
 
 
-// EyeX1: own class id so it does not clash with other softcam-based cameras.
+// Pixe11: own class id so it does not clash with other softcam-based cameras.
 // {A26D37E4-8A96-4855-A972-488642250C3A}
 DEFINE_GUID(CLSID_DShowSoftcam,
 0xa26d37e4, 0x8a96, 0x4855, 0xa9, 0x72, 0x48, 0x86, 0x42, 0x25, 0x0c, 0x3a);
@@ -17,7 +17,7 @@ namespace {
 
 // Setup data
 
-const wchar_t FILTER_NAME[] = L"EyeX1";  // the camera name apps show
+const wchar_t FILTER_NAME[] = L"Pixe11";  // the camera name apps show
 const GUID &FILTER_CLASSID = CLSID_DShowSoftcam;
 
 const AMOVIESETUP_MEDIATYPE s_pin_types[] =

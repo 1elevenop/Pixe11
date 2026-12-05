@@ -7,7 +7,7 @@ static GUID GUID_WinTraceProvider = { 0x964d4572,0xadb9,0x4f3a,{0x81,0x70,0xfc,0
 
 REGHANDLE _traceHandle = 0;
 
-// EyeX1: when the EYEX1_MF_TRACE environment variable names a file, traces are appended to it too
+// Pixe11: when the EYEX1_MF_TRACE environment variable names a file, traces are appended to it too
 // (in-process test harness; ETW sessions need admin)
 static void TraceToFile(PCWSTR text)
 {

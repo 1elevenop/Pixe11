@@ -18,8 +18,8 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="EyeX1"
-        android:theme="@style/Theme.EyeX1">
+        android:label="Pixe11"
+        android:theme="@style/Theme.Pixe11">
 
         <activity
             android:name=".MainActivity"

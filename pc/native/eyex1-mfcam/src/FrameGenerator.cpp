@@ -37,8 +37,8 @@ HRESULT FrameGenerator::RenderNoSignal(UINT width, UINT height, std::vector<BYTE
 	const float w = (float)width, h = (float)height;
 	target->BeginDraw();
 	target->Clear(D2D1::ColorF(0.06f, 0.06f, 0.06f));
-	const wchar_t* name = L"EyeX1";
-	const wchar_t* hint = L"No video. Start the phone, webcam or image in the EyeX1 app.";
+	const wchar_t* name = L"Pixe11";
+	const wchar_t* hint = L"No video. Start the phone, webcam or image in the Pixe11 app.";
 	target->DrawText(name, (UINT32)wcslen(name), title.get(), D2D1::RectF(0, 0, w, h * 0.92f), white.get());
 	target->DrawText(hint, (UINT32)wcslen(hint), line.get(), D2D1::RectF(0, h * 0.12f, w, h), grey.get());
 	RETURN_IF_FAILED(target->EndDraw());

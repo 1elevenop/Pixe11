@@ -1,4 +1,4 @@
-# EyeX1 phone app: release build and install guide
+# Pixe11 phone app: release build and install guide
 
 The phone app has no store listing. You build a signed APK and sideload it.
 

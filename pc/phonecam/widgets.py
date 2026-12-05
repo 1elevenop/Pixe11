@@ -1,4 +1,4 @@
-"""EyeX1 building blocks: a card with a numbered index label, and a segmented control."""
+"""Pixe11 building blocks: a card with a numbered index label, and a segmented control."""
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, Signal
