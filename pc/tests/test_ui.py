@@ -112,6 +112,11 @@ def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
         assert pump(qapp, lambda: "fps" in win.fps_label.text() and "--" not in win.fps_label.text(), 3.0)
         assert win.state_label.text() == "Streaming"
         assert win.vcam_label.text() == "Virtual camera: Fake Cam"
+        # the signal path shows the real stream, and its links flow only while video does
+        path = win.signal_path
+        assert path.flowing and win.state_dot.property("tone") == "live"
+        assert path.nodes[0].title == "Phone" and any("fps" in line for line in path.nodes[0].lines)
+        assert path.nodes[2].tone == "live" and "camera in use" in path.nodes[2].lines[0]
         c = win.controls
         # fake phone's HELLO: one camera, no capabilities beyond that
         assert c.camera_combo.isEnabled() and c.camera_combo.count() == 1

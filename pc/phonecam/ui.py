@@ -1,5 +1,6 @@
 """EyeX1 desktop window: logo, source (phone / webcam / image) and the virtual camera switch
-(left), preview (centre), camera controls (right, see controls.py) and a status bar.
+(left), the signal path over the preview (centre, see signal_path.py), camera controls (right,
+see controls.py) and a status bar, on a dot-grid backdrop.
 
 Pipeline and discovery callbacks arrive on worker threads; `_Bridge` re-emits them as Qt
 signals so every widget update happens on the GUI thread.
@@ -15,6 +16,9 @@ import numpy as np
 from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QCloseEvent,
+    QFont,
+    QFontMetricsF,
+    QPen,
     QIcon,
     QImage,
     QMouseEvent,
@@ -55,7 +59,8 @@ from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
 from . import theme
-from .settings_panel import SettingsPanel, gear_icon
+from .settings_panel import SettingsPanel
+from .signal_path import SignalPath
 from .theme import ASSETS_DIR, glow, mono, qcolor, set_props
 from .usage import UsageTimer, format_duration, history_from_json, history_to_json
 from .vcam import apps_hint
@@ -78,6 +83,10 @@ STATE_TEXT = {
     "stopped": "Disconnected",
     "source_failed": "Stopped",
 }
+
+# connection state -> status tone (theme dots and the signal path): blue light only while live
+STATE_TONE = {"streaming": "live", "connecting": "wait", "reconnecting": "wait", "auth_failed": "error",
+              "rate_limited": "error", "source_failed": "error", "stopped": "idle"}
 
 _AUTH_FAILURES = ("auth_failed", "rate_limited")
 _GAVE_UP = (*_AUTH_FAILURES, "source_failed")  # the source ended by itself: free everything
@@ -139,6 +148,15 @@ class _Bridge(QObject):
         return img
 
 
+class Backdrop(QWidget):
+    """The window's ground: the theme background with a faint dot grid (theme.dot_grid)."""
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        theme.dot_grid(p, event.rect())
+        p.end()
+
+
 class PreviewWidget(QWidget):
     """Draws the latest RGB frame, aspect kept; a click emits normalized image coords."""
 
@@ -175,28 +193,72 @@ class PreviewWidget(QWidget):
         w, h = iw * scale, ih * scale
         return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
 
+    EMPTY_ASCII = (
+        "phone ··· wi-fi ··· eyex1 ··· camera",
+        "connect a phone, pick a webcam or open a file",
+    )
+
     def paintEvent(self, _event: QPaintEvent) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), qcolor("surface"))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = theme.RADIUS["card"]
+        frame = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(qcolor("border"), 1))
+        p.setBrush(qcolor("well"))
+        p.drawRoundedRect(frame, r, r)
         rect = self._image_rect()
         if rect is None:
-            text_rect = self.rect()
-            if not self._mascot.isNull() and self.height() >= 260:
-                h = min(160, self.height() // 3)
-                w = h * self._mascot.width() / self._mascot.height()
-                top = (self.height() - h - 36) / 2
-                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-                p.setOpacity(0.85)
-                p.drawImage(QRectF((self.width() - w) / 2, top, w, h), self._mascot)
-                p.setOpacity(1.0)
-                text_rect = self.rect().adjusted(0, int(top + h + 12), 0, 0)
-                text_rect.setHeight(24)
-            p.setPen(qcolor("text_3"))
-            p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, "No video")
+            self._paint_empty(p)
         else:
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(rect, self._img)
+        self._paint_corners(p)
         p.end()
+
+    def _paint_corners(self, p: QPainter) -> None:
+        """Viewfinder marks in the four corners: a quiet technical frame around the picture."""
+        p.setPen(QPen(qcolor("text_3"), 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.SquareCap))
+        m, k = 14.0, 14.0
+        w, h = self.width(), self.height()
+        for x, y, dx, dy in ((m, m, 1, 1), (w - m, m, -1, 1), (m, h - m, 1, -1), (w - m, h - m, -1, -1)):
+            p.drawLine(QPointF(x, y), QPointF(x + dx * k, y))
+            p.drawLine(QPointF(x, y), QPointF(x, y + dy * k))
+
+    def _paint_empty(self, p: QPainter) -> None:
+        """No video: the mascot, then a terminal-style NO SIGNAL block in mono."""
+        lines = 3
+        block = 22 + 18 * (lines - 1)
+        top = (self.height() - block) / 2
+        if not self._mascot.isNull() and self.height() >= 300:
+            h = min(150, self.height() // 3)
+            w = h * self._mascot.width() / self._mascot.height()
+            top = (self.height() - h - 20 - block) / 2
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setOpacity(0.8 if theme.current_mode() == "dark" else 0.9)
+            mascot = self._mascot if theme.current_mode() == "dark" else self._mascot_ink()
+            p.drawImage(QRectF((self.width() - w) / 2, top, w, h), mascot)
+            p.setOpacity(1.0)
+            top += h + 20
+        head = theme.eyebrow_font(self.font(), 12)
+        p.setFont(head)
+        p.setPen(qcolor("text_2"))
+        p.drawText(QRectF(0, top, self.width(), 22), Qt.AlignmentFlag.AlignCenter, "[ no signal ]")
+        mono_font = QFont(theme.MONO)
+        mono_font.setPixelSize(12)
+        p.setFont(mono_font)
+        p.setPen(qcolor("text_3"))
+        fm = QFontMetricsF(mono_font)
+        for k, line in enumerate(self.EMPTY_ASCII):
+            text = fm.elidedText(line, Qt.TextElideMode.ElideRight, self.width() - 40)
+            p.drawText(QRectF(0, top + 22 + 18 * k, self.width(), 18), Qt.AlignmentFlag.AlignCenter, text)
+
+    def _mascot_ink(self) -> QImage:
+        """The white-line mascot inverted to ink for the Light theme (cached)."""
+        if getattr(self, "_ink", None) is None:
+            ink = self._mascot.convertToFormat(QImage.Format.Format_ARGB32)
+            ink.invertPixels(QImage.InvertMode.InvertRgb)
+            self._ink = ink
+        return self._ink
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         rect = self._image_rect()
@@ -218,13 +280,18 @@ class MainWindow(QMainWindow):
         self.resize(1500, 820)
         self._pipeline = pipeline if pipeline is not None else Pipeline()
         self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
-        theme.restyle(self._settings.value("ui/theme", "dark", type=str),
-                      self._settings.value("ui/accent", theme.DEFAULT_ACCENT, type=str))
+        accent = self._settings.value("ui/accent", theme.DEFAULT_ACCENT, type=str)
+        if theme.normalise_accent(accent) == theme.LEGACY_ACCENT:  # the old default red: now cobalt
+            accent = theme.DEFAULT_ACCENT
+            self._settings.setValue("ui/accent", accent)
+        theme.restyle(self._settings.value("ui/theme", "dark", type=str), accent)
         self.usage = UsageTimer(history_from_json(self._settings.value("usage/history", "", type=str)))
         self.presets = PresetStore(presets_dir if presets_dir is not None else default_presets_dir())
         self.presets.refresh()
         self._connected = False
         self._last_state = "stopped"
+        self._stats: dict = {}  # the last stats while connected (signal path)
+        self._stream_cfg: dict = {}  # the phone's last CONFIG (signal path)
 
         self._bridge = _Bridge(self)
         self._bridge.preview.connect(self._on_preview)
@@ -243,15 +310,20 @@ class MainWindow(QMainWindow):
         self._pipeline.on_stream_config = self._bridge.config.emit
         self._pipeline.on_state = self._bridge.state.emit
 
-        central = QWidget()
+        central = Backdrop()
         central.setObjectName("central")
         layout = QHBoxLayout(central)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(16)
+        layout.setContentsMargins(20, 20, 20, 16)
+        layout.setSpacing(20)
         layout.addWidget(self._build_left())
+        centre = QVBoxLayout()
+        centre.setSpacing(14)
+        self.signal_path = SignalPath()
+        centre.addWidget(self.signal_path)
         self.preview = PreviewWidget()
         self.preview.clicked.connect(self._on_preview_clicked)
-        layout.addWidget(self.preview, 1)
+        centre.addWidget(self.preview, 1)
+        layout.addLayout(centre, 1)
         self.controls = ControlPanel()
         self.controls.command.connect(self._send_control)
         self.controls.transform_changed.connect(self._pipeline.set_transform)
@@ -321,6 +393,7 @@ class MainWindow(QMainWindow):
         self._fit_controls()
         self._update_colour()  # one bake for the restored LUT, look and effects together
         self._update_film()
+        self._refresh_path()
 
         self._browser = browser_factory(self._bridge.phones.emit)
         self._browser.start()
@@ -368,12 +441,17 @@ class MainWindow(QMainWindow):
         return scroll
 
     def _build_brand(self) -> QHBoxLayout:
+        """Editorial masthead: the mascot, a large wordmark and a tracked mono strapline."""
         row = QHBoxLayout()
-        row.setContentsMargins(8, 0, 0, 0)
-        row.setSpacing(10)
+        row.setContentsMargins(4, 0, 0, 4)
+        row.setSpacing(12)
         self.logo_label = QLabel()
-        row.addWidget(glow(self.logo_label, radius=32, strength=235))
-        row.addWidget(glow(set_props(QLabel(APP_NAME), role="brand"), radius=24, strength=225))
+        row.addWidget(self.logo_label)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        words.addWidget(set_props(QLabel(APP_NAME), role="display"))
+        words.addWidget(set_props(QLabel("Phone → PC camera"), role="eyebrow"))
+        row.addLayout(words)
         self._paint_logo()
         row.addStretch(1)
         return row
@@ -395,21 +473,26 @@ class MainWindow(QMainWindow):
         self.source_pages.setCurrentIndex(self.source_seg.currentIndex())
         self.source_seg.currentIndexChanged.connect(self._on_source_mode)
         buttons = QHBoxLayout()
-        self.connect_button = glow(set_props(QPushButton(), role="primary"), radius=24, strength=210)
+        self.connect_button = glow(set_props(QPushButton(), role="primary"), radius=16, strength=90)
         self.connect_button.clicked.connect(self._connect)
         self.disconnect_button = QPushButton()
         self.disconnect_button.clicked.connect(self._disconnect)
         buttons.addWidget(self.connect_button)
         buttons.addWidget(self.disconnect_button)
         lay.addLayout(buttons)
-        self.state_label = set_props(QLabel(STATE_TEXT["stopped"]), role="secondary")
+        self.state_dot = set_props(QLabel(), role="dot", tone="idle")
+        self.state_label = set_props(QLabel(STATE_TEXT["stopped"]), role="state")
         self.state_label.setWordWrap(True)
         self.message_label = set_props(QLabel(), role="error")
         self.message_label.setWordWrap(True)
         self.phone_battery_label = mono(QLabel())  # the connected phone's battery, under the state
         self.phone_battery_label.hide()
         self.phone_battery_label.setWordWrap(True)
-        lay.addWidget(self.state_label)
+        state_row = QHBoxLayout()
+        state_row.setSpacing(8)
+        state_row.addWidget(self.state_dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        state_row.addWidget(self.state_label, 1)
+        lay.addLayout(state_row)
         lay.addWidget(self.phone_battery_label)
         lay.addWidget(self.message_label)
         self._label_buttons()
@@ -534,6 +617,7 @@ class MainWindow(QMainWindow):
         self.gpu_check.blockSignals(False)
         gpu.set_enabled(on)
         self._settings.setValue("output/gpu", bool(on))
+        self._refresh_path()
 
     def _build_status_bar(self) -> None:
         bar = self.statusBar()
@@ -544,14 +628,13 @@ class MainWindow(QMainWindow):
                   self.temp_label, self.vcam_label, self.audio_label):
             bar.addWidget(w)
         self.usage_icon = QLabel()
-        self.usage_icon.setPixmap(theme.tinted_icon("timer", size=16))
+        self.usage_icon.setPixmap(theme.tinted_icon("timer", theme.COLORS["text_2"], size=14))
         bar.addPermanentWidget(self.usage_icon)
         self.usage_label = set_props(QLabel(), role="value")
         self.usage_label.setToolTip("How long EyeX1 has been delivering the camera, the phone mic or both")
         bar.addPermanentWidget(self.usage_label)
         self.settings_button = QPushButton()
-        self.settings_button.setIcon(gear_icon(qcolor("accent")))
-        glow(self.settings_button, radius=18, strength=210)
+        self.settings_button.setIcon(QIcon(theme.tinted_icon("gear", theme.COLORS["text_2"], size=16)))
         self.settings_button.setToolTip("Settings: theme, accent colour, usage history")
         self.settings_button.setAccessibleName("Settings")
         self.settings_button.setFixedSize(32, 26)
@@ -572,23 +655,23 @@ class MainWindow(QMainWindow):
     # -- settings: theme, accent, usage timer --------------------------------
 
     def _paint_logo(self) -> None:
-        """The mascot logo with its X1X in the accent: top-left, window icon, settings popup."""
+        """The mascot logo (any red in it in the accent): top-left, window icon, settings popup."""
         img = theme.accent_logo(ASSETS_DIR / "eyex1-icon.png")
         if img.isNull():
             return
         self.setWindowIcon(QIcon(QPixmap.fromImage(img)))
-        pix = QPixmap.fromImage(img).scaledToHeight(80, Qt.TransformationMode.SmoothTransformation)
-        pix.setDevicePixelRatio(2.0)  # 40 px tall, sharp on HiDPI screens
+        pix = QPixmap.fromImage(img).scaledToHeight(96, Qt.TransformationMode.SmoothTransformation)
+        pix.setDevicePixelRatio(2.0)  # 48 px tall, sharp on HiDPI screens
         self.logo_label.setPixmap(pix)
 
     def _paint_accent_art(self) -> None:
-        """Everything drawn in the accent that a stylesheet can't colour: logo, icons."""
+        """Everything drawn in theme colours that a stylesheet can't colour: logo, icons, the path."""
         self._paint_logo()
         for card in self.cards():
             card.refresh_icon()
         if hasattr(self, "settings_button"):
-            self.settings_button.setIcon(gear_icon(qcolor("accent")))
-            self.usage_icon.setPixmap(theme.tinted_icon("timer", size=16))
+            self.settings_button.setIcon(QIcon(theme.tinted_icon("gear", theme.COLORS["text_2"], size=16)))
+            self.usage_icon.setPixmap(theme.tinted_icon("timer", theme.COLORS["text_2"], size=14))
             self.settings_panel.refresh_art()
 
     def show_settings(self) -> None:
@@ -608,6 +691,8 @@ class MainWindow(QMainWindow):
         self.settings_panel.set_state(theme.current_mode(), accent)
         self._paint_accent_art()
         self.preview.update()
+        self.signal_path.update()
+        self.centralWidget().update()
 
     def _update_usage(self, camera: bool, mic: bool) -> None:
         if self.usage.update(camera, mic) is not None:
@@ -639,6 +724,9 @@ class MainWindow(QMainWindow):
             self.settings_panel.set_usage(text, self.usage.history)
 
     def _reset_stats(self) -> None:
+        self._stats = {}
+        self._stream_cfg = {}
+        self._refresh_path()
         self.fps_label.setText("-- fps")
         self.mbps_label.setText("-- Mbit/s")
         self.decode_label.setText("")
@@ -668,6 +756,7 @@ class MainWindow(QMainWindow):
             self._disconnect()  # one source at a time
         self.message_label.clear()
         self._label_buttons()
+        self._refresh_path()
 
     def _label_buttons(self) -> None:
         phone = self.source_mode() == "phone"
@@ -709,6 +798,7 @@ class MainWindow(QMainWindow):
         if not on:
             self.vcam_label.setText("Virtual camera: off")
             self._update_usage(False, self.usage.mic)
+        self._refresh_path()
 
     def _connect(self) -> None:
         mode = self.source_mode()
@@ -762,6 +852,62 @@ class MainWindow(QMainWindow):
     def _update_buttons(self) -> None:
         self.connect_button.setEnabled(not self._connected)
         self.disconnect_button.setEnabled(self._connected)
+        self._refresh_path()
+
+    # -- signal path: SOURCE -> EYEX1 -> OUTPUT, from real state only -------------------------
+
+    def _refresh_path(self) -> None:
+        path = getattr(self, "signal_path", None)
+        if path is None or not hasattr(self, "gpu_check"):
+            return  # still building the window
+        s = self._stats if self._connected else {}
+        state = self._last_state if self._connected else "stopped"
+        tone = STATE_TONE.get(state, "idle")
+        fps = float(s.get("fps", 0) or 0)
+        flowing = self._connected and tone == "live" and fps > 0
+        set_props(self.state_dot, tone=tone if self._connected or tone == "error" else "idle")
+
+        mode = self.source_mode()
+        if mode == "phone":
+            title = "Phone"
+            cfg = self._stream_cfg
+            lines = [self.address_edit.text().strip() or "no address"]
+            if cfg.get("width"):
+                lines = [f"{str(cfg.get('codec', '')).upper()} {cfg['width']}×{cfg['height']} · {cfg.get('fps', '--')} fps"]
+            if s and "fps" in s:
+                lines.append(f"{fps:.1f} fps · {float(s.get('mbps', 0)):.1f} Mbit/s")
+            elif self._connected:
+                lines.append(STATE_TEXT.get(state, state).lower())
+            path.set_link(0, "wi-fi · tcp")
+        else:
+            title = s.get("source") or (self.webcam_combo.currentText() or "Webcam" if mode == "webcam"
+                                        else self.image_label.text() or "Media")
+            lines = ["webcam on this pc" if mode == "webcam" else "picture, gif or video"]
+            if s and "fps" in s:
+                lines.append(f"{fps:.1f} fps")
+            path.set_link(0, "local")
+        path.set_node(0, title, lines, tone if self._connected else "idle",
+                      icon={"phone": "phone", "webcam": "webcam"}.get(mode, "image"))
+
+        look = LOOKS_BY_KEY.get(self._settings.value("look/key", "", type=str))
+        engine = [("HW decode · " if s.get("hw") and "source" not in s else "")
+                  + ("GPU" if s.get("gpu") else "GPU ready" if not s and self.gpu_check.isChecked() else "CPU")]
+        if self._cube_name:
+            engine.append(f"lut {self._cube_name}")
+        path.set_node(1, look.name if look else "No look", engine, "live" if flowing else "idle")
+        path.set_link(1, "nv12")
+
+        vcam_on = self._pipeline.vcam_enabled
+        cam, mic = bool(s.get("camera_active")), bool(s.get("mic_active"))
+        size = self._pipeline.output_size if flowing else None
+        out = [(f"{size[0]}×{size[1]} · " if size else "")
+               + ("camera in use" if cam else "camera ready" if vcam_on else "camera off"),
+               "phone mic → vb-cable" if mic else "mic idle"]
+        vcam = str(s.get("vcam", ""))
+        out_tone = ("live" if cam or mic else "wait" if vcam.startswith("unavailable")
+                    else "ok" if vcam_on and flowing else "idle")
+        path.set_node(2, "EyeX1 camera" if vcam_on else "Camera off", out, out_tone)
+        path.set_flow(flowing)
 
     def _send_control(self, cmd: dict) -> None:
         if not self._pipeline.send_control(cmd):
@@ -796,6 +942,8 @@ class MainWindow(QMainWindow):
         self.vcam_label.setText(f"Virtual camera: {s.get('vcam', '--')}")
         self.audio_label.setText(f"Mic: {s.get('audio', '--')}")
         self._update_usage(bool(s.get("camera_active")), bool(s.get("mic_active")))
+        self._stats = s
+        self._refresh_path()
 
     def _show_phone_battery(self, pct: int, charging: bool) -> None:
         """'Phone battery 85% · charging' in the Source card; red at LOW_BATTERY % or less when not charging."""
@@ -819,12 +967,15 @@ class MainWindow(QMainWindow):
         if not self._connected:
             return  # queued before Disconnect; would show stale data
         self.controls.set_config(cfg)
+        self._stream_cfg = dict(cfg)
+        self._refresh_path()
 
     def _on_state(self, state: str) -> None:
         log.info("connection state: %s", state)
         if not (state == "stopped" and self._last_state in _GAVE_UP):
             self.state_label.setText(STATE_TEXT.get(state, state))
         self._last_state = state
+        self._refresh_path()
         if state in _GAVE_UP:
             self._disconnect()  # the source gave up; free the worker threads and devices
         if state in ("stopped", *_GAVE_UP):
@@ -874,6 +1025,7 @@ class MainWindow(QMainWindow):
             self.controls.set_look(key if look else "")
         self._update_colour()
         self._update_film()
+        self._refresh_path()
 
     # -- film, detail and frame effects (the look's + the Effects card's, per frame) ------------
 
@@ -1161,6 +1313,7 @@ class MainWindow(QMainWindow):
         self._settings.setValue("output/lut_path", str(path))
         self.controls.set_lut_name(self._cube_name)
         self._apply_lut()
+        self._refresh_path()
         self._on_message(f"LUT loaded: {self._cube_name}", error=False)
         return True
 
@@ -1171,6 +1324,7 @@ class MainWindow(QMainWindow):
         self._settings.remove("output/lut_path")
         self.controls.set_lut_name(None)
         self._update_colour()
+        self._refresh_path()
 
     def _on_lut_strength(self, pct: int) -> None:
         self._settings.setValue("output/lut_strength", pct)

@@ -90,7 +90,7 @@ def test_card_animates_height_when_shown(qapp):
 
 def test_on_colour_picks_readable_text():
     assert theme.on_colour("#ffffff") == "#000000" and theme.on_colour("#000000") == "#ffffff"
-    assert theme.on_colour(theme.DEFAULT_ACCENT) == "#000000"  # as the original token
+    assert theme.on_colour(theme.DEFAULT_ACCENT) == "#ffffff"  # white on cobalt
     assert theme.on_colour("#3d7bff") == "#000000" and theme.on_colour("#1a237e") == "#ffffff"
 
 

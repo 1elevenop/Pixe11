@@ -380,3 +380,14 @@ most refined results.
     name, card tabs, Connect and the gear, and follows the accent and theme live. Body text stays neutral
     for readability. Checked offscreen in dark and light with red, violet, blue and amber; tested
     (`test_theme.py`)
+17. ✅ New design language (requested 2026-12-05, adapted from a brief for another app): Midnight (deep
+    charcoal `#111317`/`#17191d`) and Light (warm ivory `#f6f4ec`/`#fffdf7`) themes, cobalt `#2057d4` as the
+    default accent (a saved old-default red moves to cobalt once; Red stays a swatch), Swiss/editorial type
+    (large Geist wordmark, tracked uppercase Geist Mono labels for card tabs and sections), Lucide line icons
+    (`phonecam/assets/lucide`, ISC) instead of the neon PNGs, a faint dot-grid backdrop, toggle switches,
+    thinner sliders, and cobalt light kept for what is live (Connect, the streaming dot, the active path).
+    The centrepiece is a signal path over the preview (`signal_path.py`): SOURCE → EYEX1 → OUTPUT, each
+    node fed only by real state (CONFIG codec/size/fps, measured fps and Mbit/s, look, LUT, HW decode/GPU,
+    output size, camera and phone mic in use), with moving dashes only while video flows. The empty preview
+    shows viewfinder corners and a mono `[ NO SIGNAL ]` block. Checked offscreen at 1600×900 and 1366×768,
+    Midnight and Light, idle and streaming; tested (`test_theme.py`, `test_signal_path.py`, `test_ui.py`)
