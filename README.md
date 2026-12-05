@@ -1,6 +1,6 @@
 # EyeX1
 
-![EyeX1](branding/eyex1-icon.png)
+<img src="pc/phonecam/assets/eyex1-icon.png" alt="EyeX1" width="128">
 
 Turn an Android phone (or a PC webcam, or a still image) into a Windows virtual camera named
 **EyeX1**, with rotation, mirroring and 3D LUT colour grading. The phone app streams camera (H.264 or
@@ -10,7 +10,7 @@ HEVC) and mic audio over Wi-Fi to the PC app, which feeds the **EyeX1** camera (
 - `android/` - Kotlin phone app (Camera2, MediaCodec, foreground service).
 - `pc/` - Python/PySide6 Windows app (sources, decode, preview, LUT, virtual camera, audio out).
 - `pc/native/eyex1-cam/` - the EyeX1 virtual camera driver (built from softcam, MIT).
-- `branding/` - the EyeX1 logo (SVG/PNG). `protocol.md` - wire protocol. `docs/superpowers/` - specs and plans.
+- `art/mascot/` - the EyeX1 bunny logo (source of every icon); `branding/` holds the old pre-mascot logo, unused. `protocol.md` - wire protocol. `docs/superpowers/` - specs and plans.
 
 (The project was called PhoneCam before; code identifiers, the settings store and the wire protocol
 keep that name.)
