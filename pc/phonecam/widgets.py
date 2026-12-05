@@ -1,4 +1,4 @@
-"""Epoch building blocks: a card with an index tab, and a segmented control."""
+"""EyeX1 building blocks: a card with a numbered index label, and a segmented control."""
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, Signal
@@ -14,18 +14,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .theme import MOTION, SPACE, glow, set_props, tinted_icon
+from .theme import COLORS, MOTION, SPACE, set_props, tinted_icon
 
 QWIDGETSIZE_MAX = 16777215
 
 
-# card key -> neon section icon (assets/icons, drawn in Affinity, tinted with the accent)
+# card key -> section icon (a Lucide line icon, theme.LUCIDE, tinted with the accent)
 CARD_ICONS = {"source": "source", "virtual_camera": "vcam", "stream": "stream",
               "camera_output": "output", "looks_lut": "looks", "effects": "effects"}
 
 
 class Card(QWidget):
-    """`01 Source` index tab over a surface card; put content in `body` (a QVBoxLayout).
+    """`01  SOURCE  −` index label over a surface card; put content in `body` (a QVBoxLayout).
     Clicking the tab collapses or expands the card with a short height animation."""
 
     toggled = Signal(bool)  # True = expanded; emitted on user clicks and set_expanded changes
@@ -42,11 +42,10 @@ class Card(QWidget):
         self.tab.setCursor(Qt.CursorShape.PointingHandCursor)
         self.tab.clicked.connect(lambda: self.set_expanded(not self._expanded))
         tab_row = QHBoxLayout()
-        tab_row.setContentsMargins(SPACE["xxl"], 0, 0, 0)
+        tab_row.setContentsMargins(SPACE["xs"], 0, 0, SPACE["xs"])
         tab_row.addWidget(self.tab)
         tab_row.addStretch(1)
         self.refresh_icon()
-        glow(self.tab, radius=20, strength=210)
         outer.addLayout(tab_row)
         self.frame = set_props(QFrame(), role="card")
         outer.addWidget(self.frame)
@@ -68,10 +67,10 @@ class Card(QWidget):
         """The card's section icon in the current accent (call again after the accent changes)."""
         name = CARD_ICONS.get(self.key)
         if name:
-            pix = tinted_icon(name, size=16)
+            pix = tinted_icon(name, COLORS["accent_text"], size=14)
             if not pix.isNull():
                 self.tab.setIcon(QIcon(pix))
-                self.tab.setIconSize(QSize(16, 16))
+                self.tab.setIconSize(QSize(14, 14))
 
     def is_expanded(self) -> bool:
         return self._expanded

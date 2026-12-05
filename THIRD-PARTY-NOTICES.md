@@ -23,6 +23,7 @@ inside the packaged PC app (`dist/EyeX1/_internal/`).
 | pycparser | 3.12 | BSD-3-Clause | https://github.com/eliben/pycparser |
 | CPython runtime | 3.14 | PSF-2.0 | https://www.python.org |
 | Geist and Geist Mono fonts | | SIL OFL 1.1 (`pc/phonecam/fonts/LICENSE-OFL.txt`) | https://github.com/vercel/geist-font |
+| Lucide icons (13 SVGs) | 0.468.0 | ISC (`pc/phonecam/assets/lucide/LICENSE-ISC.txt`) | https://lucide.dev |
 
 **The packaged PC app as a whole.** PyAV's FFmpeg build links x264 and x265, which are GPL-2.0-or-later.
 EyeX1 only decodes video and never calls those encoders, but they are loaded with libavcodec, so the
