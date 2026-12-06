@@ -18,8 +18,13 @@ os.environ.setdefault("EYEX1_NO_GPU", "1")
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from phonecam import theme  # noqa: E402
+from phonecam import audio, theme  # noqa: E402
 from phonecam.ui import MainWindow  # noqa: E402
+
+# Card 02 names the mic found on this PC; render the set-up the README describes (VB-Cable installed, the mic
+# renamed by rename_mic.ps1) so the shots don't depend on the machine they are taken on.
+audio.cable_present = lambda *a, **k: True
+audio.mic_name = lambda: "Pixe11 Microphone (VB-Audio Virtual Cable)"
 
 LIVE_PICTURE = Path(__file__).resolve().parents[2] / "art" / "mascot" / "figure-plush.webp"
 
