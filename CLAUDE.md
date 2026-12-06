@@ -47,7 +47,9 @@ drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.
 
 Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (one UAC prompt; `-Uninstall` removes both). On Windows 11 they also build and install the Media Foundation camera (`build_mfcam.ps1`, `install_mfcam.ps1`); `-WindowsCameraOnly` installs it alone (Windows serves a virtual camera to one app at a time, so the DirectShow camera stays by default). Installing stops Frame Server, which interrupts any camera in use.
 
-GitHub Release files: `pc\tools\make_release.ps1 -Version X.Y.Z` builds `pc\release\Pixe11-windows.zip` (app + camera DLLs + install scripts + `Install cameras.cmd`) and the signed `Pixe11-android.apk`; then `gh release create vX.Y.Z` with both. Keep those file names: the README links `releases/latest/download/<name>`.
+Version: the root `VERSION` file is the one source (`phonecam/version.py`; the Android build makes versionName and versionCode = major·10000+minor·100+patch from it). Both apps check GitHub `releases/latest` (at most every 6 h, quiet offline) and show "Update available" when the tag is newer (`phonecam/updates.py` + `update_bar.py`, `UpdateCheck.kt`); `docs/releasing.md` is the publish guide. Tests switch the check off in `tests/conftest.py`.
+
+GitHub Release files: `pc\tools\make_release.ps1` (version from `VERSION`) builds `pc\release\Pixe11-windows.zip` (app + camera DLLs + install scripts + `Install cameras.cmd`) and the signed `Pixe11-android.apk`; then `gh release create vX.Y.Z` with both. Keep those file names: the README links `releases/latest/download/<name>`.
 
 Phone mic name: `pc\tools\rename_mic.ps1` renames VB-Cable's "CABLE Output" to "Pixe11 Microphone (VB-Audio Virtual Cable)" for every app (`-Restore` undoes it, `-List` is a dry run). Never rename "CABLE Input": the app plays into it by that name.
 

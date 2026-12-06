@@ -22,6 +22,14 @@ def _instant_changes(monkeypatch):
     monkeypatch.setattr(Pipeline, "ZOOM_TAU", 0.0)
 
 
+@pytest.fixture(autouse=True)
+def _no_update_check(monkeypatch):
+    """No test asks GitHub for releases; test_updates.py turns the check back on with a fake fetch."""
+    from phonecam import updates
+
+    monkeypatch.setattr(updates, "ENABLED", False)
+
+
 @pytest.fixture
 def fake_phone():
     phone = FakePhone()

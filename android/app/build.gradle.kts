@@ -4,6 +4,12 @@ plugins {
     id("com.android.application")
 }
 
+// The app version has one source, the repo's VERSION file (pc/phonecam/version.py reads it too).
+// versionCode follows it: 0.3.0 -> 300, 1.2.10 -> 10210 (minor and patch stay under 100).
+val appVersion = rootProject.file("../VERSION").readText().trim()
+val appVersionCode = (appVersion.split(".").map { it.toInt() } + listOf(0, 0)).take(3)
+    .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+
 android {
     namespace = "dev.phonecam"
     compileSdk = 36
@@ -12,8 +18,8 @@ android {
         applicationId = "dev.phonecam"
         minSdk = 28
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = appVersionCode
+        versionName = appVersion
     }
 
     // Release signing reads android/keystore.properties (gitignored; see docs/android-release.md).

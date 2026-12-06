@@ -6,10 +6,17 @@
 #   - the APK: the signed release build. Needs android\keystore.properties (docs/android-release.md).
 # Then: gh release create v<version> pc\release\Pixe11-windows.zip pc\release\Pixe11-android.apk --notes-file <notes>
 #
-#   powershell -ExecutionPolicy Bypass -File pc\tools\make_release.ps1 -Version 0.2.0
-param([Parameter(Mandatory)][string]$Version)
+# The version comes from the VERSION file at the repo root (both apps read it); -Version, if given,
+# must match it. The tag must be v<version>: installed apps compare it with their own version to
+# show "Update available" (docs/releasing.md).
+#
+#   powershell -ExecutionPolicy Bypass -File pc\tools\make_release.ps1
+param([string]$Version)
 $ErrorActionPreference = 'Stop'
 $pc = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$fileVersion = (Get-Content (Join-Path $pc '..\VERSION') -Raw).Trim()
+if (-not $Version) { $Version = $fileVersion }
+if ($Version -ne $fileVersion) { throw "VERSION says $fileVersion, not $Version. Edit VERSION first (docs/releasing.md)" }
 $android = Join-Path $pc '..\android'
 $out = Join-Path $pc 'release'
 if (-not (Test-Path (Join-Path $android 'keystore.properties'))) { throw 'android\keystore.properties missing: see docs/android-release.md' }
@@ -49,3 +56,4 @@ Set-Content (Join-Path $dir 'Uninstall cameras.cmd') "@echo off`r`n$run -Uninsta
 Compress-Archive -Path $dir -DestinationPath (Join-Path $out 'Pixe11-windows.zip') -Force
 Copy-Item $apk (Join-Path $out 'Pixe11-android.apk')
 Get-ChildItem $out -File | ForEach-Object { '{0}  {1:N1} MB' -f $_.FullName, ($_.Length / 1MB) }
+"Next: gh release create v$Version pc\release\Pixe11-windows.zip pc\release\Pixe11-android.apk --title `"Pixe11 $Version`" --notes-file <notes.md>"

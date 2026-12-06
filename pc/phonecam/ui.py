@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -53,16 +54,18 @@ from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
-from . import appdata, audio, gpu
+from . import appdata, audio, gpu, updates
 from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
 from . import theme
 from .settings_panel import SettingsPanel
 from .signal_path import SignalPath
+from .update_bar import UpdateBar
 from .theme import ASSETS_DIR, glow, mono, qcolor, set_props
 from .usage import UsageTimer, format_duration, history_from_json, history_to_json
 from .vcam import apps_hint
+from .version import __version__
 from .widgets import Card, Segmented
 
 log = logging.getLogger("phonecam.ui")
@@ -126,6 +129,7 @@ class _Bridge(QObject):
     phones = Signal(object)
     colour_ready = Signal(int, object, bool)  # (request number, NV12Tables or None, failed?)
     film_ready = Signal(int, object)  # (request number, looks.LookProcessor or None)
+    update_checked = Signal(object, str, bool)  # (updates.Release or None, error text, asked by the user?)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -317,6 +321,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._build_left())
         centre = QVBoxLayout()
         centre.setSpacing(14)
+        self.update_bar = UpdateBar()
+        self.update_bar.skip.connect(lambda version: self._settings.setValue("updates/skipped", version))
+        centre.addWidget(self.update_bar)
         self.signal_path = SignalPath()
         centre.addWidget(self.signal_path)
         self.preview = PreviewWidget()
@@ -396,6 +403,15 @@ class MainWindow(QMainWindow):
 
         self._browser = browser_factory(self._bridge.phones.emit)
         self._browser.start()
+
+        self._bridge.update_checked.connect(self._on_update_checked)
+        self._update_status = ""
+        self._show_saved_release()
+        self._update_timer = QTimer(self)  # hourly; check_updates itself asks GitHub at most every 6 h
+        self._update_timer.setInterval(3600 * 1000)
+        self._update_timer.timeout.connect(self.check_updates)
+        self._update_timer.start()
+        QTimer.singleShot(3000, self.check_updates)  # after start-up, not during it
 
     # -- construction ---------------------------------------------------
 
@@ -644,6 +660,8 @@ class MainWindow(QMainWindow):
         self.settings_panel.theme_changed.connect(lambda mode: self.set_theme(mode, None))
         self.settings_panel.accent_changed.connect(lambda accent: self.set_theme(None, accent))
         self.settings_panel.clear_history.connect(self._clear_usage)
+        self.settings_panel.check_updates_now.connect(lambda: self.check_updates(manual=True))
+        self.settings_panel.auto_updates_changed.connect(self._set_auto_updates)
         self._usage_tick = QTimer(self)
         self._usage_tick.setInterval(1000)
         self._usage_tick.timeout.connect(self._show_usage)
@@ -677,6 +695,7 @@ class MainWindow(QMainWindow):
         self.settings_panel.set_state(theme.current_mode(), theme.COLORS["accent"])
         self._show_usage()
         self.settings_panel.set_usage(self.usage_label.text(), self.usage.history)
+        self.settings_panel.set_updates(self._settings.value("updates/auto", True, type=bool), self._update_status)
         corner = self.settings_button.mapToGlobal(QPoint(self.settings_button.width(), 0))
         self.settings_panel.popup_at(corner)
 
@@ -721,6 +740,69 @@ class MainWindow(QMainWindow):
         self.usage_label.setText(text)
         if self.settings_panel.isVisible():
             self.settings_panel.set_usage(text, self.usage.history)
+
+    # -- update check (updates.py) ----------------------------------------------
+
+    def check_updates(self, manual: bool = False) -> None:
+        """Ask GitHub for the latest release on a worker thread: automatically at most every
+        CHECK_EVERY_S (and not at all when switched off), or now when the user asks."""
+        if not updates.ENABLED:
+            return
+        if not manual:
+            if not self._settings.value("updates/auto", True, type=bool):
+                return
+            last = self._settings.value("updates/last_check", 0.0, type=float)
+            if 0 <= time.time() - last < updates.CHECK_EVERY_S:
+                return
+        self._settings.setValue("updates/last_check", time.time())
+        if manual:
+            self._set_update_status("Checking...")
+        bridge = self._bridge
+
+        def work() -> None:
+            try:
+                release, error = updates.fetch_latest(), ""
+            except Exception as e:  # offline, timeout, rate limit, bad JSON: quiet unless asked
+                release, error = None, str(e) or type(e).__name__
+                log.info("update check failed: %s", error)
+            bridge.update_checked.emit(release, error, manual)
+
+        threading.Thread(target=work, name="eyex1-update", daemon=True).start()
+
+    def _on_update_checked(self, release, error: str, manual: bool) -> None:
+        if error:
+            if manual:
+                self._set_update_status("Couldn't reach GitHub. Try again later.")
+            return
+        self._settings.setValue("updates/latest", updates.to_json(release))
+        self._show_release(release, manual)
+        stamp = time.strftime("%H:%M")
+        if release is not None and updates.is_newer(release.version):
+            self._set_update_status(f"Pixe11 {release.version} is available (checked {stamp})")
+        else:
+            self._set_update_status(f"Up to date (checked {stamp})")
+
+    def _show_saved_release(self) -> None:
+        """The last release seen, so a known update shows at start without asking GitHub again."""
+        self._show_release(updates.from_json(self._settings.value("updates/latest", "", type=str)), False)
+
+    def _show_release(self, release, manual: bool) -> None:
+        """The update strip for a newer release, unless it was skipped (a manual check shows it anyway)."""
+        skipped = self._settings.value("updates/skipped", "", type=str)
+        if release is not None and updates.is_newer(release.version) and (manual or release.version != skipped):
+            self.update_bar.show_release(release)
+        else:
+            self.update_bar.hide()
+
+    def _set_update_status(self, text: str) -> None:
+        self._update_status = text
+        if self.settings_panel.isVisible():
+            self.settings_panel.set_updates(self._settings.value("updates/auto", True, type=bool), text)
+
+    def _set_auto_updates(self, on: bool) -> None:
+        self._settings.setValue("updates/auto", on)
+        if on:
+            self.check_updates()
 
     def _reset_stats(self) -> None:
         self._stats = {}

@@ -1,6 +1,6 @@
 [project]
 name = "phonecam"
-version = "0.1.0"
+version = "0.1.0"  # the package, not the app: the app version is ../VERSION
 description = "PhoneCam PC receiver: phone camera as a Windows virtual webcam and mic"
 requires-python = ">=3.14"
 dependencies = [

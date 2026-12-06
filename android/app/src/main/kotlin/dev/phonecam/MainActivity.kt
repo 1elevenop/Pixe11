@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.res.ColorStateList
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -125,6 +126,57 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
         codeView.text = pairingCode(this)
         requestMissingPermissions()
+
+        findViewById<Button>(R.id.updateDownload).setOnClickListener { update?.let { openUrl(it.apkUrl) } }
+        findViewById<Button>(R.id.updateNotes).setOnClickListener { showUpdateNotes() }
+        findViewById<Button>(R.id.updateSkip).setOnClickListener {
+            update?.let { UpdateCheck.skip(this, it.version) }
+            showUpdate(null)
+        }
+        UpdateCheck.check(this, appVersion()) { showUpdate(it) }
+    }
+
+    // -- update card (UpdateCheck.kt) -------------------------------------------------------------
+
+    private var update: Release? = null
+
+    private fun appVersion(): String = try {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+    } catch (e: PackageManager.NameNotFoundException) {
+        "0"
+    }
+
+    /** The card for a release newer than this build and not skipped; hidden otherwise. */
+    private fun showUpdate(release: Release?) {
+        if (isFinishing || isDestroyed) return
+        val local = appVersion()
+        val show = release != null && UpdateCheck.isNewer(release.version, local) &&
+            release.version != UpdateCheck.skipped(this)
+        update = if (show) release else null
+        findViewById<View>(R.id.updateCard).visibility = if (show) View.VISIBLE else View.GONE
+        if (show) findViewById<TextView>(R.id.updateText).text =
+            "Pixe11 ${release!!.version} is out. You have $local. Download it, then open the APK to install. " +
+            "Your pairing code and settings stay."
+    }
+
+    private fun showUpdateNotes() {
+        val r = update ?: return
+        AlertDialog.Builder(this)
+            .setTitle("What's new in ${r.version}")
+            .setMessage(UpdateCheck.plainNotes(r.notes).ifEmpty { "No notes. See the release page." })
+            .setPositiveButton("Download") { _, _ -> openUrl(r.apkUrl) }
+            .setNeutralButton("Release page") { _, _ -> openUrl(r.pageUrl) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: android.content.ActivityNotFoundException) {
+            Toast.makeText(this, "No browser to open $url", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onStart() {

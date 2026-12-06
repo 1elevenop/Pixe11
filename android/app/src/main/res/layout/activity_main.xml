@@ -119,6 +119,62 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- Update: shown by MainActivity when a newer GitHub Release is out -->
+                <LinearLayout
+                    android:id="@+id/updateCard"
+                    style="@style/Px.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="@dimen/space_16"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        style="@style/Px.Text.Eyebrow.Field"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Update" />
+
+                    <TextView
+                        android:id="@+id/updateText"
+                        style="@style/Px.Text.Secondary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_4" />
+
+                    <Button
+                        android:id="@+id/updateDownload"
+                        style="@style/Px.Button.Toggle"
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/touch_target"
+                        android:layout_marginTop="@dimen/space_12"
+                        android:text="Download update" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_8"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/updateNotes"
+                            style="@style/Px.Button.Secondary"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/touch_target"
+                            android:layout_weight="1"
+                            android:text="What's new" />
+
+                        <Button
+                            android:id="@+id/updateSkip"
+                            style="@style/Px.Button.Secondary"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/touch_target"
+                            android:layout_marginStart="@dimen/space_8"
+                            android:layout_weight="1"
+                            android:text="Skip version" />
+                    </LinearLayout>
+                </LinearLayout>
+
                 <!-- 01 Connection -->
                 <LinearLayout
                     style="@style/Px.SectionHeader"
