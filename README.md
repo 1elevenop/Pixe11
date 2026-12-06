@@ -50,10 +50,23 @@ Pixe11 PC app (decode -> transform -> colour -> effects)
    '-> VB-Cable  ->  microphone for your call app
 ```
 
+## Download
+
+Get both apps from the [latest release](https://github.com/1elevenop/Pixe11/releases/latest):
+
+- **Windows:** [Pixe11-windows.zip](https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-windows.zip).
+  Unblock the zip (right-click > Properties > Unblock), extract it, double-click **Install cameras.cmd** once,
+  then run **Pixe11.exe**. No Visual Studio or Python needed. `README.txt` in the zip has the details.
+- **Android:** [Pixe11-android.apk](https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-android.apk).
+  Open it on the phone to install (Android 9 or newer). It installs over an earlier Pixe11 release build and
+  keeps the pairing code and settings.
+
+Building from source instead is described below.
+
 ## Quick start
 
-1. Install the Pixe11 camera driver once ([below](#install-the-pixe11-camera-once)) and, for the phone mic, [VB-Cable](https://vb-audio.com/Cable/).
-2. Install the phone app ([below](#install-the-phone-app)), open it and press **Start**. Note the 4-digit code.
+1. Install the Pixe11 camera driver once (in the release zip: **Install cameras.cmd**; from source: [below](#install-the-pixe11-camera-once)) and, for the phone mic, [VB-Cable](https://vb-audio.com/Cable/).
+2. Install the phone app ([download](#download) or [build it](#install-the-phone-app)), open it and press **Start**. Note the 4-digit code.
 3. Run the PC app, pick the phone under "Found on this network", type the code and press **Connect**.
 4. In your video app, choose the camera **Pixe11** and the microphone **CABLE Output**.
 
@@ -87,8 +100,9 @@ Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem?
 
 ## Install the Pixe11 camera (once)
 
-Needs Visual Studio 2022 Build Tools with C++ (and a Windows 11 SDK on Windows 11). In PowerShell from the
-project folder:
+With the [release zip](#download), double-click **Install cameras.cmd** (it runs `tools\install_vcam.ps1`).
+From source, it needs Visual Studio 2022 Build Tools with C++ (and a Windows 11 SDK on Windows 11). In
+PowerShell from the project folder:
 
 ```
 powershell -ExecutionPolicy Bypass -File pc\tools\build_vcam.ps1

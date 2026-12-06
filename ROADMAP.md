@@ -30,8 +30,10 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 **C. Public release (2026-12-05)**
 10. ✅ MIT `LICENSE`, `THIRD-PARTY-NOTICES.md` and GNU licence texts in `licenses/`, bundled into the packaged PC app
    with every dependency's dist-info. PyAV's FFmpeg links x264/x265 (GPL-2.0+), so the packaged PC folder ships under the GPL
-11. ❌ Prebuilt downloads on GitHub Releases: `Pixe11.exe` folder, both camera DLLs with an installer that needs no
-   Visual Studio, and the release APK
+11. ✅ Prebuilt downloads on GitHub Releases: `Pixe11.exe` folder, both camera DLLs with an installer that needs no
+   Visual Studio, and the release APK. v0.2.0 (2026-12-06, master 646dc3b): `Pixe11-windows.zip` (93 MB: app,
+   `vcam\` DLLs, `tools\` install scripts, `Install cameras.cmd`) and `Pixe11-android.apk` (same signer as the
+   phones). `pc\tools\make_release.ps1` builds both; README links `releases/latest/download/<name>`, so keep the names
 12. ✅ Say the stream is unencrypted on the LAN (only the pairing code and lockout protect it): `SECURITY.md` and README
 13. ❌ One version number for PC and phone (PC 0.1.0, phone 0.2.0)
 14. ❌ CI running the PC and Android unit tests on every PR
