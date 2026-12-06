@@ -1,4 +1,5 @@
-"""Renders the README screenshots of the PC app (idle, Midnight and Light) without a phone or a GPU.
+"""Renders the README screenshots of the PC app without a phone or a GPU: idle in Midnight and Light, and
+"live": the mascot render (art/mascot/figure-plush.webp) as a Media source through a film look.
 
     uv run python -m tools.screenshots [OUT_DIR]    (from pc/; default: docs/screenshots)
 
@@ -7,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import tempfile
 from pathlib import Path
 
@@ -18,6 +20,8 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from phonecam import theme  # noqa: E402
 from phonecam.ui import MainWindow  # noqa: E402
+
+LIVE_PICTURE = Path(__file__).resolve().parents[2] / "art" / "mascot" / "figure-plush.webp"
 
 
 class _NoBrowser:
@@ -44,14 +48,26 @@ def main() -> int:
     app.setApplicationName("Pixe11")
     theme.apply(app)
     with tempfile.TemporaryDirectory() as tmp:
-        for mode, name in (("dark", "midnight.png"), ("light", "light.png")):
-            settings = QSettings(str(Path(tmp) / f"{mode}.ini"), QSettings.Format.IniFormat)
+        for mode, name, live in (("dark", "midnight.png", False), ("light", "light.png", False),
+                                 ("dark", "live.png", True)):
+            settings = QSettings(str(Path(tmp) / f"{name}.ini"), QSettings.Format.IniFormat)
             settings.setValue("ui/theme", mode)
+            if live:
+                settings.setValue("source/mode", "image")
+                settings.setValue("source/image", str(LIVE_PICTURE))
+                settings.setValue("look/key", "portra400")
+                settings.setValue("vcam/enabled", False)  # render only: don't open the real camera
             win = MainWindow(browser_factory=_NoBrowser, settings=settings, presets_dir=Path(tmp) / "presets")
             win.resize(1600, 900)
             win.show()
             for _ in range(20):
                 app.processEvents()
+            if live:
+                win._connect()
+                end = time.monotonic() + 4  # frames, the colour bake and the cross-fade settle
+                while time.monotonic() < end:
+                    app.processEvents()
+                    time.sleep(0.02)
             win.grab().save(str(out / name))
             print(out / name)
             win.close()

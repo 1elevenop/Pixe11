@@ -1,16 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Pixe11" parent="@android:style/Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowBackground">@color/epoch_bg</item>
-        <item name="android:colorBackground">@color/epoch_bg</item>
-        <item name="android:statusBarColor">@color/epoch_bg</item>
-        <item name="android:navigationBarColor">@color/epoch_bg</item>
-        <item name="android:colorAccent">@color/epoch_accent</item>
-        <item name="android:textColorPrimary">@color/epoch_text</item>
-        <item name="android:textColorSecondary">@color/epoch_text_2</item>
+    <!-- Midnight. values-notnight/themes.xml swaps the parent for the light one; the colours follow the
+         px_* tokens of whichever palette is active. -->
+    <style name="Theme.Pixe11.Base" parent="@android:style/Theme.DeviceDefault.NoActionBar" />
+
+    <style name="Theme.Pixe11" parent="Theme.Pixe11.Base">
+        <item name="android:windowBackground">@color/px_bg</item>
+        <item name="android:colorBackground">@color/px_bg</item>
+        <item name="android:statusBarColor">@color/px_bg</item>
+        <item name="android:navigationBarColor">@color/px_bg</item>
+        <item name="android:colorAccent">@color/px_accent</item>
+        <item name="android:textColorPrimary">@color/px_text</item>
+        <item name="android:textColorSecondary">@color/px_text_2</item>
         <item name="android:fontFamily">@font/geist_sans</item>
-        <item name="android:colorControlHighlight">@color/epoch_ripple</item>
-        <!-- Already dark: stop MIUI/Android force-dark from recolouring the creme tab and black button text. -->
+        <item name="android:colorControlHighlight">@color/px_ripple</item>
+        <item name="android:alertDialogTheme">@style/Theme.Pixe11.Dialog</item>
+        <!-- Our own palettes cover dark and light: stop force-dark from recolouring them. -->
         <item name="android:forceDarkAllowed">false</item>
+    </style>
+
+    <style name="Theme.Pixe11.Dialog.Base" parent="@android:style/Theme.DeviceDefault.Dialog.Alert" />
+
+    <!-- Usage history: the same surface, ink and cobalt buttons as the rest of the app. -->
+    <style name="Theme.Pixe11.Dialog" parent="Theme.Pixe11.Dialog.Base">
+        <item name="android:windowBackground">@drawable/bg_dialog</item>
+        <item name="android:colorBackground">@color/px_surface</item>
+        <item name="android:colorAccent">@color/px_accent</item>
+        <item name="android:textColorPrimary">@color/px_text</item>
+        <item name="android:textColorSecondary">@color/px_text_2</item>
+        <item name="android:fontFamily">@font/geist_sans</item>
+        <item name="android:colorControlHighlight">@color/px_ripple</item>
     </style>
 </resources>

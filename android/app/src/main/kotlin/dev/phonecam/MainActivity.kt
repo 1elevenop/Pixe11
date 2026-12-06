@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +23,8 @@ import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
 import dev.phonecam.ui.AspectSurfaceView
+import dev.phonecam.ui.CornerBracketsDrawable
+import dev.phonecam.ui.DotGridDrawable
 
 /**
  * Landscape control screen: Start/Stop the service, show IP:port and pairing code, camera preview
@@ -35,7 +38,9 @@ import dev.phonecam.ui.AspectSurfaceView
  */
 class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var preview: AspectSurfaceView
-    private lateinit var previewHint: TextView
+    private lateinit var previewHint: View
+    private lateinit var previewSignal: TextView
+    private lateinit var previewPath: TextView
     private lateinit var previewCover: View
     private lateinit var address: TextView
     private lateinit var codeView: TextView
@@ -93,6 +98,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         setContentView(R.layout.activity_main)
         preview = findViewById(R.id.preview)
         previewHint = findViewById(R.id.previewHint)
+        previewSignal = findViewById(R.id.previewSignal)
+        previewPath = findViewById(R.id.previewPath)
+        paintBackdrop()
         previewCover = findViewById(R.id.previewCover)
         address = findViewById(R.id.address)
         codeView = findViewById(R.id.code)
@@ -241,8 +249,16 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         address.text = if (s == null) "Not running" else "${s.ip ?: "No Wi-Fi"}:${StreamService.PORT}"
         status.text = s?.statusLine() ?: "Press Start to stream"
         codeView.text = s?.code ?: pairingCode(this)   // the service rotates it after many wrong codes
+        status.compoundDrawableTintList = ColorStateList.valueOf(getColor(when (
+            statusTone(running = s != null, pcConnected = s?.pcConnected == true, error = s?.hasError == true)) {
+            StatusTone.Idle -> R.color.px_text_3
+            StatusTone.Waiting -> R.color.px_warning
+            StatusTone.Live -> R.color.px_accent_hover
+            StatusTone.Error -> R.color.px_danger
+        }))
         val cameraOff = s != null && !sending.video
-        previewHint.text = if (s == null) "Press Start" else "Camera off · sending mic only"
+        previewSignal.text = if (s == null) "[ Press Start ]" else "[ Camera off ]"
+        previewPath.text = if (s == null) "camera ··· wi-fi ··· pixe11 pc" else "sending the mic only"
         previewHint.visibility = if (s != null && !cameraOff) View.GONE else View.VISIBLE
         // Camera off: the preview surface stays attached (covered), so switching the camera back on opens
         // one camera session for encoder + preview. Re-adding the preview right after the encoder starts
@@ -263,9 +279,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val bg = if (ui.look == ToggleLook.Start) R.drawable.bg_toggle_start else R.drawable.bg_toggle_stop
         if (bg != toggleBg) {
             toggle.setBackgroundResource(bg)
+            toggle.setTextColor(getColor(if (ui.look == ToggleLook.Start) R.color.px_on_accent else R.color.px_on_danger))
             toggleBg = bg
         }
         toggle.isEnabled = ui.enabled
+        toggle.alpha = if (ui.enabled) 1f else 0.5f
     }
 
     /** Card 02: "Camera + mic 12:34" while the PC gets them, else "Not in use". */
@@ -295,6 +313,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private companion object {
         const val PENDING_MS = 4000L
+    }
+
+    /** The dot grid behind everything and the viewfinder brackets over the preview well (as on the PC). */
+    private fun paintBackdrop() {
+        val dp = resources.displayMetrics.density
+        findViewById<View>(R.id.root).background = DotGridDrawable(
+            getColor(R.color.px_bg), getColor(R.color.px_grid), resources.getDimension(R.dimen.grid_step), 1f * dp)
+        findViewById<View>(R.id.previewWell).foreground =
+            CornerBracketsDrawable(getColor(R.color.px_border_strong), 1.5f * dp, arm = 14 * dp, inset = 14 * dp)
     }
 
     private fun setDimmed(dim: Boolean) {

@@ -26,6 +26,8 @@ uv run python -m phonecam                     # run from source (--connect HOST[
 uv run pytest -q                              # full suite (~470 tests, ~20 min; test_ui.py alone ~12 min)
 uv run pytest -q tests/test_effects.py -k name   # one file / one test: prefer targeted files while iterating
 uv run python tools/make_mascot_assets.py     # rebuild every logo/icon (PC + Android res) from art/mascot
+uv run python -m tools.screenshots            # README shots of the PC app (idle Midnight/Light, live look)
+uv run python -m tools.make_media_kit         # docs/media-kit: logos, icons, colour/type sheets, social preview
 uv run python -m tools.bench_pipeline         # per-stage ms of the 1080p output chain
 uv run python tools/fake_phone.py --port 4747  # a fake phone speaking the protocol
 uv run python tools/probe_phone.py HOST CODE   # connect to a real phone, print HELLO/CONFIG, decode N s

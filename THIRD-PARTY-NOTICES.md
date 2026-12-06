@@ -42,7 +42,8 @@ Python modules in `dist/Pixe11/_internal/` and can be replaced with your own bui
 ## Phone app
 
 No third-party libraries. The Geist fonts are bundled under the SIL OFL 1.1
-(`android/app/src/main/assets/licenses/geist-OFL.txt`).
+(`android/app/src/main/assets/licenses/geist-OFL.txt`). Three Lucide icons (smartphone, radio, timer)
+are bundled as vector drawables under the ISC licence (`android/app/src/main/assets/licenses/lucide-ISC.txt`).
 
 ## Not included
 

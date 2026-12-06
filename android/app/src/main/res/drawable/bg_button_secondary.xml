@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/epoch_ripple">
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/px_ripple">
     <item>
         <selector android:enterFadeDuration="150" android:exitFadeDuration="150">
             <item android:state_pressed="true">
                 <shape android:shape="rectangle">
-                    <solid android:color="@color/epoch_raised_pressed" />
-                    <stroke android:width="1dp" android:color="@color/epoch_border" />
+                    <solid android:color="@color/px_raised_pressed" />
+                    <stroke android:width="1dp" android:color="@color/px_border_strong" />
                     <corners android:radius="@dimen/radius_control" />
                 </shape>
             </item>
             <item>
                 <shape android:shape="rectangle">
-                    <solid android:color="@color/epoch_raised" />
-                    <stroke android:width="1dp" android:color="@color/epoch_border" />
+                    <solid android:color="@color/px_raised" />
+                    <stroke android:width="1dp" android:color="@color/px_border" />
                     <corners android:radius="@dimen/radius_control" />
                 </shape>
             </item>

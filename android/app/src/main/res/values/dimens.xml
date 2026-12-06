@@ -1,17 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Spacing, radii and type sizes: the PC's theme.SPACE / RADIUS / TEXT scale. -->
 <resources>
     <dimen name="space_4">4dp</dimen>
     <dimen name="space_8">8dp</dimen>
     <dimen name="space_12">12dp</dimen>
     <dimen name="space_16">16dp</dimen>
+    <dimen name="space_20">20dp</dimen>
     <dimen name="space_24">24dp</dimen>
     <dimen name="radius_control">8dp</dimen>
     <dimen name="radius_card">12dp</dimen>
+    <dimen name="radius_sheet">16dp</dimen>
     <dimen name="touch_target">48dp</dimen>
     <dimen name="panel_width">320dp</dimen>
+    <dimen name="icon_section">14dp</dimen>
+    <dimen name="grid_step">24dp</dimen>
+    <dimen name="text_10">10sp</dimen>
     <dimen name="text_12">12sp</dimen>
     <dimen name="text_14">14sp</dimen>
     <dimen name="text_16">16sp</dimen>
     <dimen name="text_20">20sp</dimen>
-    <dimen name="text_display">44sp</dimen>
+    <dimen name="text_display">40sp</dimen>
 </resources>

@@ -6,14 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToggleStateTest {
-    @Test fun stoppedOffersGreenStart() {
+    @Test fun stoppedOffersStart() {
         val ui = toggleUi(running = false, pending = Pending.None)
         assertEquals("Start", ui.label)
         assertEquals(ToggleLook.Start, ui.look)
         assertTrue(ui.enabled)
     }
 
-    @Test fun runningOffersRedStop() {
+    @Test fun runningOffersStop() {
         val ui = toggleUi(running = true, pending = Pending.None)
         assertEquals("Stop", ui.label)
         assertEquals(ToggleLook.Stop, ui.look)
@@ -49,5 +49,13 @@ class ToggleStateTest {
         // Stopped from the notification while a Start was pending is still shown as the real state once settled.
         val ui = toggleUi(running = true, pending = settle(Pending.Starting, running = true))
         assertEquals("Stop", ui.label)
+    }
+
+    @Test fun statusToneFollowsTheService() {
+        assertEquals(StatusTone.Idle, statusTone(running = false, pcConnected = false, error = false))
+        assertEquals(StatusTone.Waiting, statusTone(running = true, pcConnected = false, error = false))
+        assertEquals(StatusTone.Live, statusTone(running = true, pcConnected = true, error = false))
+        assertEquals(StatusTone.Error, statusTone(running = true, pcConnected = true, error = true))
+        assertEquals(StatusTone.Idle, statusTone(running = false, pcConnected = false, error = true))
     }
 }

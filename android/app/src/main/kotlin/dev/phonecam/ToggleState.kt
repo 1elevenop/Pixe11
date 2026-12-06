@@ -3,7 +3,7 @@ package dev.phonecam
 /** A Start/Stop request the service has not yet confirmed. */
 enum class Pending { None, Starting, Stopping }
 
-/** Which look the button has; the colours live in res (bg_toggle_start green, bg_toggle_stop red). */
+/** Which look the button has; the colours live in res (bg_toggle_start cobalt, bg_toggle_stop danger red). */
 enum class ToggleLook { Start, Stop }
 
 /** What the single Start/Stop button shows. */
@@ -27,4 +27,14 @@ fun settle(pending: Pending, running: Boolean): Pending = when {
     pending == Pending.Starting && running -> Pending.None
     pending == Pending.Stopping && !running -> Pending.None
     else -> pending
+}
+
+/** The status dot beside the state line: grey stopped, amber waiting for the PC, cobalt with a PC, red on error. */
+enum class StatusTone { Idle, Waiting, Live, Error }
+
+fun statusTone(running: Boolean, pcConnected: Boolean, error: Boolean): StatusTone = when {
+    !running -> StatusTone.Idle
+    error -> StatusTone.Error
+    pcConnected -> StatusTone.Live
+    else -> StatusTone.Waiting
 }

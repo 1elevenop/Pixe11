@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Landscape: the preview well on the left, the control panel (brand, 01 Connection, 02 Send to PC) on the right.
+     MainActivity paints the dot grid behind everything and the corner brackets over the well (ui/Backdrop.kt). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/epoch_bg">
+    android:background="@color/px_bg">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -10,9 +13,13 @@
         android:orientation="horizontal">
 
         <FrameLayout
+            android:id="@+id/previewWell"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1">
+            android:layout_margin="@dimen/space_16"
+            android:layout_weight="1"
+            android:background="@drawable/bg_well"
+            android:padding="1dp">
 
             <dev.phonecam.ui.AspectSurfaceView
                 android:id="@+id/preview"
@@ -25,19 +32,40 @@
                 android:id="@+id/previewCover"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="@color/epoch_bg"
+                android:background="@color/px_well"
                 android:visibility="gone" />
 
-            <TextView
+            <LinearLayout
                 android:id="@+id/previewHint"
-                style="@style/Epoch.Text.Hint"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
-                android:drawableTop="@drawable/mascot_figure"
-                android:drawablePadding="@dimen/space_8"
-                android:gravity="center"
-                android:text="Press Start" />
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:layout_width="wrap_content"
+                    android:layout_height="120dp"
+                    android:adjustViewBounds="true"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/mascot_figure" />
+
+                <TextView
+                    android:id="@+id/previewSignal"
+                    style="@style/Px.Text.Mono.Signal"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_16"
+                    android:text="[ Press Start ]" />
+
+                <TextView
+                    android:id="@+id/previewPath"
+                    style="@style/Px.Text.Mono.Path"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_8"
+                    android:text="camera ··· wi-fi ··· pixe11 pc" />
+            </LinearLayout>
         </FrameLayout>
 
         <ScrollView
@@ -51,123 +79,160 @@
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="vertical"
-                android:paddingStart="@dimen/space_8"
-                android:paddingTop="@dimen/space_8"
+                android:paddingTop="@dimen/space_16"
                 android:paddingEnd="@dimen/space_16"
-                android:paddingBottom="@dimen/space_8">
+                android:paddingBottom="@dimen/space_16">
 
-                <TextView
-                    style="@style/Epoch.IndexTab"
-                    android:layout_width="wrap_content"
+                <!-- Brand -->
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="01" />
+                    android:layout_marginBottom="@dimen/space_20"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:adjustViewBounds="true"
+                        android:contentDescription="Pixe11"
+                        android:src="@drawable/ic_eyex1_logo" />
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/space_12"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/Px.Text.Display"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Pixe11" />
+
+                        <TextView
+                            style="@style/Px.Text.Eyebrow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_4"
+                            android:text="Phone → PC camera" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 01 Connection -->
+                <LinearLayout
+                    style="@style/Px.SectionHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <ImageView
+                        style="@style/Px.SectionIcon"
+                        android:src="@drawable/ic_lucide_smartphone" />
+
+                    <TextView
+                        style="@style/Px.Text.Eyebrow.Section"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="01   Connection" />
+                </LinearLayout>
 
                 <LinearLayout
-                    style="@style/Epoch.Card"
+                    style="@style/Px.Card"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
 
                     <TextView
-                        style="@style/Epoch.Text.Label"
+                        style="@style/Px.Text.Eyebrow.Field"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Address" />
 
                     <TextView
                         android:id="@+id/address"
-                        style="@style/Epoch.Text.Mono"
+                        style="@style/Px.Text.Mono"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:textIsSelectable="true" />
 
                     <TextView
-                        style="@style/Epoch.Text.Label"
+                        style="@style/Px.Text.Eyebrow.Field"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_12"
+                        android:layout_marginTop="@dimen/space_16"
                         android:text="Pairing code" />
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/code"
-                            style="@style/Epoch.Text.Mono.Display"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1" />
-
-                        <ImageView
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:adjustViewBounds="true"
-                            android:contentDescription="Pixe11"
-                            android:src="@drawable/ic_eyex1_logo" />
-                    </LinearLayout>
+                    <TextView
+                        android:id="@+id/code"
+                        style="@style/Px.Text.Mono.Display"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" />
 
                     <TextView
                         android:id="@+id/status"
-                        style="@style/Epoch.Text.Secondary"
+                        style="@style/Px.Text.Mono.State"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_8"
-                        android:layout_marginBottom="@dimen/space_12" />
+                        android:layout_marginTop="@dimen/space_12"
+                        android:layout_marginBottom="@dimen/space_16"
+                        android:drawableStart="@drawable/dot" />
 
                     <Button
                         android:id="@+id/toggle"
-                        style="@style/Epoch.Button.Toggle"
+                        style="@style/Px.Button.Toggle"
                         android:layout_width="match_parent"
                         android:layout_height="@dimen/touch_target"
                         android:text="Start" />
 
                     <Button
                         android:id="@+id/dim"
-                        style="@style/Epoch.Button.Secondary"
+                        style="@style/Px.Button.Secondary"
                         android:layout_width="match_parent"
                         android:layout_height="@dimen/touch_target"
                         android:layout_marginTop="@dimen/space_8"
                         android:text="Dim screen" />
                 </LinearLayout>
 
-                <TextView
-                    style="@style/Epoch.IndexTab"
-                    android:layout_width="wrap_content"
+                <!-- 02 Send to PC -->
+                <LinearLayout
+                    style="@style/Px.SectionHeader"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/space_16"
-                    android:text="02" />
+                    android:layout_marginTop="@dimen/space_20">
+
+                    <ImageView
+                        style="@style/Px.SectionIcon"
+                        android:src="@drawable/ic_lucide_radio" />
+
+                    <TextView
+                        style="@style/Px.Text.Eyebrow.Section"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="02   Send to PC" />
+                </LinearLayout>
 
                 <LinearLayout
-                    style="@style/Epoch.Card"
+                    style="@style/Px.Card"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
 
-                    <TextView
-                        style="@style/Epoch.Text.Label"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Send to PC" />
-
                     <Switch
                         android:id="@+id/sendCamera"
-                        style="@style/Epoch.Switch"
+                        style="@style/Px.Switch"
                         android:layout_width="match_parent"
                         android:layout_height="@dimen/touch_target"
                         android:text="Camera" />
 
                     <Switch
                         android:id="@+id/sendMic"
-                        style="@style/Epoch.Switch"
+                        style="@style/Px.Switch"
                         android:layout_width="match_parent"
                         android:layout_height="@dimen/touch_target"
                         android:text="Microphone" />
 
                     <TextView
-                        style="@style/Epoch.Text.Secondary"
+                        style="@style/Px.Text.Secondary"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/space_4"
@@ -175,18 +240,19 @@
 
                     <TextView
                         android:id="@+id/usage"
-                        style="@style/Epoch.Text.Mono"
+                        style="@style/Px.Text.Mono.State"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_8"
+                        android:layout_marginTop="@dimen/space_16"
+                        android:drawableStart="@drawable/ic_lucide_timer_small"
                         android:text="Not in use" />
 
                     <Button
                         android:id="@+id/usageHistory"
-                        style="@style/Epoch.Button.Secondary"
+                        style="@style/Px.Button.Secondary"
                         android:layout_width="match_parent"
                         android:layout_height="@dimen/touch_target"
-                        android:layout_marginTop="@dimen/space_8"
+                        android:layout_marginTop="@dimen/space_12"
                         android:text="Usage history" />
                 </LinearLayout>
             </LinearLayout>
@@ -197,7 +263,7 @@
         android:id="@+id/dimOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/epoch_bg"
+        android:background="#FF000000"
         android:clickable="true"
         android:focusable="true"
         android:visibility="gone" />
