@@ -1,25 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Epoch design language, black theme (source: Epoch src/styles/tokens.css). -->
+<!-- Pixe11 design tokens, Midnight (the default). Same values as the PC app: pc/phonecam/theme.py PALETTES["dark"],
+     cobalt accent. values-notnight/colors.xml holds the Light palette, picked when the phone is in light mode. -->
 <resources>
-    <color name="epoch_bg">#000000</color>
-    <color name="epoch_surface">#0F0F0E</color>
-    <color name="epoch_raised">#1B1B19</color>
-    <color name="epoch_raised_pressed">#262623</color>
-    <color name="epoch_border">#24CCC8B9</color> <!-- rgba(204,200,185,0.14) -->
-    <color name="epoch_text">#E8E5DA</color>
-    <color name="epoch_text_2">#A8A597</color>
-    <color name="epoch_text_3">#8A877B</color>
-    <color name="epoch_accent">#F5332C</color>
-    <color name="epoch_on_accent">#000000</color>
-    <color name="epoch_success">#7FAE84</color>
-    <color name="epoch_danger">#F5332C</color>
-    <color name="epoch_tab">#E8E5DA</color>
-    <color name="epoch_ripple">#33E8E5DA</color>
-
-    <!-- Start/Stop toggle: green Start, Epoch danger Stop, black text on both. -->
-    <color name="toggle_start">#2E9E5B</color>
-    <color name="toggle_start_disabled">#802E9E5B</color>
-    <color name="toggle_stop">@color/epoch_danger</color>
-    <color name="toggle_stop_disabled">#80F5332C</color>
-    <color name="toggle_ripple">#33000000</color>
+    <color name="px_bg">#111317</color>
+    <color name="px_surface">#17191D</color>
+    <color name="px_well">#0B0C0F</color>            <!-- the preview: deeper than any surface -->
+    <color name="px_raised">#22252B</color>
+    <color name="px_raised_pressed">#2A2E35</color>
+    <color name="px_border">#14ECE9DF</color>         <!-- rgba(236,233,223,0.08) -->
+    <color name="px_border_strong">#2EECE9DF</color>  <!-- 0.18 -->
+    <color name="px_grid">#14ECE9DF</color>           <!-- dot grid -->
+    <color name="px_text">#ECE9DF</color>
+    <color name="px_text_2">#A9A69B</color>
+    <color name="px_text_3">#85837B</color>
+    <color name="px_accent">#2057D4</color>           <!-- cobalt: only what is live -->
+    <color name="px_accent_hover">#3A6BDA</color>
+    <color name="px_accent_soft">#292057D4</color>    <!-- 0.16 -->
+    <color name="px_on_accent">#FFFFFF</color>
+    <color name="px_warning">#E3A64D</color>
+    <color name="px_danger">#E45D65</color>
+    <color name="px_on_danger">#000000</color>
+    <color name="px_ripple">#29ECE9DF</color>
+    <color name="px_ripple_on_fill">#33000000</color>
+    <color name="launcher_bg">#000000</color>         <!-- the bunny tile, the same in both themes -->
 </resources>

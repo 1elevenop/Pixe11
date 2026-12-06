@@ -156,6 +156,10 @@ class StreamService : Service() {
     val ip: String? get() = wifi.address
     val streaming: Boolean get() = encoder != null
 
+    /** A PC has paired and is connected (the status dot turns cobalt). */
+    val pcConnected: Boolean get() = ::server.isInitialized && server.clientConnected
+    val hasError: Boolean get() = serverError != null
+
     fun statusLine(): String = serverError ?: (when {
         streaming -> "Streaming ${cfg.width}x${cfg.height} @ ${cfg.fps} fps" + (if (audio == null) "  ·  no mic" else "")
         server.clientConnected && audio != null -> "Streaming mic only"

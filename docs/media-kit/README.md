@@ -1,0 +1,86 @@
+# Pixe11 media kit
+
+Everything you need to write about Pixe11 or link to it. All files here are rebuilt from the app's own logo
+and design tokens by [`pc/tools/make_media_kit.py`](../../pc/tools/make_media_kit.py), so they match the apps.
+
+![Social preview](social/social-preview.jpg)
+
+## In one line
+
+**Pixe11** turns an Android phone into a Windows webcam and microphone over Wi-Fi, with film looks and colour
+grading on the PC. Free and open source (MIT).
+
+Write the name as **Pixe11**: capital P, two ones at the end, no space.
+
+## Logo
+
+| File | Use |
+|---|---|
+| [`logo/pixe11-mark-rounded.png`](logo/pixe11-mark-rounded.png) | The bunny on its rounded black tile, 1024 px, transparent corners. The default. |
+| [`logo/pixe11-mark-square.png`](logo/pixe11-mark-square.png) | The same on a square black tile, for places that round or crop it themselves. |
+| [`logo/pixe11-lockup-midnight.png`](logo/pixe11-lockup-midnight.png) | Mark, wordmark and tagline on Midnight. |
+| [`logo/pixe11-lockup-light.png`](logo/pixe11-lockup-light.png) | The same on Light. |
+
+The bunny is black with a white outline and always sits on black. Don't recolour it, outline it again, stretch
+it or put it straight onto a light background without its tile. Source:
+[`art/mascot/bunny-logo.png`](../../art/mascot/bunny-logo.png).
+
+## App icons
+
+| File | Use |
+|---|---|
+| [`icons/pixe11-app-icon.png`](icons/pixe11-app-icon.png) | The PC app's window icon. |
+| [`icons/pixe11.ico`](icons/pixe11.ico) | Windows icon, 16 to 256 px. |
+| [`icons/pixe11-mascot-figure.png`](icons/pixe11-mascot-figure.png) | The full-body bunny, transparent, for empty states. |
+
+## Colour
+
+![Colour](brand/palette.png)
+
+Two themes, **Midnight** (deep charcoal, ivory ink) and **Light** (warm ivory paper, charcoal ink), with one
+accent, **cobalt `#2057D4`**. Cobalt is kept for what is live: streaming, the active connection, focus. It is
+never decoration. Danger stays red whatever the accent.
+
+| Token | Midnight | Light |
+|---|---|---|
+| Background | `#111317` | `#F6F4EC` |
+| Surface | `#17191D` | `#FFFDF7` |
+| Preview well | `#0B0C0F` | `#E9E6DC` |
+| Raised | `#22252B` | `#EFECE2` |
+| Ink | `#ECE9DF` | `#17191D` |
+| Ink 2 | `#A9A69B` | `#4E5058` |
+| Ink 3 | `#85837B` | `#6B6C72` |
+| Success | `#36B879` | `#1F8A56` |
+| Warning | `#E3A64D` | `#A8701C` |
+| Danger | `#E45D65` | `#C9434C` |
+| Accent | `#2057D4` | `#2057D4` |
+
+The source of truth is `PALETTES` in [`pc/phonecam/theme.py`](../../pc/phonecam/theme.py); the phone app
+carries the same values in `android/app/src/main/res/values*/colors.xml`.
+
+## Type
+
+![Type](brand/type.png)
+
+- **Geist** for names, titles and controls.
+- **Geist Mono** for numbers, addresses, codes, states and the uppercase, tracked eyebrows (`01   SOURCE`).
+
+Both are by Vercel under the SIL Open Font License 1.1 and ship with the apps.
+
+## Screenshots
+
+| | |
+|---|---|
+| [PC, live look](../screenshots/live.png) | The PC app with a picture as the source, through Kodak Portra 400. |
+| [PC, Midnight](../screenshots/midnight.png) | The PC app, idle. |
+| [PC, Light](../screenshots/light.png) | The PC app, idle, Light theme. |
+| [Phone, Midnight](../screenshots/phone-midnight.png) | The phone app, ready to start. |
+| [Phone, Light](../screenshots/phone-light.png) | The same in light mode. |
+
+The PC shots are rendered by `pc/tools/screenshots.py`. The phone shots come from a real phone over adb; the
+pairing code is masked.
+
+## Social preview
+
+[`social/social-preview.jpg`](social/social-preview.jpg) is 1280 x 640 for GitHub (Settings, then Social
+preview) and link cards. Keep text away from the outer 40 px; some sites crop it.

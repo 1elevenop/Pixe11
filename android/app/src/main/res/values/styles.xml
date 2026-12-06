@@ -1,91 +1,127 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Pixe11 text and control styles: Swiss/editorial type (Geist + Geist Mono), the PC's stylesheet roles. -->
 <resources>
-    <!-- Root of the dotted names below (Epoch.Text, Epoch.Card, ...). -->
-    <style name="Epoch" />
+    <style name="Px" />
 
-    <style name="Epoch.Text">
+    <style name="Px.Text">
         <item name="android:fontFamily">@font/geist_sans</item>
         <item name="android:textFontWeight">400</item>
-        <item name="android:textColor">@color/epoch_text</item>
+        <item name="android:textColor">@color/px_text</item>
         <item name="android:textSize">@dimen/text_14</item>
         <item name="android:includeFontPadding">false</item>
     </style>
 
-    <!-- Section labels inside a card. -->
-    <style name="Epoch.Text.Label">
-        <item name="android:textColor">@color/epoch_text_2</item>
+    <!-- "Pixe11" beside the logo. -->
+    <style name="Px.Text.Display">
+        <item name="android:textFontWeight">500</item>
+        <item name="android:textSize">@dimen/text_20</item>
+        <item name="android:letterSpacing">-0.02</item>
+    </style>
+
+    <!-- Uppercase, tracked mono: section headers ("01  CONNECTION"), field labels and the tagline. -->
+    <style name="Px.Text.Eyebrow">
+        <item name="android:fontFamily">@font/geist_mono</item>
+        <item name="android:textColor">@color/px_text_2</item>
+        <item name="android:textSize">@dimen/text_10</item>
+        <item name="android:letterSpacing">0.12</item>
+        <item name="android:textAllCaps">true</item>
+    </style>
+
+    <style name="Px.Text.Eyebrow.Section">
+        <item name="android:textColor">@color/px_text</item>
         <item name="android:textSize">@dimen/text_12</item>
+    </style>
+
+    <style name="Px.Text.Eyebrow.Field">
+        <item name="android:textColor">@color/px_text_3</item>
         <item name="android:layout_marginBottom">@dimen/space_4</item>
     </style>
 
-    <!-- Status lines. -->
-    <style name="Epoch.Text.Secondary">
-        <item name="android:textColor">@color/epoch_text_2</item>
-        <item name="android:textSize">@dimen/text_14</item>
+    <style name="Px.Text.Secondary">
+        <item name="android:textColor">@color/px_text_2</item>
+        <item name="android:textSize">@dimen/text_12</item>
         <item name="android:lineSpacingExtra">@dimen/space_4</item>
     </style>
 
-    <style name="Epoch.Text.Hint">
-        <item name="android:textColor">@color/epoch_text_3</item>
+    <!-- Numbers, addresses, codes and state lines. -->
+    <style name="Px.Text.Mono">
+        <item name="android:fontFamily">@font/geist_mono</item>
         <item name="android:textSize">@dimen/text_16</item>
     </style>
 
-    <!-- Numbers, addresses and codes. -->
-    <style name="Epoch.Text.Mono">
-        <item name="android:fontFamily">@font/geist_mono</item>
-        <item name="android:textSize">@dimen/text_20</item>
+    <style name="Px.Text.Mono.State">
+        <item name="android:textSize">@dimen/text_12</item>
+        <item name="android:textColor">@color/px_text_2</item>
+        <item name="android:drawablePadding">@dimen/space_8</item>
+        <item name="android:gravity">center_vertical</item>
     </style>
 
-    <style name="Epoch.Text.Mono.Display">
+    <style name="Px.Text.Mono.Display">
         <item name="android:textFontWeight">500</item>
         <item name="android:textSize">@dimen/text_display</item>
-        <item name="android:letterSpacing">0.12</item>
+        <item name="android:letterSpacing">0.14</item>
     </style>
 
-    <!-- The "01" index tab above a card's top-left corner. -->
-    <style name="Epoch.IndexTab" parent="Epoch.Text.Mono">
+    <!-- The preview hint: "[ PRESS START ]". -->
+    <style name="Px.Text.Mono.Signal">
         <item name="android:textSize">@dimen/text_12</item>
-        <item name="android:textColor">@color/epoch_on_accent</item>
-        <item name="android:background">@drawable/bg_index_tab</item>
-        <item name="android:paddingStart">@dimen/space_16</item>
-        <item name="android:paddingEnd">@dimen/space_16</item>
-        <item name="android:paddingTop">@dimen/space_4</item>
-        <item name="android:paddingBottom">@dimen/space_4</item>
-        <item name="android:layout_marginStart">@dimen/space_24</item>
+        <item name="android:textColor">@color/px_text_2</item>
+        <item name="android:letterSpacing">0.12</item>
+        <item name="android:textAllCaps">true</item>
     </style>
 
-    <!-- Card 02 on/off rows. -->
-    <style name="Epoch.Switch">
+    <style name="Px.Text.Mono.Path">
+        <item name="android:textSize">@dimen/text_10</item>
+        <item name="android:textColor">@color/px_text_3</item>
+    </style>
+
+    <style name="Px.SectionIcon">
+        <item name="android:layout_width">@dimen/icon_section</item>
+        <item name="android:layout_height">@dimen/icon_section</item>
+        <item name="android:layout_marginEnd">@dimen/space_8</item>
+        <item name="android:tint">@color/px_accent</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <!-- A section header above a card: icon, number, title. -->
+    <style name="Px.SectionHeader">
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">@dimen/space_4</item>
+        <item name="android:paddingBottom">@dimen/space_8</item>
+    </style>
+
+    <style name="Px.Switch">
         <item name="android:fontFamily">@font/geist_sans</item>
-        <item name="android:textColor">@color/epoch_text</item>
-        <item name="android:textSize">@dimen/text_16</item>
+        <item name="android:textColor">@color/px_text</item>
+        <item name="android:textSize">@dimen/text_14</item>
         <item name="android:thumbTint">@color/switch_thumb</item>
         <item name="android:trackTint">@color/switch_track</item>
     </style>
 
-    <style name="Epoch.Card">
+    <style name="Px.Card">
         <item name="android:background">@drawable/bg_card</item>
         <item name="android:padding">@dimen/space_16</item>
     </style>
 
-    <style name="Epoch.Button" parent="@android:style/Widget.DeviceDefault.Button">
+    <style name="Px.Button" parent="@android:style/Widget.DeviceDefault.Button">
         <item name="android:fontFamily">@font/geist_sans</item>
         <item name="android:textFontWeight">500</item>
-        <item name="android:textSize">@dimen/text_16</item>
+        <item name="android:textSize">@dimen/text_14</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:minHeight">@dimen/touch_target</item>
         <item name="android:stateListAnimator">@null</item>
         <item name="android:elevation">0dp</item>
     </style>
 
-    <!-- Start/Stop: MainActivity swaps the background between bg_toggle_start and bg_toggle_stop. -->
-    <style name="Epoch.Button.Toggle">
-        <item name="android:textColor">@color/epoch_on_accent</item>
+    <!-- Start/Stop: MainActivity swaps bg_toggle_start (cobalt) and bg_toggle_stop (danger) and the text colour. -->
+    <style name="Px.Button.Toggle">
+        <item name="android:textColor">@color/px_on_accent</item>
         <item name="android:background">@drawable/bg_toggle_start</item>
     </style>
 
-    <style name="Epoch.Button.Secondary">
-        <item name="android:textColor">@color/epoch_text</item>
+    <style name="Px.Button.Secondary">
+        <item name="android:textColor">@color/px_text</item>
         <item name="android:background">@drawable/bg_button_secondary</item>
     </style>
 </resources>

@@ -1,18 +1,49 @@
+<div align="center">
+
+<img src="docs/media-kit/logo/pixe11-mark-rounded.png" alt="Pixe11" width="112">
+
 # Pixe11
 
-<img src="pc/phonecam/assets/eyex1-icon.png" alt="Pixe11 logo" width="128">
+**Your Android phone as a Windows webcam and microphone, over Wi-Fi.**
 
-**Use your Android phone as a high-quality webcam on Windows.** Pixe11 streams the phone camera and
-microphone over Wi-Fi to your PC. The PC app adds colour grading and film looks, then shows the result as a
-normal camera called **Pixe11**. Zoom, Google Meet, Teams, Discord, OBS and WhatsApp can all use it.
+<sub>PHONE &rarr; PC CAMERA &nbsp;&middot;&nbsp; H.264 / HEVC up to 4K &nbsp;&middot;&nbsp; film looks &amp; LUTs &nbsp;&middot;&nbsp; works in Zoom, Meet, Teams, Discord, OBS and WhatsApp</sub>
 
-![Pixe11 PC app, Midnight theme](docs/screenshots/midnight.png)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-2057d4?style=flat-square)](LICENSE)
+![Android 9+](https://img.shields.io/badge/Android-9%2B-17191d?style=flat-square&logo=android)
+![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-17191d?style=flat-square&logo=windows)
+
+</div>
+
+![Pixe11 on the PC: a picture running through the Kodak Portra 400 look](docs/screenshots/live.png)
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/phone-midnight.png" alt="The Pixe11 phone app, Midnight"></td>
+<td width="50%"><img src="docs/screenshots/phone-light.png" alt="The Pixe11 phone app, Light"></td>
+</tr>
+<tr>
+<td align="center"><sub>The phone app, Midnight</sub></td>
+<td align="center"><sub>&hellip; and Light (it follows the phone's dark mode)</sub></td>
+</tr>
+</table>
+
+Pixe11 streams the phone camera and microphone to your PC. The PC app adds colour grading and film looks,
+then shows the result as a normal camera called **Pixe11**, so any video app can use it.
+
+## Features
 
 | | |
 |---|---|
-| ![Light theme](docs/screenshots/light.png) | **Features**<br>• Phone camera up to 4K30 or 1080p60 (H.264 or HEVC), plus the phone mic<br>• Also takes a PC webcam, a picture, a GIF or a video as the source<br>• 11 film looks, 3D LUTs (`.cube`), colour and effect sliders, presets<br>• Mirror, flip, rotate, zoom and pan, aspect bars<br>• GPU effects with a CPU fallback<br>• Pairing code, mDNS discovery, USB (adb) mode<br>• Midnight and Light themes |
+| **Phone camera, properly** | Up to 4K30 or 1080p60 in H.264 or HEVC, every lens (including hidden ones like a periscope), zoom, exposure, white balance, ISO, shutter, focus, torch and stabilisation from the PC. |
+| **Phone mic too** | The phone microphone arrives in your call app through VB-Cable. |
+| **Any source** | A PC webcam, a picture, a GIF or a video can be the camera instead of the phone. |
+| **Looks and grading** | 11 film looks, 3D LUTs (`.cube`), colour and effect sliders, and presets you can export. Changes ease in. |
+| **Framing** | Mirror, flip, rotate, zoom and pan, and aspect bars. |
+| **Fast** | NV12 end to end, colour baked into one table, GPU effects with a CPU fallback. |
+| **Easy pairing** | mDNS discovery, a 4-digit pairing code, or USB through `adb forward`. |
+| **One design** | Midnight and Light themes, cobalt accent and Geist type on both PC and phone. |
 
-How it works:
+## How it works
 
 ```
 Android phone (Camera2 + MediaCodec)
@@ -23,12 +54,26 @@ Pixe11 PC app (decode -> transform -> colour -> effects)
    '-> VB-Cable  ->  microphone for your call app
 ```
 
-### Repository layout
+## Quick start
+
+1. Install the Pixe11 camera driver once ([below](#install-the-pixe11-camera-once)) and, for the phone mic, [VB-Cable](https://vb-audio.com/Cable/).
+2. Install the phone app ([below](#install-the-phone-app)), open it and press **Start**. Note the 4-digit code.
+3. Run the PC app, pick the phone under "Found on this network", type the code and press **Connect**.
+4. In your video app, choose the camera **Pixe11** and the microphone **CABLE Output**.
+
+## Media kit
+
+Logos, app icons, the colour and type sheets, screenshots and the social preview are in
+[`docs/media-kit`](docs/media-kit/README.md). They are rebuilt from the app's own logo and design tokens by
+`pc/tools/make_media_kit.py`.
+
+## Repository layout
 
 - `android/` - Kotlin phone app (Camera2, MediaCodec, foreground service). No third-party libraries.
 - `pc/` - Python/PySide6 Windows app (sources, decode, preview, LUT, looks, virtual camera, audio out).
 - `pc/native/eyex1-cam/` and `pc/native/eyex1-mfcam/` - the virtual camera drivers (built from softcam and VCamSample, both MIT).
 - `art/mascot/` - the bunny logo (source of every icon); `branding/` holds the old pre-mascot logo, unused.
+- `docs/media-kit/` - press and brand assets. `docs/screenshots/` - the screenshots above.
 - `protocol.md` - the phone-to-PC wire protocol. `docs/superpowers/` - design specs and plans.
 
 The project was called PhoneCam, then EyeX1. Code identifiers, the settings store, the install folder

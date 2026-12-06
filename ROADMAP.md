@@ -43,6 +43,13 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 17. ✅ Public repo files: README with screenshots (`pc/tools/screenshots.py`), `CONTRIBUTING.md`, `SECURITY.md`,
    issue and PR templates, wider `.gitignore`; history scanned for keys, passwords and personal paths (none found)
 18. ❌ Rename the GitHub repo to `Pixe11` (Settings -> General), then reinstall the cameras and phone app (item 16)
+19. ✅ README rewritten for the public repo (2026-12-06): hero shot of the PC app with a live look, the phone app in
+   Midnight and Light, feature table, quick start. Media kit in `docs/media-kit` (logo marks and lockups, app icons,
+   colour and type sheets, screenshots, 1280×640 social preview, 88 KB), built by `pc/tools/make_media_kit.py`
+   from the logo and `theme.PALETTES`; `tools/screenshots.py` also renders `live.png` (the mascot render as a Media
+   source through Kodak Portra 400). Phone shots taken over adb with a clean status bar and the pairing code masked
+20. ❌ Upload `docs/media-kit/social/social-preview.jpg` as the repo's social preview (Settings -> Social preview;
+   GitHub has no API for it)
 
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
 phones, a real low-end phone for the 720p fallback, the native Zoom and Teams apps and the Windows 10 path,
@@ -53,6 +60,11 @@ and an own "EyeX1 Microphone" driver.
 - ✅ Phone app (Android 9+, Kotlin): Camera2 + H.264/HEVC streaming, mic audio, pairing code with lockout, mDNS discovery
 - ✅ Phone: both landscape directions, rotation reported to the PC, single Start/Stop toggle, Dim screen
 - ✅ Phone: Epoch design (black theme, Geist fonts, card with index tab), EyeX1 name, logo and launcher icon
+- ✅ Phone: the PC's design language (2026-12-06): Midnight and Light palettes from `theme.PALETTES` (follows the
+  phone's dark mode), cobalt Start / danger Stop, a brand row (logo, "Pixe11", `PHONE → PC CAMERA`), Lucide section
+  headers (`01 CONNECTION`, `02 SEND TO PC`), tracked mono labels, a status dot (grey idle, amber waiting for the
+  PC, cobalt with a PC, red on error), the preview as a deep well with viewfinder corners, `[ PRESS START ]` and a
+  dot-grid backdrop, a themed usage-history dialog. Release build installed on the Redmi, settings kept
 - ✅ PC app (Windows, Python/PySide6): decode, preview, mirror/flip/rotate, auto-rotate, all camera controls
 - ✅ PC: Epoch design, cards 01–07, segmented controls, EyeX1 logo in the window, `EyeX1.exe` + Desktop/Start-menu shortcuts
 - ✅ Own virtual camera named **EyeX1** (softcam-based driver, visible in Zoom/Meet/Teams/OBS), Start/Stop virtual camera button

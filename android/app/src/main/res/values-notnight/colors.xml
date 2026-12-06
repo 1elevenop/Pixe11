@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pixe11 Light: pc/phonecam/theme.py PALETTES["light"], cobalt accent. -->
+<resources>
+    <color name="px_bg">#F6F4EC</color>
+    <color name="px_surface">#FFFDF7</color>
+    <color name="px_well">#E9E6DC</color>
+    <color name="px_raised">#EFECE2</color>
+    <color name="px_raised_pressed">#E7E3D7</color>
+    <color name="px_border">#1A17191D</color>         <!-- rgba(23,25,29,0.10) -->
+    <color name="px_border_strong">#3817191D</color>  <!-- 0.22 -->
+    <color name="px_grid">#1717191D</color>
+    <color name="px_text">#17191D</color>
+    <color name="px_text_2">#4E5058</color>
+    <color name="px_text_3">#6B6C72</color>
+    <color name="px_accent">#2057D4</color>
+    <color name="px_accent_hover">#3A6BDA</color>
+    <color name="px_accent_soft">#1A2057D4</color>    <!-- 0.10 -->
+    <color name="px_on_accent">#FFFFFF</color>
+    <color name="px_warning">#A8701C</color>
+    <color name="px_danger">#C9434C</color>
+    <color name="px_on_danger">#FFFFFF</color>
+    <color name="px_ripple">#2917191D</color>
+    <color name="px_ripple_on_fill">#33000000</color>
+</resources>
