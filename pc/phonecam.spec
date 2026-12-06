@@ -10,6 +10,7 @@ hiddenimports = collect_submodules("zeroconf")  # Cython modules imported from c
 binaries = []
 datas = [("phonecam/fonts", "phonecam/fonts"),   # Geist TTFs + OFL licence
          ("phonecam/assets", "phonecam/assets"),  # Pixe11 logo
+         ("../VERSION", "."),                     # the app version (phonecam/version.py)
          ("../LICENSE", "."),                     # licences: see THIRD-PARTY-NOTICES.md
          ("../THIRD-PARTY-NOTICES.md", "."),
          ("../licenses", "licenses")]

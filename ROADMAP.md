@@ -75,6 +75,10 @@ and an own "EyeX1 Microphone" driver.
 - ✅ 11 built-in film looks (Gold 200, Portra 400, Superia 400, Polaroid, 90s Disposable, Y2K Digicam, CineStill 800T, B&W, Instax, Faded 90s, Dreamy) with grain, vignette, glow, halation; gallery tool `pc/tools/looks_gallery.py`
 - ✅ Bug hunt (Disconnect freeze, stale signals, lockout retry, pairing count), test suites (PC 330, Android unit tests)
 - ✅ Project moved to its own folder
+- ✅ Update notifications (2026-12-06): one `VERSION` file for both apps; the PC app (strip + Settings → Updates) and
+  the phone (card) check GitHub's latest release at most every 6 h and offer What's new / Download / Skip. Guide: `docs/releasing.md`
+- ❌ Update notifications: Android build and unit tests (`UpdateCheckTest`) not yet run on the PC; a one-click
+  in-app installer (PC zip swap, Android PackageInstaller) is not built
 
 ## Next
 

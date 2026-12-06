@@ -1,4 +1,5 @@
-"""The settings popup behind the gear at the bottom-right: accent colour, Midnight/Light, usage history."""
+"""The settings popup behind the gear at the bottom-right: accent colour, Midnight/Light, usage history,
+updates."""
 from __future__ import annotations
 
 import time
@@ -7,6 +8,7 @@ from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QColorDialog,
     QFrame,
     QGridLayout,
@@ -21,6 +23,7 @@ from PySide6.QtWidgets import (
 from .theme import (ASSETS_DIR, COLORS, DEFAULT_ACCENT, LEGACY_ACCENT, THEME_NAMES, accent_logo, mono,
                     normalise_accent, set_props)
 from .usage import Session, format_duration
+from .version import __version__
 from .widgets import Segmented
 
 # Swatches: the default red first; "Custom..." opens a colour dialog for any other colour.
@@ -48,6 +51,8 @@ class SettingsPanel(QFrame):
     theme_changed = Signal(str)       # "dark" / "light"
     accent_changed = Signal(str)      # "#rrggbb"
     clear_history = Signal()
+    check_updates_now = Signal()
+    auto_updates_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent, Qt.WindowType.Popup)
@@ -109,6 +114,20 @@ class SettingsPanel(QFrame):
         clear.clicked.connect(self.clear_history.emit)
         foot.addWidget(clear)
         lay.addLayout(foot)
+
+        lay.addWidget(set_props(QLabel(f"Updates · you have {__version__}"), role="section"))
+        self.auto_updates = QCheckBox("Check for updates automatically")
+        self.auto_updates.setChecked(True)
+        self.auto_updates.toggled.connect(self.auto_updates_changed.emit)
+        lay.addWidget(self.auto_updates)
+        row = QHBoxLayout()
+        self.update_status = set_props(QLabel(), role="hint")
+        self.update_status.setWordWrap(True)
+        row.addWidget(self.update_status, 1)
+        self.check_button = QPushButton("Check now")
+        self.check_button.clicked.connect(self.check_updates_now.emit)
+        row.addWidget(self.check_button)
+        lay.addLayout(row)
         self._accent = DEFAULT_ACCENT
         self.refresh_art()
 
@@ -145,6 +164,13 @@ class SettingsPanel(QFrame):
         self.history_list.clear()
         self.history_list.addItems([session_line(s) for s in history])
         self.history_count.setText(f"{len(history)} of the last 100 logged" if history else "Nothing logged yet")
+
+    def set_updates(self, auto: bool, status: str) -> None:
+        """The auto-check switch (without emitting) and the last check's result."""
+        self.auto_updates.blockSignals(True)
+        self.auto_updates.setChecked(auto)
+        self.auto_updates.blockSignals(False)
+        self.update_status.setText(status or "Not checked yet")
 
     def _pick(self, colour: str) -> None:
         colour = normalise_accent(colour)
