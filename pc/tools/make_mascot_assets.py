@@ -9,7 +9,7 @@ Sources (the user's mascot, 2026-12-04):
 - head-goggles-logo.svg / .webp / .afdesign: the previous logo (red "X1X" goggles), kept, not built
 - head-goggles-dark.webp: the first version, ears cut off at the top (not used)
 - figure-flat.webp: full-body silhouette with a white outline on black (small mascot art)
-- head-goggles-light.webp, figure-plush.webp: kept for later use, not built into anything yet
+- head-goggles-light.webp, figure-plush.png: the 3D plush render, the live picture of the README screenshots (pc/tools/screenshots.py)
 
 Writes:
 - pc/phonecam/assets: eyex1-icon.png (window and top-left logo), eyex1-mark.png (small mark), eyex1.ico (exe and shortcuts,

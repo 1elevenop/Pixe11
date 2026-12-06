@@ -3,7 +3,7 @@
 Everything you need to write about Pixe11 or link to it. All files here are rebuilt from the app's own logo
 and design tokens by [`pc/tools/make_media_kit.py`](../../pc/tools/make_media_kit.py), so they match the apps.
 
-![Social preview](social/social-preview.jpg)
+![Social preview](social/social-preview@2x.jpg)
 
 ## In one line
 
@@ -77,10 +77,12 @@ Both are by Vercel under the SIL Open Font License 1.1 and ship with the apps.
 | [Phone, Midnight](../screenshots/phone-midnight.png) | The phone app, ready to start. |
 | [Phone, Light](../screenshots/phone-light.png) | The same in light mode. |
 
-The PC shots are rendered by `pc/tools/screenshots.py`. The phone shots come from a real phone over adb; the
+The PC shots are rendered at 3200 x 1800 (2x) by `pc/tools/screenshots.py`, with the plush render
+`art/mascot/figure-plush.png` as the live picture. The phone shots come from a real phone over adb; the
 pairing code is masked.
 
 ## Social preview
 
 [`social/social-preview.jpg`](social/social-preview.jpg) is 1280 x 640 for GitHub (Settings, then Social
-preview) and link cards. Keep text away from the outer 40 px; some sites crop it.
+preview) and link cards. [`social/social-preview@2x.jpg`](social/social-preview@2x.jpg) is the same at
+2560 x 1280, the banner at the top of the README. Keep text away from the outer 40 px; some sites crop it.

@@ -1,5 +1,5 @@
 """Renders the README screenshots of the PC app without a phone or a GPU: idle in Midnight and Light, and
-"live": the mascot render (art/mascot/figure-plush.webp) as a Media source through a film look.
+"live": the mascot render (art/mascot/figure-plush.png) as a Media source through a film look.
 
     uv run python -m tools.screenshots [OUT_DIR]    (from pc/; default: docs/screenshots)
 
@@ -14,11 +14,12 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("EYEX1_NO_GPU", "1")
+os.environ.setdefault("QT_SCALE_FACTOR", "2")  # 3200x1800 grabs: sharp on high-DPI screens and in the README
 
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from phonecam import audio, theme  # noqa: E402
+from phonecam import audio, pipeline, theme  # noqa: E402
 from phonecam.ui import MainWindow  # noqa: E402
 
 # Card 02 names the mic found on this PC; render the set-up the README describes (VB-Cable installed, the mic
@@ -26,7 +27,9 @@ from phonecam.ui import MainWindow  # noqa: E402
 audio.cable_present = lambda *a, **k: True
 audio.mic_name = lambda: "Pixe11 Microphone (VB-Audio Virtual Cable)"
 
-LIVE_PICTURE = Path(__file__).resolve().parents[2] / "art" / "mascot" / "figure-plush.webp"
+pipeline.PREVIEW_MAX_W = 1920  # the preview at full output width, not the app's 960 px cap
+
+LIVE_PICTURE = Path(__file__).resolve().parents[2] / "art" / "mascot" / "figure-plush.png"
 
 
 class _NoBrowser:

@@ -20,7 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPointF, QRectF, Qt  # noqa: E402
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QImage, QPainter, QPainterPath,  # noqa: E402
-                           QPen)
+                           QPen, QRadialGradient)
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from phonecam import theme  # noqa: E402
@@ -202,7 +202,7 @@ def framed(p: QPainter, shot: QImage, rect: QRectF, border: QColor, radius: floa
     path = QPainterPath()
     path.addRoundedRect(rect, radius, radius)
     shot = shot.scaled(round(rect.width() * 2), round(rect.height() * 2), Qt.AspectRatioMode.IgnoreAspectRatio,
-                       Qt.TransformationMode.SmoothTransformation)  # one smooth step down, then 2:1
+                       Qt.TransformationMode.SmoothTransformation)  # smooth, at the 2x canvas
     p.save()
     p.setClipPath(path)
     p.drawImage(rect, shot)
@@ -213,10 +213,16 @@ def framed(p: QPainter, shot: QImage, rect: QRectF, border: QColor, radius: floa
 
 
 def social(logo: QImage) -> None:
-    """1280x640 GitHub social preview. Keeps the text inside a 64 px margin (GitHub crops the edges)."""
+    """1280x640 GitHub social preview (plus a 2560x1280 copy for the README), laid out in 1280x640 units.
+    Keeps the text inside a 64 px margin (GitHub crops the edges)."""
     c = theme.PALETTES["dark"]
-    img, p = canvas(1280, 640, c["bg"])
+    img, p = canvas(2560, 1280, c["bg"])
+    p.scale(2, 2)
     dot_grid(p, 1280, 640, c["grid"])
+    glow = QRadialGradient(QPointF(900, 300), 520)  # cobalt light behind the apps: they are what is live
+    glow.setColorAt(0, qc(theme.DEFAULT_ACCENT, 0.22))
+    glow.setColorAt(1, qc(theme.DEFAULT_ACCENT, 0.0))
+    p.fillRect(QRectF(0, 0, 1280, 640), glow)
     tile(p, logo, QRectF(72, 84, 112, 112))
     p.setPen(QColor(c["text"]))
     p.setFont(font(theme.SANS, 92, QFont.Weight.Medium, 97))
@@ -250,7 +256,12 @@ def social(logo: QImage) -> None:
     p.setBrush(QColor(0, 0, 0, 120))
     p.drawRoundedRect(ph_rect.translated(0, 10), 18, 18)
     framed(p, phone, ph_rect, qc(c["border_strong"], 0.30), 18)
-    save(img, p, "social/social-preview.jpg")  # JPEG keeps it well under GitHub's 1 MB
+    p.end()
+    (OUT / "social").mkdir(parents=True, exist_ok=True)
+    img.save(str(OUT / "social" / "social-preview@2x.jpg"), quality=92)  # the README banner
+    img.scaled(1280, 640, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation).save(
+        str(OUT / "social" / "social-preview.jpg"), quality=92)  # GitHub: under 1 MB
+    print("docs/media-kit/social/social-preview.jpg, social-preview@2x.jpg")
 
 
 def main() -> int:
