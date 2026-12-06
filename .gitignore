@@ -46,3 +46,4 @@ Thumbs.db
 # Built phone apps
 *.apk
 *.aab
+pc/release/
