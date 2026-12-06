@@ -9,9 +9,9 @@ from phonecam.sources import ImageSource, SourceError, fit_size, parse_dshow_dev
 
 def test_parse_dshow_device_list():
     msgs = ['"Integrated Camera"', '(video', ')', '', 'Alternative name "@device_pnp_x"',
-            '"EyeX1"', '(video', ')', '"Microphone (Realtek)"', '(audio', ')',
+            '"Pixe11"', '(video', ')', '"Microphone (Realtek)"', '(audio', ')',
             '"OBS Virtual Camera"', '(none', ')']
-    assert parse_dshow_devices(msgs) == ["Integrated Camera", "EyeX1"]
+    assert parse_dshow_devices(msgs) == ["Integrated Camera", "Pixe11"]
 
 
 def test_fit_size_keeps_aspect_in_multiples_of_four():

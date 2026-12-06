@@ -1,4 +1,4 @@
-// eyex1mfreg: registers the EyeX1 Media Foundation camera with Windows (MFCreateVirtualCamera, Windows 11).
+// eyex1mfreg: registers the Pixe11 Media Foundation camera with Windows (MFCreateVirtualCamera, Windows 11).
 //   eyex1mfreg install      System lifetime, all users; survives reboots (needs admin; the DLL must be registered)
 //   eyex1mfreg uninstall    removes the System camera (needs admin)
 //   eyex1mfreg hold <sec>   Session lifetime, current user, for <sec> seconds; for development, no admin
@@ -13,7 +13,7 @@
 #pragma comment(lib, "ole32.lib")
 
 static const wchar_t* CLSID_EYEX1_MF = L"{31CE3E79-FA45-4445-AC75-A9C3BE13BC5B}";
-static const wchar_t* CAMERA_NAME = L"EyeX1";
+static const wchar_t* CAMERA_NAME = L"Pixe11";
 
 static int Fail(const wchar_t* what, HRESULT hr)
 {

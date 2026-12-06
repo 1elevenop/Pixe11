@@ -1,4 +1,4 @@
-"""Prints the EyeX1 Windows camera's counters every few seconds: what a client asked for, frames served,
+"""Prints the Pixe11 Windows camera's counters every few seconds: what a client asked for, frames served,
 repeats (the same frame served again) and gaps (app frames the camera skipped). Over minutes the app's
 and the client's clocks drift, so about max(0, sent - served) gaps are expected; more than that is real loss.
 The buffer exists only while an app has the camera open.
@@ -15,7 +15,7 @@ duration = float(sys.argv[2]) if len(sys.argv) > 2 else 300.0
 try:
     m = _Mapping(MF_MAPPING)
 except OSError as e:
-    sys.exit(f"no buffer: open the EyeX1 camera in an app first ({e})")
+    sys.exit(f"no buffer: open the Pixe11 camera in an app first ({e})")
 
 u = m.u32
 start = [int(u[8]), int(u[9]), int(u[10]), int(u[14])]

@@ -3,7 +3,7 @@
 
 using namespace SharedFramesLayout;
 
-// SYSTEM, LOCAL SERVICE (Frame Server) and interactive users (the EyeX1 app) get full access
+// SYSTEM, LOCAL SERVICE (Frame Server) and interactive users (the Pixe11 app) get full access
 static const wchar_t* MAPPING_SDDL = L"D:(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;IU)";
 static const LONGLONG STALE_AFTER_MS = 1000;
 

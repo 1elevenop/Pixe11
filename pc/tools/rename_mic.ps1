@@ -1,14 +1,15 @@
-# Renames the microphone EyeX1 feeds (VB-Cable's recording side, "CABLE Output") so call apps list it as
-# "EyeX1 Microphone (VB-Audio Virtual Cable)". -Restore puts "CABLE Output" back; -List only shows the match.
+# Renames the microphone Pixe11 feeds (VB-Cable's recording side, "CABLE Output") so call apps list it as
+# "Pixe11 Microphone (VB-Audio Virtual Cable)". -Restore puts "CABLE Output" back; -List only shows the match.
 #   - Changes only that capture endpoint's description, the way Windows Sound settings' rename does, so it
-#     applies at once and for every app. The playback side "CABLE Input" (where EyeX1 plays) is never touched.
+#     applies at once and for every app. The playback side "CABLE Input" (where Pixe11 plays) is never touched.
 #   - Reinstalling or updating VB-Cable recreates the endpoint as "CABLE Output": run this again.
 #   - Asks for admin rights (UAC) only if Windows refuses the change without them.
 #
-#   powershell -ExecutionPolicy Bypass -File pc\tools\rename_mic.ps1 [-Name "EyeX1 Microphone"] [-Restore] [-List]
-param([string]$Name = 'EyeX1 Microphone', [switch]$Restore, [switch]$List, [string]$Log)
+#   powershell -ExecutionPolicy Bypass -File pc\tools\rename_mic.ps1 [-Name "Pixe11 Microphone"] [-Restore] [-List]
+param([string]$Name = 'Pixe11 Microphone', [switch]$Restore, [switch]$List, [string]$Log)
 $ErrorActionPreference = 'Stop'
 $Original = 'CABLE Output'
+$Legacy = 'EyeX1 Microphone'  # the name this script gave before the app became Pixe11
 $Cable = 'VB-Audio Virtual Cable'
 
 Add-Type -Language CSharp -TypeDefinition @'
@@ -16,7 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
-namespace EyeX1Mic {
+namespace Pixe11Mic {
     [StructLayout(LayoutKind.Sequential)]
     public struct PropertyKey { public Guid fmtid; public uint pid;
         public PropertyKey(string g, uint p) { fmtid = new Guid(g); pid = p; } }
@@ -122,9 +123,9 @@ $code = 0
 try {
     $target = if ($Restore) { $Original } else { $Name.Trim() }
     if (-not $target) { throw 'empty -Name' }
-    $all = [EyeX1Mic.Mic]::Capture($Cable)
+    $all = [Pixe11Mic.Mic]::Capture($Cable)
     # Only the cable's own recording endpoint: "CABLE Output", or one this script already renamed.
-    $match = @($all | Where-Object { $_.Desc -eq $Original -or $_.Desc -eq $Name -or $_.Desc -eq $target })
+    $match = @($all | Where-Object { $_.Desc -eq $Original -or $_.Desc -eq $Legacy -or $_.Desc -eq $Name -or $_.Desc -eq $target })
     foreach ($e in $all) { Write-Output ("{0} {1}" -f ($(if ($match -contains $e) { '*' } else { ' ' })), $e.Friendly) }
     if ($match.Count -ne 1) {
         throw "expected exactly one '$Original' recording device of $Cable, found $($match.Count): nothing changed"
@@ -133,7 +134,7 @@ try {
     if ($List) { Write-Output "would rename: $($e.Friendly) [$($e.Id)]" }
     elseif ($e.Desc -eq $target) { Write-Output "already named: $($e.Friendly)" }
     else {
-        try { $now = [EyeX1Mic.Mic]::SetDesc($e.Id, $target) }
+        try { $now = [Pixe11Mic.Mic]::SetDesc($e.Id, $target) }
         catch [UnauthorizedAccessException] {
             $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
             if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw }
@@ -142,7 +143,7 @@ try {
             Invoke-Elevated
         }
         Write-Output "renamed: $($e.Friendly) -> $now"
-        Write-Output 'Restart EyeX1 and your call app to see the new name.'
+        Write-Output 'Restart Pixe11 and your call app to see the new name.'
     }
 } catch {
     Write-Output "ERROR: $_"

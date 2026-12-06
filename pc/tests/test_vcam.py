@@ -143,7 +143,7 @@ def test_size_is_cropped_to_a_multiple_of_four():
 
 @pytest.mark.vcam
 @pytest.mark.skipif(os.environ.get("PHONECAM_VCAM_TEST") != "1",
-                    reason="set PHONECAM_VCAM_TEST=1 to open the real EyeX1 camera")
+                    reason="set PHONECAM_VCAM_TEST=1 to open the real Pixe11 camera")
 def test_real_eyex1_camera_shows_frames_upright_in_colour():
     import av
 
@@ -162,7 +162,7 @@ def test_real_eyex1_camera_shows_frames_upright_in_colour():
     t = threading.Thread(target=pump, daemon=True)
     t.start()
     try:
-        c = av.open("video=EyeX1", format="dshow")
+        c = av.open("video=Pixe11", format="dshow")
         try:
             for i, f in enumerate(c.decode(video=0)):
                 if i == 5:
@@ -170,7 +170,7 @@ def test_real_eyex1_camera_shows_frames_upright_in_colour():
                     break
         finally:
             c.close()
-        assert out.device == "EyeX1"
+        assert out.device == "Pixe11"
         assert img[60, 320, 0] > 200 and img[60, 320, 2] < 60  # top is red
         assert img[420, 320].max() < 60  # bottom is black
     finally:
@@ -202,7 +202,7 @@ def test_eyex1_camera_sends_bgr_decoded_as_bt709(monkeypatch):
     f = np.empty((h * 3 // 2, w), np.uint8)
     f[:h] = yuv[0]
     f[h:] = np.tile(np.array(yuv[1:], np.uint8), (h // 2, w // 2))
-    cam = vcam.EyeX1Camera(w, h, 30)
+    cam = vcam.Pixe11Camera(w, h, 30)
     cam.send(f)
     cam.close()
     want = lut.yuv_to_rgb(*yuv)[::-1] * 255  # BGR

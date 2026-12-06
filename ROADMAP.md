@@ -24,18 +24,25 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 9. ✅ Look at the phone's new usage timer (card 02), launcher and notification icons on a phone (Redmi, LineageOS 23.2 /
    Android 16, release build of master 02405ca, 2026-12-04: card 02 counted a live session ("Camera + mic 1:05"),
    Usage history listed the last 5 sessions; the bunny shows in the app drawer and as the notification's icon
-   ("EyeX1 · 192.168.29.15:4747 · code 1633", Stop action). Android 16 shows a silent notification's small icon
+   ("EyeX1 · <phone IP>:4747 · code <code>", Stop action). Android 16 shows a silent notification's small icon
    neither in the status bar nor in the shade, so the monochrome `ic_notification` itself was not visible there)
 
 **C. Public release (2026-12-05)**
 10. ✅ MIT `LICENSE`, `THIRD-PARTY-NOTICES.md` and GNU licence texts in `licenses/`, bundled into the packaged PC app
    with every dependency's dist-info. PyAV's FFmpeg links x264/x265 (GPL-2.0+), so the packaged PC folder ships under the GPL
-11. ❌ Prebuilt downloads on GitHub Releases: `EyeX1.exe` folder, both camera DLLs with an installer that needs no
+11. ❌ Prebuilt downloads on GitHub Releases: `Pixe11.exe` folder, both camera DLLs with an installer that needs no
    Visual Studio, and the release APK
-12. ❌ README: say the stream is unencrypted on the LAN (only the pairing code and lockout protect it)
+12. ✅ Say the stream is unencrypted on the LAN (only the pairing code and lockout protect it): `SECURITY.md` and README
 13. ❌ One version number for PC and phone (PC 0.1.0, phone 0.2.0)
 14. ❌ CI running the PC and Android unit tests on every PR
 15. ❌ Decide whether `docs/superpowers/` and `CLAUDE.md` stay in the public repo; make the repo public
+16. ✅ Renamed EyeX1 -> **Pixe11** (2026-12-05) in everything a user sees: window, camera names (DirectShow and Windows
+   camera), mic rename script, `Pixe11.exe`, shortcuts, phone app label, docs. `%LOCALAPPDATA%\EyeX1` moves to
+   `Pixe11` on first start. Kept on purpose: `C:\Program Files\EyeX1`, the DLL names, the shared-memory names and
+   CLSIDs, `pc/native/eyex1-*`, asset file names, `eyex1_preset` in preset files, `EYEX1_*` variables
+17. ✅ Public repo files: README with screenshots (`pc/tools/screenshots.py`), `CONTRIBUTING.md`, `SECURITY.md`,
+   issue and PR templates, wider `.gitignore`; history scanned for keys, passwords and personal paths (none found)
+18. ❌ Rename the GitHub repo to `Pixe11` (Settings -> General), then reinstall the cameras and phone app (item 16)
 
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
 phones, a real low-end phone for the 720p fallback, the native Zoom and Teams apps and the Windows 10 path,
@@ -53,7 +60,7 @@ and an own "EyeX1 Microphone" driver.
 - ✅ Custom 3D LUT (.cube) with strength
 - ✅ 11 built-in film looks (Gold 200, Portra 400, Superia 400, Polaroid, 90s Disposable, Y2K Digicam, CineStill 800T, B&W, Instax, Faded 90s, Dreamy) with grain, vignette, glow, halation; gallery tool `pc/tools/looks_gallery.py`
 - ✅ Bug hunt (Disconnect freeze, stale signals, lockout retry, pairing count), test suites (PC 330, Android unit tests)
-- ✅ Project moved to `D:\Aa Dev\EyeX1`
+- ✅ Project moved to its own folder
 
 ## Next
 

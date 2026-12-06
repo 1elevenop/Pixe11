@@ -229,9 +229,9 @@ def test_default_output_follows_what_is_installed(monkeypatch, tmp_path, ds, mf)
 
 def test_apps_hint_names_the_cameras_that_are_installed(monkeypatch, tmp_path):
     _installed(monkeypatch, tmp_path, ds=True, mf=False)
-    assert "WhatsApp" not in vcam.apps_hint("EyeX1")
+    assert "WhatsApp" not in vcam.apps_hint("Pixe11")
     _installed(monkeypatch, tmp_path, ds=False, mf=True)
-    hint = vcam.apps_hint("EyeX1")
+    hint = vcam.apps_hint("Pixe11")
     assert "WhatsApp" in hint and "Zoom" in hint and vcam.MF_LISTED_AS in hint
     _installed(monkeypatch, tmp_path, ds=True, mf=True)
-    assert "“EyeX1” in Zoom" in vcam.apps_hint("EyeX1")
+    assert "“Pixe11” in Zoom" in vcam.apps_hint("Pixe11")

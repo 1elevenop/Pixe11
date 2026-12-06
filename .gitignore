@@ -36,3 +36,13 @@ pc/native/eyex1-mfcam/x64/
 pc/native/eyex1-mfcam/src/x64/
 pc/native/eyex1-mfcam/packages/
 pc/native/eyex1-mfcam/src/eyex1mfcam/
+
+# Logs, local secrets and OS files
+*.log
+.env
+.env.*
+Thumbs.db
+.DS_Store
+# Built phone apps
+*.apk
+*.aab

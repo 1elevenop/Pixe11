@@ -1,4 +1,4 @@
-"""Output of NV12 frames to the EyeX1 virtual cameras.
+"""Output of NV12 frames to the Pixe11 virtual cameras.
 
 - DirectShow camera (pc/native/eyex1-cam, a softcam build), registered once by pc/tools/install_vcam.ps1.
   Frames reach it through shared memory written by the DLL's sender API (scCreateCamera / scSendFrame),
@@ -25,9 +25,9 @@ import numpy as np
 
 log = logging.getLogger("phonecam.vcam")
 
-CAMERA_NAME = "EyeX1"
+CAMERA_NAME = "Pixe11"
 INSTALLED_DLL = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "EyeX1" / "eyex1cam.dll"
-NOT_INSTALLED = "EyeX1 camera is not installed (run pc\\tools\\install_vcam.ps1)"
+NOT_INSTALLED = "Pixe11 camera is not installed (run pc\\tools\\install_vcam.ps1)"
 
 
 class VirtualCamUnavailable(Exception):
@@ -53,8 +53,8 @@ def _load_dll() -> ctypes.CDLL:
         return _dll
 
 
-class EyeX1Camera:
-    """One open EyeX1 camera of a fixed size. `send` takes an NV12 buffer of that size."""
+class Pixe11Camera:
+    """One open Pixe11 camera of a fixed size. `send` takes an NV12 buffer of that size."""
 
     def __init__(self, width: int, height: int, fps: int):
         if width % 4 or height % 4:
@@ -63,7 +63,7 @@ class EyeX1Camera:
         # framerate 0: scSendFrame does not sleep; the pipeline already runs at the source's rate.
         handle = dll.scCreateCamera(width, height, 0.0)
         if not handle:
-            raise VirtualCamUnavailable("EyeX1 camera is in use by another program")
+            raise VirtualCamUnavailable("Pixe11 camera is in use by another program")
         self._dll, self._handle = dll, handle
         self.width, self.height = width, height
         self.device = CAMERA_NAME
@@ -85,7 +85,7 @@ class VirtualCamOutput:
     failed open at most every `retry_interval_s`. `send` and `close` may be called from
     different threads."""
 
-    def __init__(self, opener=EyeX1Camera, retry_interval_s: float = 5.0, clock=time.monotonic):
+    def __init__(self, opener=Pixe11Camera, retry_interval_s: float = 5.0, clock=time.monotonic):
         self._opener = opener
         self._retry_interval_s = retry_interval_s
         self._clock = clock
@@ -147,8 +147,8 @@ class VirtualCamOutput:
 
 MF_INSTALLED_DLL = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "EyeX1" / "mf" / "eyex1mfcam.dll"
 MF_MAPPING = "Global\\EyeX1MF_Frames_v2"
-MF_DEVICE = "EyeX1 (Windows camera)"
-MF_IDLE = "EyeX1 (no app using it)"
+MF_DEVICE = "Pixe11 (Windows camera)"
+MF_IDLE = "Pixe11 (no app using it)"
 _MF_MAGIC = 0x45595832  # 'EYX2'
 _MF_VERSION = 2
 _MF_HEADER = 4096
@@ -207,7 +207,7 @@ class _Mapping:
 
 
 class MFOutput:
-    """Sends NV12 frames to the EyeX1 Media Foundation camera. Each frame is written at the size the
+    """Sends NV12 frames to the Pixe11 Media Foundation camera. Each frame is written at the size the
     camera's client asked for (scaled and letterboxed when it differs). Until a client has opened the camera
     the buffer does not exist: `send` then retries the open at most every `retry_interval_s` and is otherwise
     a no-op."""
@@ -339,7 +339,7 @@ class VirtualCamOutputs:
             o.close()
 
 
-MF_LISTED_AS = "EyeX1 (Windows Virtual Camera)"  # Windows adds the suffix everywhere but the Camera app
+MF_LISTED_AS = "Pixe11 (Windows Virtual Camera)"  # Windows adds the suffix everywhere but the Camera app
 
 
 def apps_hint(name: str) -> str:
@@ -355,7 +355,7 @@ def apps_hint(name: str) -> str:
 
 def default_output():
     """Sends to the cameras that are installed: the Windows (Media Foundation) camera, the DirectShow
-    camera, or both. With neither, the DirectShow output reports that EyeX1 is not installed."""
+    camera, or both. With neither, the DirectShow output reports that Pixe11 is not installed."""
     outputs = []
     if INSTALLED_DLL.exists():
         outputs.append(VirtualCamOutput())

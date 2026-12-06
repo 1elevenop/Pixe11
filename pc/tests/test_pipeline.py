@@ -732,7 +732,7 @@ def test_vcam_switch_drives_both_cameras(tmp_path):
     from phonecam.vcam import VirtualCamOutputs
 
     class FakeMF:  # stands in for MFOutput
-        device = "EyeX1 (Windows camera)"
+        device = "Pixe11 (Windows camera)"
 
         def __init__(self):
             self.frames = self.closed = 0

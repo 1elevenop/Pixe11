@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an idea for Pixe11.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve?
+      description: Tell us what you want to do and why it is hard today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How should it work? Screenshots or sketches help.
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - PC app
+        - Phone app
+        - Virtual camera / microphone
+        - Not sure

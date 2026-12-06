@@ -4,15 +4,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-EyeX1 turns an Android phone (or a PC webcam, or a picture/GIF/video file) into a Windows virtual camera named
-**EyeX1**. The phone streams H.264/HEVC + mic over Wi-Fi; the PC app decodes, applies transform /
-colour / effects, and feeds the EyeX1 DirectShow camera (video) and VB-Cable (audio).
+Pixe11 turns an Android phone (or a PC webcam, or a picture/GIF/video file) into a Windows virtual camera named
+**Pixe11**. The phone streams H.264/HEVC + mic over Wi-Fi; the PC app decodes, applies transform /
+colour / effects, and feeds the Pixe11 DirectShow camera (video) and VB-Cable (audio).
 
 - `android/`: Kotlin phone app (Camera2, MediaCodec, foreground service). Package `dev.phonecam`, minSdk 28, no third-party libraries.
 - `pc/`: Python 3.14 + PySide6 Windows app, managed with uv. Package `phonecam`.
 - `pc/native/eyex1-cam/`: the virtual camera driver (fork of softcam, C++).
 - `protocol.md`: the wire protocol (TCP 4747, mDNS `_phonecam._tcp`). `protocol/vectors.json`: shared test vectors checked by both `pc/tests/test_protocol.py` and `android/.../net/ProtocolTest.kt`.
-- The project was called PhoneCam. Code identifiers, the QSettings store (`PhoneCam/PhoneCam`) and the protocol keep that name on purpose; only user-facing text says EyeX1.
+- The project was called PhoneCam, then EyeX1 (renamed to Pixe11 on 2026-12-05). Code identifiers, the QSettings store (`PhoneCam/PhoneCam`) and the protocol keep PhoneCam on purpose. The install folder `C:\Program Files\EyeX1`, the camera DLL names, shared-memory names and CLSIDs, `pc/native/eyex1-*`, asset file names (`eyex1-icon.png`), `eyex1_preset` in preset files and `EYEX1_*` variables keep EyeX1, so existing installs keep working. Only user-facing text says Pixe11. `phonecam.appdata` moves `%LOCALAPPDATA%\EyeX1` to `Pixe11` once.
 
 `ROADMAP.md` is the living plan: ✅ done / ❌ not done. Update its marks (and add new items and measured numbers) in the same change as the work.
 
@@ -29,7 +29,7 @@ uv run python tools/make_mascot_assets.py     # rebuild every logo/icon (PC + An
 uv run python -m tools.bench_pipeline         # per-stage ms of the 1080p output chain
 uv run python tools/fake_phone.py --port 4747  # a fake phone speaking the protocol
 uv run python tools/probe_phone.py HOST CODE   # connect to a real phone, print HELLO/CONFIG, decode N s
-uv run pyinstaller --noconfirm phonecam.spec  # packaged build -> pc/dist/EyeX1/EyeX1.exe
+uv run pyinstaller --noconfirm phonecam.spec  # packaged build -> pc/dist/Pixe11/Pixe11.exe
 ```
 
 Android (run from `android/`): `gradlew.bat testDebugUnitTest --offline`, `gradlew.bat assembleDebug --offline`,
@@ -45,12 +45,12 @@ drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.
 
 Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (one UAC prompt; `-Uninstall` removes both). On Windows 11 they also build and install the Media Foundation camera (`build_mfcam.ps1`, `install_mfcam.ps1`); `-WindowsCameraOnly` installs it alone (Windows serves a virtual camera to one app at a time, so the DirectShow camera stays by default). Installing stops Frame Server, which interrupts any camera in use.
 
-Phone mic name: `pc\tools\rename_mic.ps1` renames VB-Cable's "CABLE Output" to "EyeX1 Microphone (VB-Audio Virtual Cable)" for every app (`-Restore` undoes it, `-List` is a dry run). Never rename "CABLE Input": the app plays into it by that name.
+Phone mic name: `pc\tools\rename_mic.ps1` renames VB-Cable's "CABLE Output" to "Pixe11 Microphone (VB-Audio Virtual Cable)" for every app (`-Restore` undoes it, `-List` is a dry run). Never rename "CABLE Input": the app plays into it by that name.
 
 Notes:
-- The packaged exe logs to `%LOCALAPPDATA%\EyeX1\eyex1.log`.
-- The Desktop/Start-menu shortcuts (`pc\tools\make_shortcut.ps1`) point at `pc\dist\EyeX1\EyeX1.exe` of the checkout they were made from.
-- PyInstaller cannot replace the build while `EyeX1.exe` is running.
+- The packaged exe logs to `%LOCALAPPDATA%\Pixe11\pixe11.log`.
+- The Desktop/Start-menu shortcuts (`pc\tools\make_shortcut.ps1`) point at `pc\dist\Pixe11\Pixe11.exe` of the checkout they were made from.
+- PyInstaller cannot replace the build while `Pixe11.exe` is running.
 - The UI tests use Qt's `offscreen` platform, which has no OpenGL. So `tests/test_gpu.py` runs the GPU check in a subprocess with `QT_QPA_PLATFORM=windows`, and skips on machines without OpenGL 3.3.
 - `EYEX1_NO_GPU=1` forces the CPU path.
 
@@ -110,13 +110,13 @@ stripes.
 - `on_*` callbacks are called from worker threads. `ui.py` marshals them to Qt through a `QObject` bridge of signals, and drops ones that arrive after Disconnect.
 
 **UI**:
-- The EyeX1 design language (2026-12): Midnight and Light themes, cobalt accent, Swiss/editorial type, Lucide line icons, a dot-grid backdrop, and cobalt light only for what is live. Every colour, spacing, radius and motion value is a token in `theme.py`; don't hard-code colours elsewhere. Geist and Geist Mono are bundled in `phonecam/fonts` (no third family).
+- The Pixe11 design language (2026-12): Midnight and Light themes, cobalt accent, Swiss/editorial type, Lucide line icons, a dot-grid backdrop, and cobalt light only for what is live. Every colour, spacing, radius and motion value is a token in `theme.py`; don't hard-code colours elsewhere. Geist and Geist Mono are bundled in `phonecam/fonts` (no third family).
 - Theme is live module state: `theme.set_theme(mode, accent)` fills `COLORS` from the `PALETTES` (`"dark"` is shown as Midnight) plus derived accent tokens (`accent_text`, `accent_hover`, `accent_soft`); `theme.restyle` re-applies the app stylesheet and recolours every `theme.glow` effect. `danger` stays red whatever the accent; `on_accent` is black or white by luminance. Tests reset it to dark + cobalt in an autouse fixture (`tests/conftest.py`). Switch and chevron images for the stylesheet are drawn per theme into a temp folder (`theme._stylesheet_images`).
 - Text roles live in the stylesheet (`display`, `title`, `eyebrow`, `section`, `value`, `state`, `dot` + `tone`, card tabs); `set_props` also makes `section`/`eyebrow`/`tab` uppercase and tracked through the font (QSS can't). What a stylesheet can't colour is redrawn by `MainWindow._paint_accent_art`: the section icons (`theme.tinted_icon`, Lucide SVGs in `phonecam/assets/lucide` mapped by `theme.LUCIDE`; the older Affinity PNGs in `assets/icons` are only a fallback), the gear and the timer.
 - The signal path (`signal_path.SignalPath`, above the preview) is fed by `MainWindow._refresh_path` from real state only; don't put invented numbers in it.
 - Cards (`widgets.Card`) are numbered and collapsible, and their open state is remembered; a card's key picks its icon (`widgets.CARD_ICONS`).
 - The right-hand panel has a fixed width measured by `MainWindow._fit_controls` (again on first show). A combo that grows to its contents on show clips every row, so panel combos use `AdjustToMinimumContentsLengthWithIcon`.
-- Bottom-right: the usage timer and the gear that opens `settings_panel.SettingsPanel` (accent, Midnight/Light, usage history). "In use" = EyeX1 is delivering video to the virtual camera / phone audio to VB-Cable (`camera_active` / `mic_active` in the stats); softcam's connected flag never resets, so it can't tell whether an app is watching. Logic in `usage.py` (phone: `UsageLog.kt`, card 02).
+- Bottom-right: the usage timer and the gear that opens `settings_panel.SettingsPanel` (accent, Midnight/Light, usage history). "In use" = Pixe11 is delivering video to the virtual camera / phone audio to VB-Cable (`camera_active` / `mic_active` in the stats); softcam's connected flag never resets, so it can't tell whether an app is watching. Logic in `usage.py` (phone: `UsageLog.kt`, card 02).
 - Logo: `art/mascot/bunny-logo.png` (the user's black-and-white angry bunny) is the source of every icon, built by `tools/make_mascot_assets.py`. It has no red, so `theme.accent_logo` leaves it unchanged. The earlier goggles logo (`head-goggles-logo.*`) and `branding/` (pre-mascot) are kept but not used.
 
 ## Phone ↔ PC protocol

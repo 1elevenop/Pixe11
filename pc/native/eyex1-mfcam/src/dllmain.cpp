@@ -8,7 +8,7 @@
 #include "MediaSource.h"
 #include "Activator.h"
 
-// EyeX1 Media Foundation camera: 31ce3e79-fa45-4445-ac75-a9c3be13bc5b (own CLSID, not VCamSample's or softcam's)
+// Pixe11 Media Foundation camera: 31ce3e79-fa45-4445-ac75-a9c3be13bc5b (own CLSID, not VCamSample's or softcam's)
 GUID CLSID_VCam = { 0x31ce3e79,0xfa45,0x4445,{0xac,0x75,0xa9,0xc3,0xbe,0x13,0xbc,0x5b} };
 HMODULE _hModule;
 

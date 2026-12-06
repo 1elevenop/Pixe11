@@ -1,8 +1,8 @@
-# EyeX1 virtual camera
+# Pixe11 virtual camera
 
-A DirectShow virtual camera named **EyeX1**, built from [softcam](https://github.com/tshino/softcam)
+A DirectShow virtual camera named **Pixe11**, built from [softcam](https://github.com/tshino/softcam)
 (MIT, see LICENSE; upstream commit in UPSTREAM_COMMIT). Changes from upstream: the camera name
-(`EyeX1`), its class id, and the shared-memory/mutex names, so it never clashes with another
+(`Pixe11`), its class id, and the shared-memory/mutex names, so it never clashes with another
 softcam-based camera. The PC app sends frames to it through the exported `scCreateCamera` /
 `scSendFrame` / `scDeleteCamera` functions (BGR24 frames).
 

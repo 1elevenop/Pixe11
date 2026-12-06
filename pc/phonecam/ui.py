@@ -1,4 +1,4 @@
-"""EyeX1 desktop window: logo, source (phone / webcam / image) and the virtual camera switch
+"""Pixe11 desktop window: logo, source (phone / webcam / image) and the virtual camera switch
 (left), the signal path over the preview (centre, see signal_path.py), camera controls (right,
 see controls.py) and a status bar, on a dot-grid backdrop.
 
@@ -8,7 +8,6 @@ signals so every widget update happens on the GUI thread.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 from pathlib import Path
 
@@ -54,7 +53,7 @@ from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
-from . import audio, gpu
+from . import appdata, audio, gpu
 from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
@@ -69,7 +68,7 @@ from .widgets import Card, Segmented
 log = logging.getLogger("phonecam.ui")
 LOW_BATTERY = 20  # % at or below which the phone battery line turns red (when not charging)
 
-APP_NAME = "EyeX1"
+APP_NAME = "Pixe11"
 DEFAULT_PORT = 4747
 SOURCES = [("phone", "Phone"), ("webcam", "Webcam"), ("image", "Media")]
 IMAGE_FILTER = ("Pictures and videos (*.png *.jpg *.jpeg *.bmp *.webp *.gif *.mp4 *.mov *.m4v *.mkv *.webm *.avi);;"
@@ -99,7 +98,7 @@ def mic_hint(cable: bool, mic: str | None) -> str:
         return audio.VBCABLE_MISSING
     name = f"\"{mic}\"" if mic else "the VB-Cable recording device"
     return (f"Phone mic: in Zoom, Teams or Discord choose the microphone {name}. "
-            "A \"… Hands-Free\" mic is the phone's Bluetooth link, not EyeX1.")
+            "A \"… Hands-Free\" mic is the phone's Bluetooth link, not Pixe11.")
 
 
 def parse_address(text: str) -> tuple[str, int] | None:
@@ -194,7 +193,7 @@ class PreviewWidget(QWidget):
         return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
 
     EMPTY_ASCII = (
-        "phone ··· wi-fi ··· eyex1 ··· camera",
+        "phone ··· wi-fi ··· pixe11 ··· camera",
         "connect a phone, pick a webcam or open a file",
     )
 
@@ -268,7 +267,7 @@ class PreviewWidget(QWidget):
 
 
 def default_presets_dir() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "EyeX1" / "presets"
+    return appdata.data_dir() / "presets"
 
 
 class MainWindow(QMainWindow):
@@ -631,7 +630,7 @@ class MainWindow(QMainWindow):
         self.usage_icon.setPixmap(theme.tinted_icon("timer", theme.COLORS["text_2"], size=14))
         bar.addPermanentWidget(self.usage_icon)
         self.usage_label = set_props(QLabel(), role="value")
-        self.usage_label.setToolTip("How long EyeX1 has been delivering the camera, the phone mic or both")
+        self.usage_label.setToolTip("How long Pixe11 has been delivering the camera, the phone mic or both")
         bar.addPermanentWidget(self.usage_label)
         self.settings_button = QPushButton()
         self.settings_button.setIcon(QIcon(theme.tinted_icon("gear", theme.COLORS["text_2"], size=16)))
@@ -790,7 +789,7 @@ class MainWindow(QMainWindow):
         self.image_label.setText(Path(path).name if path else "No file chosen")
 
     def set_vcam_enabled(self, on: bool) -> None:
-        """The virtual camera switch: off closes the EyeX1 camera (the preview keeps running)."""
+        """The virtual camera switch: off closes the Pixe11 camera (the preview keeps running)."""
         self._pipeline.set_vcam_enabled(on)
         self._settings.setValue("vcam/enabled", bool(on))
         self.vcam_button.setText("Stop virtual camera" if on else "Start virtual camera")
@@ -854,7 +853,7 @@ class MainWindow(QMainWindow):
         self.disconnect_button.setEnabled(self._connected)
         self._refresh_path()
 
-    # -- signal path: SOURCE -> EYEX1 -> OUTPUT, from real state only -------------------------
+    # -- signal path: SOURCE -> PIXE11 -> OUTPUT, from real state only -------------------------
 
     def _refresh_path(self) -> None:
         path = getattr(self, "signal_path", None)
@@ -906,7 +905,7 @@ class MainWindow(QMainWindow):
         vcam = str(s.get("vcam", ""))
         out_tone = ("live" if cam or mic else "wait" if vcam.startswith("unavailable")
                     else "ok" if vcam_on and flowing else "idle")
-        path.set_node(2, "EyeX1 camera" if vcam_on else "Camera off", out, out_tone)
+        path.set_node(2, "Pixe11 camera" if vcam_on else "Camera off", out, out_tone)
         path.set_flow(flowing)
 
     def _send_control(self, cmd: dict) -> None:
@@ -1152,11 +1151,11 @@ class MainWindow(QMainWindow):
         return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
 
     def _ask_open_path(self) -> str:
-        path, _ = QFileDialog.getOpenFileName(self, "Import preset", "", "EyeX1 presets (*.json);;All files (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "Import preset", "", "Pixe11 presets (*.json);;All files (*)")
         return path
 
     def _ask_save_path(self, name: str) -> str:
-        path, _ = QFileDialog.getSaveFileName(self, "Export preset", f"{name}.json", "EyeX1 presets (*.json)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export preset", f"{name}.json", "Pixe11 presets (*.json)")
         return path
 
     def _refresh_presets(self, current: str) -> None:

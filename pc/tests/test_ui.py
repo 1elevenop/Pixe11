@@ -87,7 +87,7 @@ def test_mic_hint_names_the_device_to_pick(qapp, settings, monkeypatch):
     assert "Hands-Free" in win.mic_hint.text()
     assert win.mic_hint.property("role") == "secondary"
     win.close()
-    monkeypatch.setattr(ui_mod.audio, "mic_name", lambda: None)  # name not found, but EyeX1 can still play
+    monkeypatch.setattr(ui_mod.audio, "mic_name", lambda: None)  # name not found, but Pixe11 can still play
     win, _ = make_window(settings)
     assert "the VB-Cable recording device" in win.mic_hint.text()
     assert win.mic_hint.property("role") == "secondary"
