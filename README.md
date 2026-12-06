@@ -1,10 +1,6 @@
 <div align="center">
 
-<img src="docs/media-kit/logo/pixe11-mark-rounded.png" alt="Pixe11" width="112">
-
-# Pixe11
-
-**Your Android phone as a Windows webcam and microphone, over Wi-Fi.**
+<img src="docs/media-kit/social/social-preview@2x.jpg" alt="Pixe11: your Android phone as a Windows webcam and mic, over Wi-Fi" width="100%">
 
 <sub>PHONE &rarr; PC CAMERA &nbsp;&middot;&nbsp; H.264 / HEVC up to 4K &nbsp;&middot;&nbsp; film looks &amp; LUTs &nbsp;&middot;&nbsp; works in Zoom, Meet, Teams, Discord, OBS and WhatsApp</sub>
 
