@@ -45,9 +45,9 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 18. ❌ Rename the GitHub repo to `Pixe11` (Settings -> General), then reinstall the cameras and phone app (item 16)
 19. ✅ README rewritten for the public repo (2026-12-06): hero shot of the PC app with a live look, the phone app in
    Midnight and Light, feature table, quick start. Media kit in `docs/media-kit` (logo marks and lockups, app icons,
-   colour and type sheets, screenshots, 1280×640 social preview, 88 KB), built by `pc/tools/make_media_kit.py`
-   from the logo and `theme.PALETTES`; `tools/screenshots.py` also renders `live.png` (the mascot render as a Media
-   source through Kodak Portra 400). Phone shots taken over adb with a clean status bar and the pairing code masked
+   colour and type sheets, screenshots, 1280×640 social preview, 120 KB, and a 2x copy as the README banner), built by `pc/tools/make_media_kit.py`
+   from the logo and `theme.PALETTES`; `tools/screenshots.py` also renders `live.png` (the plush render `art/mascot/figure-plush.png`, lossless,
+   as a Media source through Kodak Portra 400) at 2x, 3200×1800, with the preview uncapped. Phone shots taken over adb with a clean status bar and the pairing code masked
 20. ❌ Upload `docs/media-kit/social/social-preview.jpg` as the repo's social preview (Settings -> Social preview;
    GitHub has no API for it)
 
