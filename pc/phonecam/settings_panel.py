@@ -53,6 +53,7 @@ class SettingsPanel(QFrame):
     clear_history = Signal()
     check_updates_now = Signal()
     auto_updates_changed = Signal(bool)
+    close_to_tray_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent, Qt.WindowType.Popup)
@@ -115,6 +116,12 @@ class SettingsPanel(QFrame):
         foot.addWidget(clear)
         lay.addLayout(foot)
 
+        lay.addWidget(set_props(QLabel("Window"), role="section"))
+        self.close_to_tray = QCheckBox("Closing hides Pixe11 in the system tray")
+        self.close_to_tray.setToolTip("The camera and mic keep running. Quit from the tray icon's menu.")
+        self.close_to_tray.toggled.connect(self.close_to_tray_changed.emit)
+        lay.addWidget(self.close_to_tray)
+
         lay.addWidget(set_props(QLabel(f"Updates · you have {__version__}"), role="section"))
         self.auto_updates = QCheckBox("Check for updates automatically")
         self.auto_updates.setChecked(True)
@@ -171,6 +178,11 @@ class SettingsPanel(QFrame):
         self.auto_updates.setChecked(auto)
         self.auto_updates.blockSignals(False)
         self.update_status.setText(status or "Not checked yet")
+
+    def set_close_to_tray(self, on: bool) -> None:
+        self.close_to_tray.blockSignals(True)
+        self.close_to_tray.setChecked(on)
+        self.close_to_tray.blockSignals(False)
 
     def _pick(self, colour: str) -> None:
         colour = normalise_accent(colour)

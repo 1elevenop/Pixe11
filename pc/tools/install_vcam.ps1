@@ -8,6 +8,9 @@
 #     stays. -WindowsCameraOnly installs the Windows camera alone: one Pixe11 everywhere, one app at a time.
 #     Installing or removing stops the Windows Frame Server service, which interrupts any camera in use,
 #     including a webcam in a call.
+# Installing also lists Pixe11 in Windows' installed apps (Settings > Apps, Control Panel > Programs);
+# its Uninstall runs this script with -Uninstall from a copy in C:\Program Files\EyeX1\uninstall, which
+# removes the cameras and the listing. The app itself is portable: delete its folder to remove it.
 # Build first with build_vcam.ps1. Restart the Pixe11 app afterwards, and re-pick the camera in apps that
 # remembered another one.
 #
@@ -35,6 +38,50 @@ try {
     $mfDir = Join-Path $dir 'mf'
     $mfScript = Join-Path $PSScriptRoot 'install_mfcam.ps1'
     $win11 = [Environment]::OSVersion.Version.Build -ge 22000
+    $uninstDir = Join-Path $dir 'uninstall'
+    $appKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pixe11'
+
+    # The installed-apps listing. The app is found next to these scripts: the release zip has tools\ beside
+    # Pixe11.exe, a checkout has the build in pc\dist\Pixe11.
+    function Register-App {
+        $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+        $appDir = @($root, (Join-Path $root 'dist\Pixe11')) | Where-Object { Test-Path (Join-Path $_ 'Pixe11.exe') } |
+            Select-Object -First 1
+        $versionFiles = @()
+        if ($appDir) { $versionFiles += (Join-Path $appDir '_internal\VERSION'), (Join-Path $appDir 'VERSION') }
+        $versionFiles += Join-Path $root '..\VERSION'   # a checkout (pc\..\VERSION)
+        $versionFile = $versionFiles | Where-Object { Test-Path $_ } | Select-Object -First 1
+        $version = if ($versionFile) { (Get-Content $versionFile -Raw).Trim() } else { '' }
+        New-Item -ItemType Directory -Force -Path $uninstDir | Out-Null
+        foreach ($f in 'install_vcam.ps1', 'install_mfcam.ps1') {
+            $from = Join-Path $PSScriptRoot $f
+            $to = Join-Path $uninstDir $f
+            if ($from -ne $to) { Copy-Item $from $to -Force }
+        }
+        $icons = @(Join-Path $root 'phonecam\assets\eyex1.ico')   # a checkout
+        if ($appDir) { $icons = @(Join-Path $appDir '_internal\phonecam\assets\eyex1.ico') + $icons }
+        $icon = $icons | Where-Object { Test-Path $_ } | Select-Object -First 1
+        $iconCopy = Join-Path $uninstDir 'pixe11.ico'   # kept: the app's folder may move or go
+        if ($icon) { Copy-Item $icon $iconCopy -Force }
+        $script = Join-Path $uninstDir 'install_vcam.ps1'
+        New-Item -Path $appKey -Force | Out-Null
+        $values = @{
+            DisplayName     = 'Pixe11'
+            Publisher       = 'Pixe11'
+            UninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`" -Uninstall"
+            NoModify        = 1
+            NoRepair        = 1
+            EstimatedSize   = 1024   # KB: the cameras; the portable app's folder isn't counted
+        }
+        if ($version) { $values.DisplayVersion = $version }
+        if ($appDir) { $values.InstallLocation = $appDir }
+        if (Test-Path $iconCopy) { $values.DisplayIcon = $iconCopy }
+        foreach ($k in $values.Keys) {
+            $type = if ($values[$k] -is [int]) { 'DWord' } else { 'String' }
+            New-ItemProperty -Path $appKey -Name $k -Value $values[$k] -PropertyType $type -Force | Out-Null
+        }
+        Write-Output "listed in installed apps: Pixe11 $version"
+    }
 
     Add-Type -Namespace Pixe11 -Name Native -MemberDefinition @'
 [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -76,6 +123,8 @@ public static extern bool MoveFileEx(string from, string to, int flags);
             Unregister-Dll $dll
             Remove-LockedFile $dll
         }
+        if (Test-Path $appKey) { Remove-Item $appKey -Recurse -Force }
+        if (Test-Path $uninstDir) { Remove-Item $uninstDir -Recurse -Force }   # this script may be running from it: it's in memory
         Get-ChildItem $dir -Filter '*.old' -ErrorAction SilentlyContinue | ForEach-Object {
             $old = $_.FullName   # from an earlier run; inside catch, $_ is the error
             try { [IO.File]::Delete($old) } catch { Remove-AtReboot $old }
@@ -107,6 +156,7 @@ public static extern bool MoveFileEx(string from, string to, int flags);
             Remove-LockedFile $dll
             Write-Output 'DirectShow camera removed (-WindowsCameraOnly)'
         }
+        Register-App
     }
 }
 catch {

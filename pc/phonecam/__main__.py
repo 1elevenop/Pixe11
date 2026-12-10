@@ -15,7 +15,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from . import appdata, gpu, theme
+from . import appdata, gpu, single_instance, theme
 from .ui import MainWindow
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -53,6 +53,11 @@ def main() -> int:
     args, qt_argv = parse_args(sys.argv[1:])
     setup_logging(args.log)
     app = QApplication([sys.argv[0], *qt_argv])
+    name = single_instance.server_name(args.settings)
+    claim = single_instance.acquire(name, {"connect": args.connect, "code": args.code})
+    if claim is None:
+        logging.getLogger(__name__).info("Pixe11 is already running: brought it to the front")
+        return 0
     app.setOrganizationName("PhoneCam")
     app.setApplicationName("Pixe11")  # settings stay under PhoneCam (QSettings in ui.py), so nothing is lost
     theme.apply(app)
@@ -60,6 +65,8 @@ def main() -> int:
     settings = QSettings(args.settings, QSettings.Format.IniFormat) if args.settings else None
     window = MainWindow(settings=settings)
     window.show()
+    instance = single_instance.InstanceServer(name, app)
+    instance.message.connect(window.on_second_launch)
     if args.connect:
         window.connect_to(args.connect, args.code or "")
     return app.exec()

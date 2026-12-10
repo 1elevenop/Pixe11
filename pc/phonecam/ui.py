@@ -13,8 +13,9 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QAction,
     QCloseEvent,
     QFont,
     QFontMetricsF,
@@ -39,11 +40,13 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
@@ -662,6 +665,11 @@ class MainWindow(QMainWindow):
         self.settings_panel.clear_history.connect(self._clear_usage)
         self.settings_panel.check_updates_now.connect(lambda: self.check_updates(manual=True))
         self.settings_panel.auto_updates_changed.connect(self._set_auto_updates)
+        self.settings_panel.close_to_tray_changed.connect(self._set_close_to_tray)
+        self._quitting = False
+        self._tray: QSystemTrayIcon | None = None
+        self._tray_hinted = False
+        self._update_tray()
         self._usage_tick = QTimer(self)
         self._usage_tick.setInterval(1000)
         self._usage_tick.timeout.connect(self._show_usage)
@@ -677,6 +685,8 @@ class MainWindow(QMainWindow):
         if img.isNull():
             return
         self.setWindowIcon(QIcon(QPixmap.fromImage(img)))
+        if getattr(self, "_tray", None) is not None:
+            self._tray.setIcon(self.windowIcon())
         pix = QPixmap.fromImage(img).scaledToHeight(96, Qt.TransformationMode.SmoothTransformation)
         pix.setDevicePixelRatio(2.0)  # 48 px tall, sharp on HiDPI screens
         self.logo_label.setPixmap(pix)
@@ -696,6 +706,7 @@ class MainWindow(QMainWindow):
         self._show_usage()
         self.settings_panel.set_usage(self.usage_label.text(), self.usage.history)
         self.settings_panel.set_updates(self._settings.value("updates/auto", True, type=bool), self._update_status)
+        self.settings_panel.set_close_to_tray(self.close_to_tray())
         corner = self.settings_button.mapToGlobal(QPoint(self.settings_button.width(), 0))
         self.settings_panel.popup_at(corner)
 
@@ -1420,7 +1431,70 @@ class MainWindow(QMainWindow):
             self._fitted_on_show = True
             self._fit_controls()
 
+    # -- window: one instance, close to the tray ------------------------------
+
+    def close_to_tray(self) -> bool:
+        return self._settings.value("window/close_to_tray", False, type=bool)
+
+    def _set_close_to_tray(self, on: bool) -> None:
+        self._settings.setValue("window/close_to_tray", on)
+        self._update_tray()
+
+    def _update_tray(self) -> None:
+        """The tray icon is there only while closing hides to it."""
+        want = self.close_to_tray() and QSystemTrayIcon.isSystemTrayAvailable()
+        if want and self._tray is None:
+            self._tray = QSystemTrayIcon(self.windowIcon(), self)
+            self._tray.setToolTip("Pixe11")
+            menu = QMenu(self)
+            show = QAction("Open Pixe11", menu)
+            show.triggered.connect(self.bring_to_front)
+            quit_ = QAction("Quit", menu)
+            quit_.triggered.connect(self.quit_app)
+            menu.addAction(show)
+            menu.addSeparator()
+            menu.addAction(quit_)
+            self._tray.setContextMenu(menu)
+            self._tray.activated.connect(self._tray_activated)
+        if self._tray is not None:
+            self._tray.setVisible(want)
+        app = QCoreApplication.instance()
+        if hasattr(app, "setQuitOnLastWindowClosed"):  # a dialog closing while we're hidden mustn't end the app
+            app.setQuitOnLastWindowClosed(not want)
+
+    def _tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.bring_to_front()
+
+    def bring_to_front(self) -> None:
+        if self.isMinimized() or not self.isVisible():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def on_second_launch(self, msg: dict) -> None:
+        """Pixe11 was started again: show this window (and connect, if that launch asked to)."""
+        self.bring_to_front()
+        if msg.get("connect"):
+            self.connect_to(str(msg["connect"]), str(msg.get("code") or ""))
+
+    def quit_app(self) -> None:
+        self._quitting = True
+        if self.close():  # a hidden window's close doesn't end the app on its own
+            QCoreApplication.quit()
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        if not self._quitting and self._tray is not None and self._tray.isVisible():
+            event.ignore()  # keep running: the camera and mic stay live
+            self.hide()
+            if not self._tray_hinted:
+                self._tray_hinted = True
+                self._tray.showMessage("Pixe11 is still running",
+                                       "It's in the system tray. Right-click the icon to quit.",
+                                       self.windowIcon(), 4000)
+            return
+        if self._tray is not None:
+            self._tray.hide()
         self._browser.stop()
         self._disconnect()
         self._settings.sync()
