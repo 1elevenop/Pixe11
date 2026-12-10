@@ -77,6 +77,11 @@ and an own "EyeX1 Microphone" driver.
 - ✅ Project moved to its own folder
 - ✅ Update notifications (2026-12-06): one `VERSION` file for both apps; the PC app (strip + Settings → Updates) and
   the phone (card) check GitHub's latest release at most every 6 h and offer What's new / Download / Skip. Guide: `docs/releasing.md`
+- ✅ One PC app at a time (2026-12-11): a second launch (double-click, shortcut) brings the running window to the front
+  and hands over `--connect`/`--code` (`single_instance.py`, a local socket per user); Settings → Window → "Closing
+  hides Pixe11 in the system tray" (off by default) keeps the camera and mic running, Quit from the tray menu
+- ✅ Listed in Windows' installed apps (2026-12-11): `install_vcam.ps1` adds "Pixe11" (version, icon) under the
+  Uninstall key; its Uninstall removes the cameras and the listing (scripts kept in `C:\Program Files\EyeX1\uninstall`)
 - ❌ Update notifications: Android build and unit tests (`UpdateCheckTest`) not yet run on the PC; a one-click
   in-app installer (PC zip swap, Android PackageInstaller) is not built
 
