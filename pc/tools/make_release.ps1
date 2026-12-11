@@ -31,7 +31,7 @@ foreach ($f in 'vcam\pixe11cam.dll', 'vcam\mf\pixe11mfcam.dll', 'vcam\mf\pixe11m
 }
 
 Push-Location $pc
-try { uv run pyinstaller --noconfirm phonecam.spec; if ($LASTEXITCODE) { throw 'pyinstaller failed' } } finally { Pop-Location }
+try { uv run python -m PyInstaller --noconfirm phonecam.spec; if ($LASTEXITCODE) { throw 'pyinstaller failed' } } finally { Pop-Location }
 Push-Location $android
 try {
     .\gradlew.bat assembleRelease --offline -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease

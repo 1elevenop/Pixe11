@@ -4,12 +4,12 @@
 #
 #   powershell -ExecutionPolicy Bypass -File pc\tools\make_shortcut.ps1
 #
-# Build the exe first (in pc\: uv run pyinstaller --noconfirm phonecam.spec).
+# Build the exe first (in pc\: uv run python -m PyInstaller --noconfirm phonecam.spec).
 $ErrorActionPreference = 'Stop'
 
 $exe = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\dist\Pixe11\Pixe11.exe'))
 if (-not (Test-Path -LiteralPath $exe)) {
-    Write-Error "Pixe11.exe not found at $exe. Build it first: in pc\, run 'uv run pyinstaller --noconfirm phonecam.spec'."
+    Write-Error "Pixe11.exe not found at $exe. Build it first: in pc\, run 'uv run python -m PyInstaller --noconfirm phonecam.spec'."
     exit 1
 }
 $workDir = Split-Path -Parent $exe

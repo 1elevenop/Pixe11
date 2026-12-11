@@ -139,7 +139,7 @@ pairing code and starts listening on port 4747 (it also advertises itself over m
 
 ## Run the PC app
 
-Packaged build (from `pc/`: `uv run pyinstaller --noconfirm phonecam.spec`): run `pc\dist\Pixe11\Pixe11.exe`.
+Packaged build (from `pc/`: `uv run python -m PyInstaller --noconfirm phonecam.spec`): run `pc\dist\Pixe11\Pixe11.exe`.
 It is a one-folder build, so keep the whole `dist\Pixe11` folder together. `dist/` and `build/` are git-ignored.
 
 Desktop and Start-menu shortcuts: after building, run

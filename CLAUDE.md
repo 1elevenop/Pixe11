@@ -31,7 +31,7 @@ uv run python -m tools.make_media_kit         # docs/media-kit: logos, icons, co
 uv run python -m tools.bench_pipeline         # per-stage ms of the 1080p output chain
 uv run python tools/fake_phone.py --port 4747  # a fake phone speaking the protocol
 uv run python tools/probe_phone.py HOST CODE   # connect to a real phone, print HELLO/CONFIG, decode N s
-uv run pyinstaller --noconfirm phonecam.spec  # packaged build -> pc/dist/Pixe11/Pixe11.exe
+uv run python -m PyInstaller --noconfirm phonecam.spec  # packaged build -> pc/dist/Pixe11/Pixe11.exe
 ```
 
 Android (run from `android/`): `gradlew.bat testDebugUnitTest --offline`, `gradlew.bat assembleDebug --offline`,
