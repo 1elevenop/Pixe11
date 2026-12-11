@@ -113,6 +113,10 @@ class StreamService : Service() {
     private var encoderWatch: StallWatch? = null   // the running encoder's; control thread
     /** Card 02: what is sent. Written on the control thread (read by statusLine() on main). */
     @Volatile private var sending = Sending()
+    /** The PC asked for the mic while card 02 had it off and there is no permission yet: the Activity asks. */
+    @Volatile var micRequested = false
+    /** The PC switched card 02's mic on: the Activity shows it once and clears this. */
+    @Volatile var micTurnedOnByPc = false
     private val mic = MicState()   // survives until the capture exists; applied by startAudio
     @Volatile private var audio: AudioCapture? = null   // created/cleared on the control thread
     @Volatile private var hello = JSONObject()
@@ -216,7 +220,11 @@ class StreamService : Service() {
             try {
                 when (val cmd = msg.optString("cmd")) {
                     "keyframe" -> encoder?.requestKeyframe()
-                    "mic" -> if (msg.has("on")) mic.set(msg.optBoolean("on", true)) else log("CONTROL mic without 'on'; ignored")
+                    "mic" -> if (msg.has("on")) {
+                        val on = msg.optBoolean("on", true)
+                        mic.set(on)
+                        if (on && !sending.audio) main.post { pcWantsMic() }
+                    } else log("CONTROL mic without 'on'; ignored")
                     else -> post("CONTROL $cmd") {
                         controls?.handle(msg) ?: log("CONTROL $cmd before the camera list was read; ignored")
                     }
@@ -685,6 +693,25 @@ class StreamService : Service() {
             try { block() } catch (t: Throwable) { log("$what failed: $t") } finally { done.countDown() }
         }
         if (posted && !done.await(5, TimeUnit.SECONDS)) log("$what timed out")
+    }
+
+    /**
+     * Main thread. The PC switched its "Phone microphone" on while card 02 has the mic off: switch it on
+     * here too (stored, as if tapped), or, without the permission, let the Activity show the permission sheet.
+     */
+    private fun pcWantsMic() {
+        if (sending.audio) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            val next = sending.with(audio = true)
+            saveSending(this, next)
+            setSending(next)
+            micTurnedOnByPc = true
+            log("mic switched on by the PC")
+        } else {
+            micRequested = true
+            log("the PC asked for the mic: no permission yet, asking on the phone")
+        }
+        refresh()
     }
 
     /** Main thread: update the notification and the bound Activity. */

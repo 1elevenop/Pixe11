@@ -258,6 +258,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun onServiceState() {
         val s = service ?: return
+        if (s.micTurnedOnByPc) {   // the PC switched the mic on (stored by the service)
+            s.micTurnedOnByPc = false
+            sending = sending.with(audio = true)
+            renderSending()
+        }
+        if (s.micRequested) {
+            s.micRequested = false
+            askForMic()
+        }
         s.previewSize?.let {
             preview.setAspect(it.width, it.height)
             if (surfaceW != it.width || surfaceH != it.height) preview.holder.setFixedSize(it.width, it.height)
