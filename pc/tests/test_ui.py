@@ -748,7 +748,7 @@ def test_effects_heat_section_shows_settings_only_while_on(qapp, settings):
     win, _ = make_window(settings)
     c = win.controls
     hs = c.heat_section
-    c.advanced_check.setChecked(True)  # Heat is in the Advanced part of the card
+    assert not c.advanced_check.isChecked() and hs.check.isVisibleTo(win)  # a style: in the Simple view
     seen = []
     c.effects_changed.connect(seen.append)
     assert not hs.check.isChecked() and not hs.settings_visible()
@@ -769,9 +769,9 @@ def test_effects_heat_section_shows_settings_only_while_on(qapp, settings):
     win2, _ = make_window(settings)
     assert win2.controls.effects() == Adjustments(heat=1, heat_palette=2, heat_width=-40)
     assert win2.controls.heat_section.settings_visible() and win2.controls.heat_section.palette.currentIndex() == 2
-    win2.controls.advanced_check.setChecked(False)  # Advanced closed: Heat's settings hide with it
-    assert not win2.controls.heat_section.settings_visible()
-    win2.controls.advanced_check.setChecked(True)
+    win2.controls.advanced_check.setChecked(True)  # Advanced open or closed: Heat's settings stay
+    win2.controls.advanced_check.setChecked(False)
+    assert win2.controls.heat_section.settings_visible() and not win2.controls.advanced_note.isVisibleTo(win2)
     win2.controls.effects_reset_button.click()
     assert not win2.controls.heat_section.settings_visible() and win2.controls.effects().is_identity
     win2.close()
@@ -1505,7 +1505,7 @@ def test_effects_depth_asks_before_downloading_and_goes_back_off(qapp, settings,
     win, _ = make_window(settings)
     c = win.controls
     ds = c.depth_section
-    c.advanced_check.setChecked(True)
+    assert not c.advanced_check.isChecked() and ds.check.isVisibleTo(win)  # a style: in the Simple view
     assert not ds.check.isChecked() and not ds.settings_visible()
     asked = []
     monkeypatch.setattr(win, "_ask_yes", lambda *a: asked.append(a) or False)

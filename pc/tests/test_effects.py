@@ -31,12 +31,16 @@ def test_every_slider_has_a_field_and_units_match_the_recipes():
 
 
 def test_simple_view_is_a_short_plain_list_and_the_rest_is_advanced():
-    styles = {"ASCII"}  # a style: a switch (and its own settings) in the Simple view, not a slider row
+    from phonecam import depth, heat
+
+    # styles: a switch (Lens: its strength) and their own settings in the Simple view, not plain slider rows
+    styles = {"ASCII", "Lens", heat.SECTION, depth.SECTION}
     simple = [s for s in SLIDERS if s.level == "simple" and s.section not in styles]
     assert {s.key for s in simple} == set(effects.SIMPLE_KEYS) and len(simple) <= 9
     assert all(s.hint for s in simple)
     assert all(s.level == "advanced" for s in SLIDERS if s.key not in effects.SIMPLE and s.section not in styles)
     assert not effects.advanced_in_use(Adjustments(ascii=1, ascii_size=4, ascii_colour=2))
+    assert not effects.advanced_in_use(Adjustments(heat=1, heat_width=-40, fx_lens=30, fx_lens_mode=1, depth=1))
     labels = {k: effects.SLIDERS_BY_KEY[k].label for k in ("exposure", "temperature", "saturation")}
     assert labels == {"exposure": "Brightness", "temperature": "Warmth", "saturation": "Colour"}  # keys unchanged
     assert not effects.advanced_in_use(Adjustments(exposure=1, contrast=20, fx_zoom=50, fx_pan_x=10))

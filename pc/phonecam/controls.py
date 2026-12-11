@@ -414,9 +414,22 @@ class ControlPanel(QWidget):
             form.addRow(note)
         zoom = self.effect_sliders["fx_zoom"]  # Pan moves a zoomed-in picture: nothing to move at Zoom 0
         zoom.slider.valueChanged.connect(lambda pos: self._gate_pan(pos != 0))
-        form.addRow(set_props(QLabel("ASCII"), role="section"))  # a style: its switch in the Simple view
+        # Styles: a switch each (Lens: its strength), with their settings only while on, in the Simple view
+        form.addRow(set_props(QLabel(heat.SECTION), role="section"))
+        self.heat_section = self.pickers[heat.SECTION] = HeatSection(self, form)
+        form.addRow(set_props(QLabel("ASCII"), role="section"))
         from .ascii_panel import AsciiSection  # it builds on this module's SliderRow
         self.ascii_section = self.pickers["ASCII"] = AsciiSection(self, form)
+        form.addRow(set_props(QLabel("Lens"), role="section"))
+        for sl in SLIDERS:
+            if sl.section != "Lens":
+                continue
+            if sl.key == LENS_MODE_KEY:  # a Fill / Circle choice, not a slider
+                form.addRow(sl.label, self._build_lens_mode())
+            else:
+                self._add_effect_slider(form, sl)
+        form.addRow(set_props(QLabel(depth.SECTION), role="section"))
+        self.depth_section = self.pickers[depth.SECTION] = DepthSection(self, form)
         # Advanced: every other slider, behind a remembered switch (ui.py keeps it in effects/advanced)
         self.advanced_check = QCheckBox("Advanced")
         self.advanced_check.setToolTip("Show every effect: tone, colour mix, colour grading, film and detail")
@@ -436,14 +449,6 @@ class ControlPanel(QWidget):
         self._open_groups: set[str] = set()  # closed at first
         sections = list(dict.fromkeys(sl.section for sl in SLIDERS if sl.level != "simple"))
         for section in sections:
-            if section == heat.SECTION:  # a switch and a palette list; the sliders show only while on
-                form.addRow(set_props(QLabel(section), role="section"))
-                self.heat_section = self.pickers[section] = HeatSection(self, form)
-                continue
-            if section == depth.SECTION:  # a switch, then the mode and its settings only while on
-                form.addRow(set_props(QLabel(section), role="section"))
-                self.depth_section = self.pickers[section] = DepthSection(self, form)
-                continue
             sliders = [sl for sl in SLIDERS if sl.section == section and sl.level != "simple"]
             banded = [sl for sl in sliders if sl.band]
             if banded:  # colour mix, colour grading: many sliders, so a header opens them
@@ -456,9 +461,7 @@ class ControlPanel(QWidget):
             else:
                 form.addRow(set_props(QLabel(section), role="section"))
             for sl in sliders:
-                if sl.key == LENS_MODE_KEY:  # a Fill / Circle choice, not a slider
-                    form.addRow(sl.label, self._build_lens_mode())
-                elif not sl.band:
+                if not sl.band:
                     self._add_effect_slider(form, sl)
             if banded:
                 self._effect_groups[section] = (header, range(start, form.rowCount()))
@@ -517,15 +520,14 @@ class ControlPanel(QWidget):
             if on and not everything and section not in self._open_groups:
                 for i in rows:
                     form.setRowVisible(i, False)
-        heat_section = getattr(self, "heat_section", None)
-        if heat_section is not None and not everything:
-            heat_section._show()  # its palette and sliders only while Heat is on
+        # the styles' settings show only while each is on (`everything`: all of them, to measure)
+        for name in ("heat_section", "depth_section"):
+            section = getattr(self, name, None)
+            if section is not None:
+                section._show(everything)
         ascii_section = getattr(self, "ascii_section", None)
         if ascii_section is not None:
-            ascii_section.show(everything)  # its settings only while ASCII is on
-        depth_section = getattr(self, "depth_section", None)
-        if depth_section is not None and not everything:
-            depth_section._show()
+            ascii_section.show(everything)
         self._refresh_advanced()
 
     def _refresh_advanced(self) -> None:
@@ -1090,8 +1092,8 @@ class HeatSection:
     def settings_visible(self) -> bool:
         return self._form.isRowVisible(self.palette)
 
-    def _show(self) -> None:
-        on = bool(self.values["heat"]) and self._panel.advanced_check.isChecked()
+    def _show(self, everything: bool = False) -> None:
+        on = everything or bool(self.values["heat"])
         for w in (self.palette, *self.rows.values()):
             self._form.setRowVisible(w, on)
 
@@ -1189,16 +1191,15 @@ class DepthSection:
         self.status.setText(text)
         self._show()
 
-    def _show(self) -> None:
-        shown = self._panel.advanced_check.isChecked()
-        on = bool(self.values["depth"]) and shown
+    def _show(self, everything: bool = False) -> None:
+        on = everything or bool(self.values["depth"])
         fog = int(self.values["depth_mode"]) == depth.FOG
-        self._form.setRowVisible(self.status, shown and bool(self.status.text()))
+        self._form.setRowVisible(self.status, everything or bool(self.status.text()))
         self._form.setRowVisible(self.mode, on)
         for w, visible in ((self.palette, not fog), (self.fog_colour, fog)):
-            self._form.setRowVisible(w, on and visible)
+            self._form.setRowVisible(w, on and (everything or visible))
         for key, row in self.rows.items():
-            self._form.setRowVisible(row, on and (key in self.FOG_KEYS) == fog)
+            self._form.setRowVisible(row, on and (everything or (key in self.FOG_KEYS) == fog))
 
     def _on_toggled(self, on: bool) -> None:
         self.values["depth"] = 1.0 if on else 0.0

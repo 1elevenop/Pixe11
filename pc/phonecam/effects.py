@@ -94,16 +94,16 @@ SLIDERS += [Slider(key, label, lo, hi, 1, section, spatial=True) for key, label,
 # Fisheye lens (lens.py): Strength (negative = pincushion) and the mode, 0 = Fill / 1 = Circle (shown as a
 # Fill/Circle choice in the card, not a slider). A remap of the frame, so never in the colour table.
 LENS_MODE_KEY = "fx_lens_mode"
-SLIDERS += [Slider("fx_lens", "Strength", -100, 100, 1, "Lens", spatial=True),
-            Slider(LENS_MODE_KEY, "Mode", 0, 1, 1, "Lens", spatial=True)]
+SLIDERS += [Slider("fx_lens", "Strength", -100, 100, 1, "Lens", spatial=True, level="simple"),
+            Slider(LENS_MODE_KEY, "Mode", 0, 1, 1, "Lens", spatial=True, level="simple")]
 SLIDERS = [replace(sl, zero_label="Auto") if sl.key == "fx_grain_size" else sl for sl in SLIDERS]
 # Heat (heat.py): a thermal-camera look baked last into the colour table. On/off and the palette
 # are a switch and a list in the card; they are stored like sliders (0 = off / the first palette).
-SLIDERS += [Slider("heat", "Heat", 0, 1, 1, heat.SECTION),
-            Slider("heat_palette", "Palette", 0, len(heat.PALETTES) - 1, 1, heat.SECTION),
-            Slider("heat_centre", "Centre", -100, 100, 1, heat.SECTION),
-            Slider("heat_width", "Width", -100, 100, 1, heat.SECTION),
-            Slider("heat_blend", "Blend", 0, 100, 1, heat.SECTION)]
+SLIDERS += [Slider("heat", "Heat", 0, 1, 1, heat.SECTION, level="simple"),
+            Slider("heat_palette", "Palette", 0, len(heat.PALETTES) - 1, 1, heat.SECTION, level="simple"),
+            Slider("heat_centre", "Centre", -100, 100, 1, heat.SECTION, level="simple"),
+            Slider("heat_width", "Width", -100, 100, 1, heat.SECTION, level="simple"),
+            Slider("heat_blend", "Blend", 0, 100, 1, heat.SECTION, level="simple")]
 # ASCII (ascii_fx.py): the picture as text characters, a per-frame pass after the look's effects. A
 # switch with its settings in the Simple view (ascii_panel.py); the lists and colours are stored like
 # sliders (indices, packed 0xRRGGBB), the custom characters separately (effects/ascii_text).
@@ -115,7 +115,7 @@ SLIDERS += [Slider(key, label, lo, hi, 1 if key != "ascii_size" else 2, "ASCII",
                 ("ascii_invert", "Invert", 0, 1), ("ascii_contrast", "Contrast boost", 0, 100)]]
 # Depth (depth.py): an AI depth map shown as colours or fog, after the look's effects. On/off, the mode, the
 # palette and the fog colour are a switch and lists in the card; stored like sliders. Never in the colour table.
-SLIDERS += [Slider(key, label, lo, hi, 1, depth.SECTION, spatial=True) for key, label, lo, hi in [
+SLIDERS += [Slider(key, label, lo, hi, 1, depth.SECTION, spatial=True, level="simple") for key, label, lo, hi in [
     ("depth", "Depth", 0, 1), ("depth_mode", "Mode", 0, len(depth.MODES) - 1),
     ("depth_palette", "Palette", 0, len(depth.PALETTES) - 1), ("depth_blend", "Blend", 0, 100),
     ("depth_fog", "Fog", -100, 100), ("depth_distance", "Distance", -100, 100),
