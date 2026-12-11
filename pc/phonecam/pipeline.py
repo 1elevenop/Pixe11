@@ -191,6 +191,7 @@ class Pipeline:
         self._colour: NV12Tables | None = None  # LUT + look colour + effects colour, one table (colour.py)
         self._vcam_enabled = True  # the user's "Start/Stop virtual camera"
         self._look = None  # looks.LookProcessor applied after the LUT (None = off)
+        self._ascii = None  # ascii_fx.AsciiRenderer after the look, before the bars (None = off)
         self._source = None  # the running local source (sources.py), if any
         self._recorder = None  # capture.Recorder: output frames (and the phone's mic) while it records
         self._photo = None  # a callback(nv12, w, h) waiting for the next output frame (take_photo)
@@ -263,6 +264,11 @@ class Pipeline:
         self._thread = threading.Thread(target=self._source_loop, args=(source,), name="phonecam-source",
                                         daemon=True)
         self._thread.start()
+
+    def set_ascii(self, renderer) -> None:
+        """The ASCII effect (ascii_fx.AsciiRenderer) after the colour table and the look's effects, before the
+        aspect bars; None = off. GPU when there is one, else the CPU."""
+        self._ascii = renderer
 
     def set_look(self, processor) -> None:
         """A look's optical effects (looks.LookProcessor, colour=False) after the colour table; None = off.
@@ -577,6 +583,8 @@ class Pipeline:
         """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, Zoom, the colour table and the
         look's optical effects, with a running colour/look fade blended in, then the aspect bars."""
         buf, w, h, changed = self._faded(frame)
+        if self._ascii is not None:
+            buf, changed = self._ascii_frame(self._ascii, buf, w, h), True
         bars = letterbox_bars(w, h, self._aspect)
         if bars is not None:
             if not changed:  # may still be the decoder's frame: draw on a copy
@@ -687,6 +695,15 @@ class Pipeline:
                 self._gpu_failed_now(e)
         self._gpu_used = False
         return look.apply(buf, w, h, owned=owned)
+
+    def _ascii_frame(self, renderer, buf: np.ndarray, w: int, h: int) -> np.ndarray:
+        try:
+            g = self._gpu()
+            if g is not None:
+                return renderer.apply_gpu(g, buf, w, h)
+        except Exception as e:
+            self._gpu_failed_now(e)
+        return renderer.apply(buf, w, h)
 
     def _gpu_release(self) -> None:
         """Close this thread's GL context (end of a worker thread)."""

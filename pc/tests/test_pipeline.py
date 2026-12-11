@@ -636,6 +636,42 @@ def test_aspect_bars_go_on_after_the_effects_and_taps_on_them_are_off_picture(tm
         p.disconnect()
 
 
+def test_ascii_runs_after_the_effects_and_the_bars_stay_black(tmp_path, monkeypatch):
+    """ASCII on a paper background (Typewriter-like) with a square aspect: the picture is text on paper,
+    the bars are exactly black (Y 16, UV 128), and switching it off brings the picture back."""
+    import os
+    from PySide6.QtWidgets import QApplication
+    from phonecam import ascii_fx
+    from phonecam.effects import Adjustments
+    from phonecam.sources import ImageSource
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    _app = QApplication.instance() or QApplication([])  # the glyph atlas is drawn with Qt
+    path = tmp_path / "grey.png"
+    write_png(path, np.full((480, 640, 3), 180, np.uint8))
+    adj = Adjustments(ascii=1, ascii_colour=ascii_fx.ONE, ascii_fg=ascii_fx.fg_value(0x1A1A1A),
+                      ascii_background=ascii_fx.CUSTOM_BG, ascii_bg=0xF4F1E8, ascii_invert=1)
+    renderer = ascii_fx.AsciiRenderer(ascii_fx.params(adj))
+    opener = Opener()
+    p = Pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    p.set_ascii(renderer)
+    p.set_aspect(1.0)
+    try:
+        p.start_source(ImageSource(str(path)))
+        assert wait_for(lambda: opener.frame_count() >= 2, 3.0)
+        out = opener.cams[0].frames[-1]
+        y, uv = out[:480], out[480:]
+        assert (y[:, :80] == 16).all() and (y[:, 560:] == 16).all()
+        assert (uv[:, :80] == 128).all() and (uv[:, 560:] == 128).all()
+        paper = ascii_fx.yuv_of(0xF4F1E8)[0]
+        assert (y[:, 80:560] <= paper).all() and (y[:, 80:560] == paper).mean() > 0.5  # mostly paper, some ink
+        assert (y[:, 80:560] < paper - 40).any()
+        p.set_ascii(None)
+        assert wait_for(lambda: (opener.cams[0].frames[-1][:480, 80:560] < 200).all(), 2.0)  # the grey again
+    finally:
+        p.disconnect()
+
+
 def test_video_file_streams_changing_frames_to_vcam(tmp_path):
     from phonecam.sources import ImageSource
     from tests.test_sources import write_clip
