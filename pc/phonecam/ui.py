@@ -1232,6 +1232,8 @@ class MainWindow(QMainWindow):
             self.temp_label.setText(f"{float(s['temp_c']):.1f} C")
         if "phone_audio" in s:
             self.controls.set_phone_audio(bool(s["phone_audio"]))
+        if "focus_diopters" in s:
+            self.controls.show_phone_focus(s["focus_diopters"])
         if s.get("phone_video") is False:
             self.preview.clear()  # mic only: no stale last frame
             self._update_capture()

@@ -19,6 +19,7 @@ import android.view.SurfaceHolder
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -52,6 +53,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var sendCamera: Switch
     private lateinit var sendMic: Switch
     private lateinit var usageView: TextView
+    private lateinit var focusAuto: Switch
+    private lateinit var focusSlider: SeekBar
+    private lateinit var focusValue: TextView
+    private lateinit var focusHint: TextView
+    private var focusDragging = false
+    private var focusRendering = false   // setting the widgets from the service: not a user change
+    private var focusPending: Float? = null   // the latest slider value not sent yet
+    private var focusQueued = false
     private val usageTick = object : Runnable {   // the running time, once a second while visible
         override fun run() {
             renderUsage()
@@ -86,6 +95,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             service = null
             attached = false
             render()
+            renderFocus(null)
         }
 
         override fun onBindingDied(name: ComponentName) {
@@ -125,6 +135,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
 
         usageView = findViewById(R.id.usage)
+        setupFocus()
         findViewById<Button>(R.id.usageHistory).setOnClickListener { showUsageHistory() }
 
         codeView.text = pairingCode(this)
@@ -267,6 +278,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             s.micRequested = false
             askForMic()
         }
+        renderFocus(s)
         s.previewSize?.let {
             preview.setAspect(it.width, it.height)
             if (surfaceW != it.width || surfaceH != it.height) preview.holder.setFixedSize(it.width, it.height)
@@ -374,6 +386,68 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             .show()
     }
 
+    /** Card 03: Autofocus, or a distance on the slider; sent at most ~15 times a second while dragging. */
+    private fun setupFocus() {
+        focusAuto = findViewById(R.id.focusAuto)
+        focusSlider = findViewById(R.id.focusSlider)
+        focusValue = findViewById(R.id.focusValue)
+        focusHint = findViewById(R.id.focusHint)
+        focusSlider.max = FOCUS_STEPS
+        focusAuto.setOnCheckedChangeListener { _, auto ->
+            if (focusRendering) return@setOnCheckedChangeListener
+            val max = service?.focusMax ?: return@setOnCheckedChangeListener
+            val d = if (auto) null else sliderToDiopters(focusSlider.progress, max)
+            focusValue.text = focusLabel(d?.toDouble())
+            service?.setFocus(d)
+        }
+        focusSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, pos: Int, fromUser: Boolean) {
+                if (!fromUser || focusRendering) return
+                val max = service?.focusMax ?: return
+                val d = sliderToDiopters(pos, max)
+                focusRendering = true
+                focusAuto.isChecked = false   // moving the slider means manual focus
+                focusRendering = false
+                focusValue.text = focusLabel(d.toDouble())
+                focusPending = d
+                if (!focusQueued) {
+                    focusQueued = true
+                    main.postDelayed(::flushFocus, FOCUS_SEND_MS)
+                }
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar) { focusDragging = true }
+
+            override fun onStopTrackingTouch(bar: SeekBar) { focusDragging = false }
+        })
+        renderFocus(null)
+    }
+
+    private fun flushFocus() {
+        focusQueued = false
+        focusPending?.let { service?.setFocus(it) }
+        focusPending = null
+    }
+
+    /** The service's focus on card 03, unless the user is moving the slider. */
+    private fun renderFocus(s: StreamService?) {
+        val max = s?.focusMax
+        focusAuto.isEnabled = max != null
+        focusSlider.isEnabled = max != null
+        focusHint.text = when {
+            s == null -> "Press Start to choose the focus."
+            max == null -> "This lens has a fixed focus."
+            else -> "Left: far away. Right: as close as this lens focuses. The PC shows the same."
+        }
+        if (max == null || focusDragging || focusQueued) return
+        val d = s.focusDiopters
+        focusRendering = true
+        focusAuto.isChecked = d == null
+        if (d != null) focusSlider.progress = dioptersToSlider(d.toDouble(), max)
+        focusValue.text = focusLabel(d?.toDouble())
+        focusRendering = false
+    }
+
     private fun hasMicPermission() =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
@@ -421,6 +495,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private companion object {
         const val PENDING_MS = 4000L
         const val REQUEST_MIC = 2
+        const val FOCUS_SEND_MS = 66L
     }
 
     /** The dot grid behind everything and the viewfinder brackets over the preview well (as on the PC). */

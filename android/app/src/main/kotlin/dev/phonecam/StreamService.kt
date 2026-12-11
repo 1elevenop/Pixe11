@@ -26,6 +26,7 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import dev.phonecam.camera.CameraCaps
 import dev.phonecam.camera.CameraController
+import dev.phonecam.camera.CameraSettings
 import dev.phonecam.camera.ControlHandler
 import dev.phonecam.camera.Size2
 import dev.phonecam.camera.SizeCap
@@ -379,11 +380,12 @@ class StreamService : Service() {
         previewSize = previewSize(lensCharacteristics(cameraManager, cameraId), cfg)
         controls = ControlHandler(
             cameras[cameraId] ?: CameraCaps(cameraId),
-            onSettings = { camera.applySettings(it) },
+            onSettings = { camera.applySettings(it); onCameraSettings(it) },
             restart = ::restartStream,
             config = { cfg },
             lookup = { cameras[it] },
             log = ::log,
+            defaults = ::cameraDefaults,
         )
         log("hello=$hello camera=$cameraId preview=$previewSize")
         main.post { refresh() }
@@ -656,7 +658,11 @@ class StreamService : Service() {
         val b = batteryInfo(registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
         if (b.tempC >= HOT_C) log("battery is hot: ${b.tempC} C")
         val rotation = currentRotation()
-        server.sendJson(MsgType.STATUS, statusJson(b, fps, kbps, rotation, video = encoder != null, audio = audio != null))
+        val ctl = controls
+        server.sendJson(MsgType.STATUS, statusJson(
+            b, fps, kbps, rotation, video = encoder != null, audio = audio != null,
+            focusSupported = ctl?.caps?.focusMinDiopters != null, focusDiopters = ctl?.settings?.focusDiopters?.toDouble(),
+        ))
         sentRotation = rotation
     }
 
@@ -712,6 +718,37 @@ class StreamService : Service() {
             log("the PC asked for the mic: no permission yet, asking on the phone")
         }
         refresh()
+    }
+
+    /** The lens's closest focus in diopters (null: no manual focus) and its focus now (null: auto). */
+    val focusMax: Double? get() = controls?.caps?.focusMinDiopters
+    val focusDiopters: Float? get() = controls?.settings?.focusDiopters
+
+    /** The phone's own Focus card (null = autofocus); the PC hears it in an extra STATUS. */
+    fun setFocus(diopters: Float?) = post("focus") {
+        val ctl = controls ?: return@post
+        ctl.handle(JSONObject().put("cmd", "focus_distance").put("diopters", diopters?.toDouble() ?: JSONObject.NULL))
+        if (statusRunning && server.clientConnected) sendStatus()
+    }
+
+    /** A camera opens with the focus it had last time (each lens remembers its own; none = autofocus). */
+    private fun cameraDefaults(c: CameraCaps): CameraSettings {
+        val s = CameraSettings.defaultsFor(c)
+        val max = c.focusMinDiopters ?: return s
+        return s.copy(focusDiopters = loadFocus(this, c.id)?.coerceIn(0f, max.toFloat()))
+    }
+
+    private var lastFocus: Pair<String, Float?>? = null   // control thread
+
+    /** Control thread: remember the lens's focus and show it on the Focus card. */
+    private fun onCameraSettings(s: CameraSettings) {
+        val c = controls?.caps ?: return
+        if (c.focusMinDiopters == null) return
+        val now = c.id to s.focusDiopters
+        if (now == lastFocus) return
+        lastFocus = now
+        saveFocus(this, c.id, s.focusDiopters)
+        main.post { refresh() }
     }
 
     /** Main thread: update the notification and the bound Activity. */

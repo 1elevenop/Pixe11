@@ -87,7 +87,7 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 25. ✅ Photo and record buttons at the bottom centre of the preview, save folders in Settings (§7 B, 2026-12-11)
 26. ✅ Heat (thermal) and depth effects (§7 C, 2026-12-12; depth background blur later)
 27. ✅ Fisheye lens effect (§7 D, 2026-12-12)
-28. ❌ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A)
+28. ✅ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A, 2026-12-12; focus peaking still open)
 29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
    VB-CABLE how-to; saves battery (§8 B; built 2026-12-12 and checked on the Redmi; left: the battery measurement)
 30. ❌ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C)
@@ -572,12 +572,18 @@ Depth, each with its settings only while on; they do not count as "Advanced sett
 **A. Manual focus (AF) slider**
 Today the PC has it (card 04 -> Phone camera -> Focus: **Auto** switch + slider, `focus_distance{diopters|null}`),
 greyed out on fixed-focus lenses; the phone app has no focus control of its own.
-- ❌ Phone app: a Focus slider on the phone's camera screen (Auto / manual), the same `focus_distance` the PC sends;
-  both stay in sync through STATUS, so moving one moves the other
-- ❌ Show the distance in words, not diopters: "10 cm ... 1 m ... ∞" (1 / diopters), with Auto as its own position
-- ❌ Smooth: send at most ~15 changes a second while dragging; the phone eases the lens
-- ❌ Remember the manual distance per camera (lens) on the phone; a camera switch goes back to Auto unless saved
+- ✅ Phone app: a Focus slider on the phone's camera screen (Auto / manual), the same `focus_distance` the PC sends;
+  both stay in sync through STATUS (`focus_diopters`), so moving one moves the other. Phone card 03 Focus
+  (Autofocus switch + slider, linear in diopters); the PC mirrors STATUS unless the user changed it there in the
+  last 2 s
+- ✅ Show the distance in words, not diopters: "10 cm ... 1 m ... ∞" (1 / diopters), with Auto as its own position
+- ✅ Smooth: send at most ~15 changes a second while dragging (66 ms on the phone, debounced on the PC); the lens
+  moves at Camera2's own pace (no extra easing)
+- ✅ Remember the focus per camera (lens) on the phone: each lens opens with its last setting, Auto or a distance
+  (`Focus.kt`, prefs `focus_<lens id>`), also for a new client
 - ❌ Optional: focus peaking on the PC preview (edges in focus tinted) while the slider moves, to see what is sharp
+- ✅ Checked on the Redmi (2026-12-12, release build): the phone's slider set 8 dpt / "13 cm" and STATUS said 8;
+  the PC's `focus_distance{2}` moved the phone's card to "50 cm"; a reconnect kept the lens's 8 dpt
 - ❌ Check on the S25 Ultra's hidden lenses (`"0:7"` style ids) and the Redmi; fixed-focus lenses keep it hidden
 
 **B. Microphone off by default (phone and PC)**

@@ -9,6 +9,7 @@ so they always show what is really streaming and the next change starts from it.
 """
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
@@ -111,10 +112,34 @@ class SliderRow(QWidget):
     def value(self) -> object:
         return self._to_value(self.slider.value())
 
+    def set_silently(self, pos: int) -> None:
+        """Move the slider without emitting `changed` (mirroring the phone)."""
+        self._silent = True
+        try:
+            self.slider.setValue(pos)
+        finally:
+            self._silent = False
+
+    def busy(self) -> bool:
+        """The user is dragging it, or a change of theirs is still waiting to be sent."""
+        return self.slider.isSliderDown() or self._debounce.pending
+
     def _on_moved(self, _pos: int) -> None:
         self.label.setText(self._fmt(self.value()))
         if not self._silent:
             self._debounce.trigger()
+
+
+def focus_label(diopters: float | None) -> str:
+    """The focus distance in words, as on the phone: "Auto", "∞", "35 cm", "1.5 m"."""
+    if diopters is None:
+        return "Auto"
+    if diopters <= 0.01:
+        return "∞"
+    if diopters > 1:
+        return f"{round(100 / diopters)} cm"
+    m = round(10 / diopters) / 10
+    return f"{m:g} m"
 
 
 def _range(cam: dict, key: str) -> tuple[float, float] | None:
@@ -276,6 +301,7 @@ class ControlPanel(QWidget):
         form.addRow("Shutter", self._with_auto(self.shutter_auto, self.shutter))
 
         self.focus_auto, self.focus = QCheckBox("Auto"), SliderRow()
+        self._focus_local_until = 0.0  # until then the phone's STATUS focus is not mirrored (see show_phone_focus)
         self.focus_auto.toggled.connect(lambda _on: self._send_focus())
         self.focus.changed.connect(lambda _v: self._send_focus())
         form.addRow("Focus", self._with_auto(self.focus_auto, self.focus))
@@ -884,8 +910,7 @@ class ControlPanel(QWidget):
 
             fmin = float(cam.get("focus_min_diopters") or 0)
             if fmin > 0:
-                self.focus.configure(0, FOCUS_STEPS, 0, lambda i: round(fmin * i / FOCUS_STEPS, 3),
-                                     lambda d: "infinity" if d == 0 else f"{100 / d:.0f} cm")
+                self.focus.configure(0, FOCUS_STEPS, 0, lambda i: round(fmin * i / FOCUS_STEPS, 3), focus_label)
             self._gate_auto(self.focus_auto, self.focus, fmin > 0)
 
             self.stab_check.setChecked(False)
@@ -988,7 +1013,23 @@ class ControlPanel(QWidget):
     def _send_shutter(self) -> None:
         self._send({"cmd": "shutter", "ns": None if self.shutter_auto.isChecked() else self.shutter.value()})
 
+    def show_phone_focus(self, diopters: float | None) -> None:
+        """The phone's STATUS `focus_diopters` (None = autofocus): mirror it without sending anything back,
+        unless the user is changing the focus here (or did in the last 2 s, which the phone has yet to echo)."""
+        fmin = float(self._cam.get("focus_min_diopters") or 0)
+        if fmin <= 0 or self.focus.busy() or time.monotonic() < self._focus_local_until:
+            return
+        self._loading = True
+        try:
+            self.focus_auto.setChecked(diopters is None)
+            if diopters is not None:
+                self.focus.set_silently(max(0, min(FOCUS_STEPS, round(float(diopters) / fmin * FOCUS_STEPS))))
+        finally:
+            self._loading = False
+
     def _send_focus(self) -> None:
+        if not self._loading:
+            self._focus_local_until = time.monotonic() + 2.0
         self._send({"cmd": "focus_distance",
                     "diopters": None if self.focus_auto.isChecked() else self.focus.value()})
 

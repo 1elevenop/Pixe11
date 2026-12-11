@@ -236,6 +236,38 @@ FULL_HELLO = {
 }
 
 
+def test_focus_distance_in_words():
+    from phonecam.controls import focus_label
+
+    assert [focus_label(d) for d in (None, 0, 10, 2, 1, 1 / 1.5, 0.05)] == \
+        ["Auto", "∞", "10 cm", "50 cm", "1 m", "1.5 m", "20 m"]  # as on the phone (FocusTest.kt)
+
+
+def test_control_panel_mirrors_the_phones_focus_without_sending(qapp, monkeypatch):
+    from phonecam import controls as controls_mod
+
+    panel = ControlPanel()
+    sent = []
+    panel.command.connect(sent.append)
+    panel.set_hello(FULL_HELLO)  # camera 0: focus down to 10 diopters (10 cm)
+    panel.show_phone_focus(5.0)  # the phone's own Focus card set 20 cm
+    assert not panel.focus_auto.isChecked() and panel.focus.isEnabled()
+    assert panel.focus.value() == 5.0 and panel.focus.label.text() == "20 cm" and sent == []
+    panel.show_phone_focus(None)  # back to autofocus on the phone
+    assert panel.focus_auto.isChecked() and sent == []
+    # a change made here wins for 2 s: the phone has not echoed it yet
+    panel.focus_auto.setChecked(False)
+    assert sent[-1]["cmd"] == "focus_distance"
+    panel.show_phone_focus(None)
+    assert not panel.focus_auto.isChecked()
+    monkeypatch.setattr(controls_mod.time, "monotonic", lambda: 1e12)
+    panel.show_phone_focus(None)
+    assert panel.focus_auto.isChecked()
+    panel.set_hello({"cameras": [dict(FULL_HELLO["cameras"][1])], "codecs": ["h264"]})  # fixed focus: ignored
+    panel.show_phone_focus(3.0)
+    assert panel.focus_auto.isChecked()
+
+
 def test_control_panel_gates_and_sends_commands(qapp):
     panel = ControlPanel()
     sent = []

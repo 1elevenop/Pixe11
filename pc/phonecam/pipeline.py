@@ -866,7 +866,7 @@ class Pipeline:
             stats["phone_audio"] = phone_audio
             if not phone_audio:
                 stats["audio"] = "off on the phone"
-        for key in ("battery", "charging", "temp_c"):
+        for key in ("battery", "charging", "temp_c", "focus_diopters"):
             if key in status:
                 stats[key] = status[key]
         self._call(self.on_stats, stats)
