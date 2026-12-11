@@ -71,6 +71,7 @@ from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
 from . import theme
+from . import ascii_fx
 from .settings_panel import SettingsPanel
 from .signal_path import SignalPath
 from .update_bar import UpdateBar
@@ -440,6 +441,7 @@ class MainWindow(QMainWindow):
         for sl in SLIDERS:
             saved = saved.with_value(sl.key, self._settings.value(f"effects/{sl.key}", 0.0, type=float))
         self.controls.set_effects(saved)
+        self.controls.ascii_section.set_text(self._settings.value("effects/ascii_text", "", type=str))
         self.controls.set_advanced(self._settings.value("effects/advanced", False, type=bool))
         self.controls.advanced_toggled.connect(lambda on: self._settings.setValue("effects/advanced", on))
         remembered =self._settings.value("effects/preset", "", type=str)
@@ -448,6 +450,7 @@ class MainWindow(QMainWindow):
         self._fit_controls()
         self._update_colour()  # one bake for the restored LUT, look and effects together
         self._update_film()
+        self._update_ascii()
         self._refresh_path()
 
         self._browser = browser_factory(self._bridge.phones.emit)
@@ -771,6 +774,7 @@ class MainWindow(QMainWindow):
         self._settings.setValue("ui/accent", accent)
         self.settings_panel.set_state(theme.current_mode(), accent)
         self._paint_accent_art()
+        self._update_ascii()  # its "accent colour" text follows the accent
         self.preview.update()
         self.signal_path.update()
         self.centralWidget().update()
@@ -1308,7 +1312,7 @@ class MainWindow(QMainWindow):
         video. One at a time; changes meanwhile are folded into one follow-up."""
         if self._restoring:
             return
-        adj = self.controls.effects()
+        adj = ascii_fx.without(self.controls.effects())  # ASCII is _update_ascii's: no new look processor for it
         z = (adj.fx_zoom, adj.fx_pan_x, adj.fx_pan_y)
         self._pipeline.set_zoom(*z)  # instant: no preparation needed
         self._pipeline.set_lens(adj.fx_lens, int(adj.fx_lens_mode))  # its map is built off the video thread
@@ -1415,6 +1419,22 @@ class MainWindow(QMainWindow):
         self._update_preset_marker()
         self._update_colour()
         self._update_film()
+        self._update_ascii()
+
+    def _update_ascii(self) -> None:
+        """The ASCII effect for the current settings (ascii_fx: its glyph atlas is drawn here, a few ms),
+        or none while it is off. The custom characters are remembered as effects/ascii_text."""
+        text = self.controls.ascii_section.text()
+        self._settings.setValue("effects/ascii_text", text)
+        params = ascii_fx.params(self.controls.effects(), text, theme.COLORS["accent"])
+        if params == getattr(self, "_ascii_params", None):
+            return
+        self._ascii_params = params
+        try:
+            self._pipeline.set_ascii(ascii_fx.AsciiRenderer(params) if params is not None else None)
+        except Exception:
+            log.exception("ASCII effect failed")
+            self._pipeline.set_ascii(None)
 
     # -- presets ----------------------------------------------------------
 
@@ -1445,10 +1465,15 @@ class MainWindow(QMainWindow):
         eff = self.controls.effects()
         self.controls.set_preset_modified(preset is not None and eff != apply_preset(preset, eff))
 
+    def _preset_text(self, preset: Preset | None) -> None:
+        if preset is not None and preset.text:
+            self.controls.ascii_section.set_text(preset.text)
+
     def _activate_preset(self, name: str) -> None:
         """Put a preset's values on the sliders (zoom and pan stay) and make it the current one."""
         self._refresh_presets(name)
         self.controls.set_effects(apply_preset(self.presets.get(name), self.controls.effects()))
+        self._preset_text(self.presets.get(name))
         self.apply_effects(self.controls.effects())
 
     def _on_preset_selected(self, name: str) -> None:
@@ -1459,6 +1484,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Preset", f'The preset "{name}" no longer exists.')
             return
         self.controls.set_effects(apply_preset(preset, self.controls.effects()))
+        self._preset_text(preset)
         self.apply_effects(self.controls.effects())
 
     def _ask_preset_name(self, title: str, text: str = "", *, same_ok: str | None = None) -> str | None:
@@ -1495,7 +1521,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, title, err)
             text = name
         try:
-            self.presets.save(from_adjustments(name, self.controls.effects()))
+            self.presets.save(from_adjustments(name, self.controls.effects(), self.controls.ascii_section.text()))
         except (PresetError, OSError) as e:
             QMessageBox.warning(self, title, str(e))
             return
@@ -1510,7 +1536,7 @@ class MainWindow(QMainWindow):
         if p is None:
             return
         try:
-            self.presets.save(from_adjustments(p.name, self.controls.effects()))
+            self.presets.save(from_adjustments(p.name, self.controls.effects(), self.controls.ascii_section.text()))
         except (PresetError, OSError) as e:
             QMessageBox.warning(self, "Save preset", str(e))
             return

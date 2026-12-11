@@ -8,7 +8,7 @@ import math
 import os
 import re
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .effects import SLIDERS, SLIDERS_BY_KEY, Adjustments
@@ -33,6 +33,7 @@ class Preset:
     name: str
     values: dict[str, float]
     builtin: bool = False
+    text: str = ""  # the ASCII effect's custom characters (JSON "ascii_text"; absent in older files)
 
 
 def _clamp(key: str, value: float) -> float:
@@ -59,11 +60,19 @@ BUILTINS: list[Preset] = [
     _recipe("Faded 90s Film",    0.25, -20, -30, 30, -10,  30,  10,  3, -15,  -15, -10, 38, 28, -12),
     _recipe("Dreamy Soft Focus", 0.35, -25, -20, 35,  15,  20,   7,  8,   5,   -8, -25, 20, 25, -10),
 ]
+# ASCII styles (ascii_fx.py): green terminal in small cells, black type on paper, the picture's own colours.
+# ascii_fg is 0xFFFFFF - the text colour (0 = white); ascii_bg is the fill colour.
+BUILTINS += [Preset(name, {"ascii": 1.0, **values}, builtin=True) for name, values in [
+    ("Matrix", {"ascii_size": -2.0, "ascii_colour": 2.0, "ascii_contrast": 30.0}),
+    ("Typewriter", {"ascii_size": 2.0, "ascii_colour": 1.0, "ascii_fg": float(0xFFFFFF - 0x1A1A1A),
+                    "ascii_background": 2.0, "ascii_bg": float(0xF4F1E8), "ascii_invert": 1.0, "ascii_contrast": 20.0}),
+    ("Colour ASCII", {"ascii_contrast": 20.0}),
+]]
 
 
-def from_adjustments(name: str, adj: Adjustments) -> Preset:
+def from_adjustments(name: str, adj: Adjustments, text: str = "") -> Preset:
     values = {s.key: float(getattr(adj, s.key)) for s in SLIDERS if s.key not in FRAME_KEYS}
-    return Preset(name=name, values=values)
+    return Preset(name=name, values=values, text=text)
 
 
 def apply(preset: Preset | None, current: Adjustments) -> Adjustments:
@@ -77,7 +86,10 @@ def apply(preset: Preset | None, current: Adjustments) -> Adjustments:
 
 def to_json(p: Preset) -> str:
     values = {k: float(v) for k, v in p.values.items() if k in SLIDERS_BY_KEY and k not in FRAME_KEYS}
-    return json.dumps({"eyex1_preset": _FORMAT_VERSION, "name": p.name, "values": values}, indent=2) + "\n"
+    data = {"eyex1_preset": _FORMAT_VERSION, "name": p.name, "values": values}
+    if p.text:
+        data["ascii_text"] = p.text
+    return json.dumps(data, indent=2) + "\n"
 
 
 def from_json(text: str) -> Preset:
@@ -104,7 +116,8 @@ def from_json(text: str) -> Preset:
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
             raise PresetError(f"Invalid value for {k!r}: {v!r}")
         values[k] = _clamp(k, float(v))
-    return Preset(name=name, values=values)
+    text = data.get("ascii_text", "")
+    return Preset(name=name, values=values, text=text[:64] if isinstance(text, str) else "")
 
 
 def safe_stem(name: str) -> str:
@@ -194,7 +207,8 @@ class PresetStore:
         if any(b.name.casefold() == name.casefold() for b in BUILTINS):
             raise PresetError(f"Cannot overwrite built-in preset {p.name!r}")
         files = self._files_for(name)
-        _atomic_write(files[0] if files else self.folder / _filename_for(name), to_json(Preset(name, p.values)))
+        _atomic_write(files[0] if files else self.folder / _filename_for(name),
+                      to_json(replace(p, name=name, builtin=False)))
         self.refresh()
 
     def rename(self, old: str, new: str) -> None:
@@ -208,7 +222,7 @@ class PresetStore:
         if err := _check_name(self, new, ignore_casefold=old.strip().casefold()):
             raise PresetError(err)
         target = old_files[0] if new.casefold() == old.strip().casefold() else self.folder / _filename_for(new)
-        _atomic_write(target, to_json(Preset(new, existing.values)))
+        _atomic_write(target, to_json(replace(existing, name=new, builtin=False)))
         for path in old_files:
             if path != target:
                 path.unlink(missing_ok=True)
@@ -234,7 +248,7 @@ class PresetStore:
             while f"{preset.name} ({n})".casefold() in existing:
                 n += 1
             name = f"{preset.name} ({n})"
-        imported = Preset(name=name, values=preset.values)
+        imported = replace(preset, name=name)
         self.save(imported)
         return imported
 

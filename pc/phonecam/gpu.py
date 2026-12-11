@@ -412,6 +412,22 @@ class GpuEffects:
         f.glReadPixels(0, 0, w, h, fmt, GL_UNSIGNED_BYTE, out)
         f.glBindFramebuffer(GL_FRAMEBUFFER, 0)
 
+    def make_current(self) -> None:
+        if not self._ctx.makeCurrent(_surface):
+            raise GpuError("could not make the OpenGL context current")
+
+    def program(self, name: str, fragment: str):
+        """A fragment shader (on the full-target triangle) compiled on first use, e.g. ascii_fx's."""
+        prog = self._programs.get(name)
+        if prog is None:
+            prog = _GL.QOpenGLShaderProgram()
+            if not (prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Vertex, _VERTEX)
+                    and prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Fragment, fragment)
+                    and prog.link()):
+                raise GpuError(f"shader {name}: {prog.log()}")
+            self._programs[name] = prog
+        return prog
+
     # -- the effects ----------------------------------------------------------------------
 
     def apply(self, proc, frame: np.ndarray, w: int, h: int) -> np.ndarray:

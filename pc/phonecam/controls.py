@@ -414,6 +414,9 @@ class ControlPanel(QWidget):
             form.addRow(note)
         zoom = self.effect_sliders["fx_zoom"]  # Pan moves a zoomed-in picture: nothing to move at Zoom 0
         zoom.slider.valueChanged.connect(lambda pos: self._gate_pan(pos != 0))
+        form.addRow(set_props(QLabel("ASCII"), role="section"))  # a style: its switch in the Simple view
+        from .ascii_panel import AsciiSection  # it builds on this module's SliderRow
+        self.ascii_section = self.pickers["ASCII"] = AsciiSection(self, form)
         # Advanced: every other slider, behind a remembered switch (ui.py keeps it in effects/advanced)
         self.advanced_check = QCheckBox("Advanced")
         self.advanced_check.setToolTip("Show every effect: tone, colour mix, colour grading, film and detail")
@@ -513,6 +516,9 @@ class ControlPanel(QWidget):
         heat_section = getattr(self, "heat_section", None)
         if heat_section is not None and not everything:
             heat_section._show()  # its palette and sliders only while Heat is on
+        ascii_section = getattr(self, "ascii_section", None)
+        if ascii_section is not None:
+            ascii_section.show(everything)  # its settings only while ASCII is on
         self._refresh_advanced()
 
     def _refresh_advanced(self) -> None:

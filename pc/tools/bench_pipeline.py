@@ -83,3 +83,19 @@ else:
         t("4b: rotate90+colour+dreamy", lambda: g.process(f, W, H, rotate=90, tables=merged, proc=fx))
         t("4b: mirror+colour (no look)", lambda: g.process(f, W, H, mirror=True, tables=merged))
     g.close()
+
+# ASCII (ascii_fx.py, §7 A): CPU stripes and the GPU passes, per 1080p frame (after the chain, its own up/readback)
+from phonecam import ascii_fx
+_ascii = {"Colour ASCII (cell colour, black)": dict(ascii=1, ascii_contrast=20),
+          "Matrix (one colour, black)": dict(ascii=1, ascii_size=-2, ascii_colour=2, ascii_contrast=30),
+          "Typewriter (one colour, paper)": dict(ascii=1, ascii_size=2, ascii_colour=1, ascii_background=2,
+                                                 ascii_bg=0xF4F1E8, ascii_invert=1),
+          "dimmed picture behind": dict(ascii=1, ascii_background=1)}
+for name, kw in _ascii.items():
+    r = ascii_fx.AsciiRenderer(ascii_fx.params(Adjustments(**kw)))
+    t(f"ASCII CPU: {name}", lambda: r.apply(f, W, H))
+    if gpu.ready():
+        g = gpu.GpuEffects()
+        t(f"ASCII GPU: {name}", lambda: r.apply_gpu(g, f, W, H))
+        t(f"ASCII GPU after 4b colour+dreamy", lambda: r.apply_gpu(g, g.process(f, W, H, tables=merged, proc=fx)[0], W, H))
+        g.close()

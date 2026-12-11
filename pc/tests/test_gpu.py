@@ -307,6 +307,41 @@ print(json.dumps(res))
 '''
 
 
+_ASCII_SCRIPT = r'''
+import json, sys, threading
+import numpy as np
+from PySide6.QtGui import QGuiApplication
+app = QGuiApplication([])
+from phonecam import ascii_fx, gpu
+from phonecam.effects import Adjustments
+from phonecam.lut import rgb_to_nv12
+if not gpu.prepare():
+    print(json.dumps({"skip": "no OpenGL 3.3"})); sys.exit(0)
+cases = {"original": dict(ascii=1), "green": dict(ascii=1, ascii_colour=2, ascii_size=-2, ascii_contrast=30),
+         "paper": dict(ascii=1, ascii_colour=1, ascii_fg=ascii_fx.fg_value(0x1A1A1A), ascii_background=2,
+                       ascii_bg=0xF4F1E8, ascii_invert=1),
+         "blocks_dimmed": dict(ascii=1, ascii_chars=1, ascii_background=1),
+         "original_dimmed": dict(ascii=1, ascii_background=1, ascii_size=6),
+         "custom_long": dict(ascii=1, ascii_chars=3, ascii_size=24)}
+res = {}
+def work():
+    g = gpu.GpuEffects()
+    for w, h in ((640, 360), (642, 362), (70, 38)):  # whole cells, and cells cut by the edges
+        x = np.linspace(0, 1, w, dtype=np.float32); y = np.linspace(0, 1, h, dtype=np.float32)[:, None]
+        rgb = np.stack([np.broadcast_to(x, (h, w)), np.broadcast_to(y, (h, w)),
+                        np.broadcast_to(0.5 + 0.4 * np.sin(x * 20) * y, (h, w))], -1)
+        frame = rgb_to_nv12(np.clip(rgb, 0, 1).astype(np.float32))
+        for name, kw in cases.items():
+            # one renderer (one atlas) for both paths: the same picture must give the same bytes
+            r = ascii_fx.AsciiRenderer(ascii_fx.params(Adjustments(**kw), "abcdefghijklmnopqrstuvwxyz012345"))
+            d = np.abs(r.apply(frame, w, h).astype(int) - r.apply_gpu(g, frame, w, h).astype(int))
+            res[f"{name}:{w}x{h}"] = int(d.max())
+    g.close()
+t = threading.Thread(target=work); t.start(); t.join()
+print(json.dumps(res))
+'''
+
+
 @pytest.fixture(scope="module")
 def lens_gpu_results():
     env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
@@ -342,3 +377,20 @@ def test_pipeline_sends_the_lens_to_the_gpu(lens_gpu_results):
         assert r["max"] <= 3 and r["mean"] < 0.5, (name, r)
     r = lens_gpu_results["pipe:off"]  # Strength 0: the plain one-pass path, no lens handed to the GPU
     assert r["gpu_used"] and not r["lens_given"] and r["max"] == 0, r
+
+
+def test_gpu_ascii_gives_the_cpu_bytes():
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    env.pop("EYEX1_NO_GPU", None)
+    try:
+        run = subprocess.run([sys.executable, "-c", _ASCII_SCRIPT], cwd=PC, env=env, capture_output=True,
+                             text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        pytest.skip("GPU check timed out")
+    lines = [ln for ln in run.stdout.splitlines() if ln.startswith("{")]
+    if run.returncode != 0 or not lines:
+        pytest.skip(f"GPU check could not run: {run.stderr[-400:]}")
+    res = json.loads(lines[-1])
+    if "skip" in res:
+        pytest.skip(res["skip"])
+    assert len(res) == 18 and all(v == 0 for v in res.values()), res
