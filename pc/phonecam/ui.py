@@ -393,6 +393,13 @@ class MainWindow(QMainWindow):
         layout.addLayout(centre, 1)
         self.controls = ControlPanel()
         self.controls.command.connect(self._send_control)
+        # Phone microphone: off unless the user turned it on before; it needs VB-Cable
+        self.controls.cable_check = lambda: audio.cable_present(AUDIO_DEVICE)
+        self.controls.mic_check.blockSignals(True)
+        self.controls.mic_check.setChecked(self._settings.value("audio/phone_mic", False, type=bool))
+        self.controls.mic_check.blockSignals(False)
+        self.controls.phone_mic_changed.connect(lambda on: self._settings.setValue("audio/phone_mic", on))
+        self.controls.cable_missing.connect(self._show_cable_howto)
         self.controls.transform_changed.connect(self._pipeline.set_transform)
         self.controls.transform_changed.connect(self._save_transform)
         self.controls.set_transform(self._settings.value("output/mirror", False, type=bool),
@@ -1254,6 +1261,8 @@ class MainWindow(QMainWindow):
         if not self._connected:
             return  # queued before Disconnect; would show stale data
         self.controls.set_hello(hello)
+        # the phone starts each session with its mic on: tell it the choice made here
+        self._send_control({"cmd": "mic", "on": self.controls.mic_check.isChecked()})
 
     def _on_config(self, cfg: dict) -> None:
         if not self._connected:
@@ -1554,6 +1563,22 @@ class MainWindow(QMainWindow):
     def _ask_text(self, title: str, label: str, text: str = "") -> str | None:
         value, ok = QInputDialog.getText(self, title, label, text=text)
         return value if ok else None
+
+    def _show_cable_howto(self) -> None:
+        """The phone mic plays into VB-Cable, which isn't installed: how to get it."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Phone microphone")
+        box.setText("The phone microphone needs VB-CABLE, a free virtual audio cable.")
+        box.setInformativeText(
+            "1. Download VB-CABLE from vb-audio.com/Cable and run its installer as administrator.\n"
+            "2. Restart the PC if it asks, then restart Pixe11 and tick Phone microphone again.\n"
+            "3. Optional: run pc\\tools\\rename_mic.ps1 so Zoom, Teams and Discord list it as "
+            "\"Pixe11 Microphone\".")
+        download = box.addButton("Open download page", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is download:
+            QDesktopServices.openUrl(QUrl("https://vb-audio.com/Cable/"))
 
     def _ask_yes(self, title: str, text: str) -> bool:
         return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes

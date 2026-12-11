@@ -89,7 +89,7 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 27. ✅ Fisheye lens effect (§7 D, 2026-12-12)
 28. ❌ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A)
 29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
-   VB-CABLE how-to; saves battery (§8 B)
+   VB-CABLE how-to; saves battery (§8 B; built 2026-12-12, left: a check on the phone and the battery measurement)
 30. ❌ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C)
 
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
@@ -583,17 +583,18 @@ greyed out on fixed-focus lenses; the phone app has no focus control of its own.
 **B. Microphone off by default (phone and PC)**
 The phone mic is on today: the phone records and sends audio as soon as it streams. Off by default saves battery
 and only asks for what the user wants.
-- ❌ Phone: card 02 "Send to PC" -> Microphone starts **off** on a new install (an existing install keeps its choice)
-- ❌ Phone: don't ask for RECORD_AUDIO at first start; ask when the user turns the Microphone on. Before the system
+- ✅ Phone: card 02 "Send to PC" -> Microphone starts **off** on a new install (an existing install keeps its choice:
+  a new install is one never updated, `firstInstallTime == lastUpdateTime`; `Sending.kt`)
+- ✅ Phone: don't ask for RECORD_AUDIO at first start; ask when the user turns the Microphone on. Before the system
   prompt, a short sheet: "To use this phone as a PC microphone, install VB-CABLE on the PC (vb-audio.com/Cable),
   then pick "Pixe11 Microphone" in Zoom/Teams/Discord." Denied -> the switch goes back off with a hint; "Don't ask
   again" -> a button to the app's settings page
-- ❌ PC: card 03 "Phone microphone" starts **off**; turning it on checks for VB-CABLE: missing -> a short how-to with
+- ✅ PC: card 03 "Phone microphone" starts **off** (then remembered, `audio/phone_mic`); turning it on checks for VB-CABLE: missing -> a short how-to with
   the download link and "Rename the mic" (`rename_mic.ps1`), and the switch stays off until it is found
-- ❌ PC -> phone: turning the PC switch on while the phone's mic is off asks the phone to turn it on (`mic{on}`);
+- ✅ PC -> phone: turning the PC switch on while the phone's mic is off asks the phone to turn it on (`mic{on}`);
   the phone shows the permission flow if it has none yet; both sides show the same state (STATUS `audio`)
 - ❌ Measure the battery saving on the S25 Ultra and the Redmi: 30 min of 1080p30 with and without the mic
-- ❌ Protocol stays compatible: an older PC or phone that expects audio just gets none (STATUS `audio:false`,
+- ✅ Protocol stays compatible: an older PC or phone that expects audio just gets none (STATUS `audio:false`,
   already handled); `protocol.md` documents the default
 
 **C. Overlays on the camera (PC)**

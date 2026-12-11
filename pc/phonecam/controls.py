@@ -159,6 +159,8 @@ def _set_items_enabled(combo: QComboBox | Segmented, enabled: Callable[[int], bo
 
 class ControlPanel(QWidget):
     command = Signal(dict)
+    phone_mic_changed = Signal(bool)  # the user's "Phone microphone" choice (ui.py remembers it)
+    cable_missing = Signal()  # "Phone microphone" turned on without VB-Cable: it went back off
     transform_changed = Signal(bool, bool, int)
     auto_rotate_changed = Signal(bool)
     look_selected = Signal(str)  # a looks.LOOKS key, or "" for none
@@ -222,8 +224,9 @@ class ControlPanel(QWidget):
         form.addRow("Frame rate", self.fps_combo)
         form.addRow("Bitrate", self.bitrate_spin)
         form.addRow("Codec", self.codec_combo)
-        self.mic_check = QCheckBox("Phone microphone")
-        self.mic_check.toggled.connect(lambda on: self._send({"cmd": "mic", "on": on}))
+        self.mic_check = QCheckBox("Phone microphone")  # off by default; ui.py restores the user's choice
+        self.cable_check = lambda: True  # ui.py: is VB-Cable installed (the phone mic plays into it)
+        self.mic_check.toggled.connect(self._on_mic_toggled)
         form.addRow(self.mic_check)
         return box
 
@@ -770,10 +773,23 @@ class ControlPanel(QWidget):
         self._apply_camera(self._selected_camera())
 
     def set_phone_audio(self, on: bool) -> None:
-        """The phone's STATUS says whether it sends mic audio at all (its card 02 Microphone switch,
-        or no mic permission). Off: the "Phone microphone" checkbox is disabled, with the reason."""
-        self.mic_check.setEnabled(on and self._hello is not None)
-        self.mic_check.setToolTip("" if on else "The phone is not sending its microphone (switched off there, or no mic permission)")
+        """The phone's STATUS says whether it sends mic audio at all (its card 02 Microphone switch, or no
+        mic permission). The checkbox stays usable: ticking it asks the phone to switch its mic on."""
+        waiting = self.mic_check.isChecked() and not on
+        self.mic_check.setToolTip(
+            "Waiting for the phone: allow the microphone there" if waiting
+            else "" if on else "The phone's microphone is off: tick this to switch it on")
+
+    def _on_mic_toggled(self, on: bool) -> None:
+        if on and not self.cable_check():
+            self.mic_check.blockSignals(True)
+            self.mic_check.setChecked(False)
+            self.mic_check.blockSignals(False)
+            self.cable_missing.emit()
+            return
+        if not self._loading:
+            self.phone_mic_changed.emit(on)
+        self._send({"cmd": "mic", "on": on})
 
     def set_config(self, cfg: dict) -> None:
         """Mirror a CONFIG (what the phone is really streaming) in the stream widgets, without
@@ -919,7 +935,6 @@ class ControlPanel(QWidget):
         self.fps_combo.setCurrentIndex(self.fps_combo.findData(DEFAULT_STREAM["fps"]))
         self.bitrate_spin.setValue(DEFAULT_STREAM["mbps"])
         self.codec_combo.setCurrentIndex(self.codec_combo.findData(DEFAULT_STREAM["codec"]))
-        self.mic_check.setChecked(True)
 
     # -- user changes -> commands -------------------------------------------
 

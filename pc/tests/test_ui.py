@@ -99,6 +99,33 @@ def test_mic_hint_names_the_device_to_pick(qapp, settings, monkeypatch):
     win.close()
 
 
+def test_phone_mic_is_off_by_default_remembered_and_needs_vb_cable(qapp, settings, monkeypatch):
+    win, _ = make_window(settings)
+    c = win.controls
+    assert not c.mic_check.isChecked()
+    howto = []
+    monkeypatch.setattr(win, "_show_cable_howto", lambda: howto.append(1))
+    c.cable_missing.disconnect()
+    c.cable_missing.connect(win._show_cable_howto)
+    c.cable_check = lambda: False  # no VB-Cable: the box goes back off and the how-to opens
+    c.mic_check.setChecked(True)
+    assert not c.mic_check.isChecked() and howto == [1]
+    assert not settings.value("audio/phone_mic", False, type=bool)
+    sent = []
+    c.command.connect(sent.append)
+    c._hello = {"cameras": []}  # as if connected: the choice is sent to the phone
+    c.cable_check = lambda: True
+    c.mic_check.setChecked(True)
+    assert settings.value("audio/phone_mic", False, type=bool) and sent[-1] == {"cmd": "mic", "on": True}
+    c.set_phone_audio(False)
+    assert "Waiting for the phone" in c.mic_check.toolTip()
+    win.close()
+
+    win2, _ = make_window(settings)  # remembered
+    assert win2.controls.mic_check.isChecked()
+    win2.close()
+
+
 def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
     opener = Opener()
     win, browser = make_window(settings, opener)
@@ -121,8 +148,9 @@ def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
         # fake phone's HELLO: one camera, no capabilities beyond that
         assert c.camera_combo.isEnabled() and c.camera_combo.count() == 1
         assert c.res_combo.isEnabled() and c.codec_combo.isEnabled() and c.mic_check.isEnabled()
-        c.set_phone_audio(False)  # the phone's card 02 Microphone switch is off
-        assert not c.mic_check.isEnabled() and c.mic_check.toolTip()
+        assert not c.mic_check.isChecked()  # the phone mic is off until the user ticks it
+        c.set_phone_audio(False)  # the phone's card 02 Microphone switch is off: ticking asks it to switch on
+        assert c.mic_check.isEnabled() and "tick this" in c.mic_check.toolTip()
         c.set_phone_audio(True)
         assert c.mic_check.isEnabled() and not c.mic_check.toolTip()
         for w in (c.zoom, c.torch_check, c.af_lock_check, c.ae_lock_check, c.exposure, c.wb_combo,
