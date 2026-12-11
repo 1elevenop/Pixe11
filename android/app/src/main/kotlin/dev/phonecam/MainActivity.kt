@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.os.IBinder
 import android.view.SurfaceHolder
 import android.view.View
@@ -119,7 +120,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         sending = loadSending(this)
         renderSending()
         sendCamera.setOnCheckedChangeListener { _, on -> onSending(sending.with(video = on)) }
-        sendMic.setOnCheckedChangeListener { _, on -> onSending(sending.with(audio = on)) }
+        sendMic.setOnCheckedChangeListener { _, on ->
+            if (on && !hasMicPermission()) askForMic() else onSending(sending.with(audio = on))
+        }
 
         usageView = findViewById(R.id.usage)
         findViewById<Button>(R.id.usageHistory).setOnClickListener { showUsageHistory() }
@@ -247,8 +250,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun requestMissingPermissions() {
         val wanted = buildList {
-            add(Manifest.permission.CAMERA)
-            add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.CAMERA)   // the mic is asked for when it is switched on (askForMic)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
@@ -363,8 +365,53 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             .show()
     }
 
+    private fun hasMicPermission() =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * The Microphone switch was turned on without the permission: it stays off while a short sheet says what
+     * the PC needs (VB-CABLE), then Android asks. Granted turns it on (onRequestPermissionsResult).
+     */
+    private fun askForMic() {
+        renderSending()   // back to off until the permission is there
+        AlertDialog.Builder(this)
+            .setTitle("Use this phone as a PC microphone")
+            .setMessage(
+                "Pixe11 sends the phone's microphone to the PC. To use it in Zoom, Teams or Discord, install " +
+                    "VB-CABLE on the PC (vb-audio.com/Cable), then pick \"Pixe11 Microphone\" there.\n\n" +
+                    "Next, Android asks to let Pixe11 record audio."
+            )
+            .setPositiveButton("Continue") { _, _ ->
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC)
+            }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode != REQUEST_MIC) return
+        when {
+            hasMicPermission() -> onSending(sending.with(audio = true))
+            // denied for good ("Don't ask again", or a second No): only the app's settings page can allow it
+            !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) ->
+                AlertDialog.Builder(this)
+                    .setTitle("Microphone is blocked")
+                    .setMessage("Android won't ask again. To send the mic, allow Microphone for Pixe11 in its settings.")
+                    .setPositiveButton("Open settings") { _, _ ->
+                        startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+                        )
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            else -> Toast.makeText(this, "Microphone stays off: no permission to record audio", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private companion object {
         const val PENDING_MS = 4000L
+        const val REQUEST_MIC = 2
     }
 
     /** The dot grid behind everything and the viewfinder brackets over the preview well (as on the PC). */
