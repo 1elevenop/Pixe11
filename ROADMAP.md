@@ -44,6 +44,13 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
    neither in the status bar nor in the shade, so the monochrome `ic_notification` itself was not visible there)
 
 **C. Public release (2026-12-05)**
+0. ❌ **Release 0.4.0 (PC + phone), left half done on 2026-12-12.** `VERSION` is 0.4.0 and both files are built in
+   `pc\release` (`Pixe11-windows.zip` 112 MB, `Pixe11-android.apk` versionCode 400; rebuild with
+   `pc\tools\make_release.ps1` if the folder is gone). Left:
+   1. CI green on PR #26 (`gh pr checks 26`); fix anything red first
+   2. Merge PR #26 into master (`gh pr merge 26 --merge`)
+   3. Publish: `gh release create v0.4.0 pc\release\Pixe11-windows.zip pc\release\Pixe11-android.apk --title "Pixe11 0.4.0"
+      --notes-file docs/release-notes/0.4.0.md --target master` (the notes tell PC users to run `Install cameras.cmd` again)
 10. ✅ MIT `LICENSE`, `THIRD-PARTY-NOTICES.md` and GNU licence texts in `licenses/`, bundled into the packaged PC app
    with every dependency's dist-info. PyAV's FFmpeg links x264/x265 (GPL-2.0+), so the packaged PC folder ships under the GPL
 11. ✅ Prebuilt downloads on GitHub Releases: `Pixe11.exe` folder, both camera DLLs with an installer that needs no
