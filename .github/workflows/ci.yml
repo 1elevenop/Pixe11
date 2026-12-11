@@ -15,9 +15,18 @@ concurrency:
 
 jobs:
   pc:
-    name: PC tests (Windows)
+    # Two jobs side by side: the window tests (test_ui.py, about half the time) and everything else
+    name: PC tests (Windows, ${{ matrix.part }})
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: window
+            tests: tests/test_ui.py
+          - part: rest
+            tests: tests --ignore=tests/test_ui.py
     defaults:
       run:
         working-directory: pc
@@ -35,7 +44,7 @@ jobs:
         # python -m pytest, not the pytest.exe launcher uv makes: that launcher returned 1 after every test
         # had passed (run 48722467849), and fails to start in a folder with a space in its path
         run: |
-          uv run python -m pytest -q
+          uv run python -m pytest -q ${{ matrix.tests }}
           Write-Output "pytest exit code: $LASTEXITCODE"
           exit $LASTEXITCODE
 
