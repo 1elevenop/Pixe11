@@ -825,6 +825,71 @@ def test_look_at_zero_strength_keeps_the_sliders(qapp, settings):
     win.close()
 
 
+def _shown(c, widget) -> bool:
+    return widget.isVisibleTo(c)  # the test windows are never shown, so isVisible() is always False
+
+
+def test_effects_card_simple_view_by_default_advanced_remembered(qapp, settings):
+    from phonecam.effects import SIMPLE_KEYS, SLIDERS_BY_KEY
+
+    win, _ = make_window(settings)
+    c = win.controls
+    form = c._effects_form
+    assert not c.advanced() and not _shown(c, c.advanced_note)
+    for key in SIMPLE_KEYS:
+        assert _shown(c, c.effect_sliders[key])
+        assert form.labelForField(c.effect_sliders[key]).text() == SLIDERS_BY_KEY[key].label
+    assert form.labelForField(c.effect_sliders["exposure"]).text() == "Brightness"
+    for key in ("highlights", "tint", "vibrance", "fx_grain", "fx_clarity", "grade_balance"):
+        assert not _shown(c, c.effect_sliders[key])
+    assert not _shown(c, c.mix_rows["hue"]) and not _shown(c, c.band_buttons["red"])
+    assert not c.effect_sliders["fx_pan_x"].isEnabled()  # nothing to pan at Zoom 0
+    c.effect_sliders["fx_zoom"].slider.setValue(20)
+    assert c.effect_sliders["fx_pan_x"].isEnabled()
+
+    c.advanced_check.click()  # user toggles: remembered
+    assert c.advanced() and _shown(c, c.effect_sliders["fx_grain"]) and _shown(c, c.effect_sliders["tint"])
+    assert not _shown(c, c.mix_rows["hue"]) and not _shown(c, c.effect_sliders["grade_balance"])  # closed sections
+    header, _rows = c._effect_groups["Colour mix"]
+    header.click()
+    assert _shown(c, c.mix_rows["hue"]) and _shown(c, c.band_buttons["red"])
+    assert not _shown(c, c.grade_rows["hue"])
+    assert settings.value("effects/advanced", type=bool)
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.controls.advanced() and _shown(win2.controls, win2.controls.effect_sliders["fx_grain"])
+    win2.controls.advanced_check.click()
+    assert not settings.value("effects/advanced", type=bool)
+    win2.close()
+
+
+def test_effects_advanced_in_use_note_and_reset_all(qapp, settings):
+    win, _ = make_window(settings)
+    c = win.controls
+    c.set_effects(Adjustments(exposure=0.5))  # Simple only: nothing hidden is changed
+    assert not _shown(c, c.advanced_note)
+    c.set_effects(Adjustments(exposure=0.5, mix_red_hue=20))  # e.g. a preset with Advanced values
+    assert _shown(c, c.advanced_note)
+    header, _rows = c._effect_groups["Colour mix"]
+    assert "•" in header.text()  # a closed section says it holds a change
+    c.advanced_show_button.click()
+    assert c.advanced() and not _shown(c, c.advanced_note) and settings.value("effects/advanced", type=bool)
+    c.set_advanced(False)
+    assert _shown(c, c.advanced_note)
+    c.effects_reset_button.click()  # resets every slider, hidden ones too
+    assert c.effects().is_identity and not _shown(c, c.advanced_note) and "•" not in header.text()
+    win.close()
+
+
+def test_effects_advanced_note_follows_restored_settings(qapp, settings):
+    settings.setValue("effects/fx_grain", 30.0)
+    win, _ = make_window(settings)
+    assert win.controls.effects().fx_grain == 30 and not win.controls.advanced()
+    assert _shown(win.controls, win.controls.advanced_note)
+    win.close()
+
+
 def test_phone_battery_shows_in_the_source_card(qapp, settings):
     win, _ = make_window(settings)
     win.show()

@@ -9,7 +9,8 @@ so they always show what is really streaming and the next change starts from it.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
@@ -31,10 +32,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .effects import GRADE_REGIONS, MIX_BANDS, SLIDERS, SLIDERS_BY_KEY, Adjustments
+from .effects import GRADE_REGIONS, MIX_BANDS, SIMPLE_KEYS, SLIDERS, SLIDERS_BY_KEY, Adjustments, advanced_in_use
 from .looks import LOOKS
 from .presets import Preset
-from .theme import mono, set_props
+from .theme import SPACE, mono, set_props
 from .widgets import Card, Segmented
 
 DEBOUNCE_MS = 150
@@ -163,6 +164,7 @@ class ControlPanel(QWidget):
     lut_clear_requested = Signal()
     lut_strength_changed = Signal(int)  # percent 0..100
     effects_changed = Signal(object)  # effects.Adjustments
+    advanced_toggled = Signal(bool)  # the Effects card's Advanced switch, user changes only
     preset_selected = Signal(str)  # a preset name, or "" for None
     preset_save_as = Signal()
     preset_save = Signal()
@@ -398,18 +400,54 @@ class ControlPanel(QWidget):
         self.effect_sliders: dict[str, SliderRow] = {}  # the plain sliders, by Adjustments field
         self.pickers: dict[str, BandPicker] = {}  # sections whose sliders come per band / region
         form = _form(box)  # one form, so every slider lines up
-        sections = list(dict.fromkeys(sl.section for sl in SLIDERS))
+        self._effects_form = form
+        # Simple view (effects.SIMPLE): a few sliders with plain names and a hint under each, always shown
+        for key in SIMPLE_KEYS:
+            sl = SLIDERS_BY_KEY[key]
+            self._add_effect_slider(form, sl)
+            note = set_props(QLabel(sl.hint), role="hint")
+            note.setWordWrap(True)
+            note.setContentsMargins(0, -SPACE["xs"] // 2, 0, 0)  # closer to its own slider than to the next one
+            form.addRow(note)
+        zoom = self.effect_sliders["fx_zoom"]  # Pan moves a zoomed-in picture: nothing to move at Zoom 0
+        zoom.slider.valueChanged.connect(lambda pos: self._gate_pan(pos != 0))
+        # Advanced: every other slider, behind a remembered switch (ui.py keeps it in effects/advanced)
+        self.advanced_check = QCheckBox("Advanced")
+        self.advanced_check.setToolTip("Show every effect: tone, colour mix, colour grading, film and detail")
+        self.advanced_check.toggled.connect(self._on_advanced_toggled)
+        form.addRow(self.advanced_check)
+        self.advanced_note = QWidget()  # shown while Advanced is hidden but one of its sliders is not 0
+        note_row = QHBoxLayout(self.advanced_note)
+        note_row.setContentsMargins(0, 0, 0, 0)
+        note_row.addWidget(set_props(QLabel("Advanced settings in use"), role="hint"), 1)
+        self.advanced_show_button = QPushButton("Show")
+        self.advanced_show_button.clicked.connect(lambda: self.advanced_check.setChecked(True))
+        note_row.addWidget(self.advanced_show_button)
+        form.addRow(self.advanced_note)
+        self._advanced_note_row = form.rowCount() - 1
+        first_advanced = form.rowCount()
+        self._effect_groups: dict[str, tuple[QPushButton, range]] = {}  # sections with a header that opens them
+        self._open_groups: set[str] = set()  # closed at first
+        sections = list(dict.fromkeys(sl.section for sl in SLIDERS if sl.level != "simple"))
         for section in sections:
-            form.addRow(set_props(QLabel(section), role="section"))
-            banded = [sl for sl in SLIDERS if sl.section == section and sl.band]
-            if banded:
+            sliders = [sl for sl in SLIDERS if sl.section == section and sl.level != "simple"]
+            banded = [sl for sl in sliders if sl.band]
+            if banded:  # colour mix, colour grading: many sliders, so a header opens them
+                header = set_props(QPushButton(), role="tab")
+                header.setCursor(Qt.CursorShape.PointingHandCursor)
+                header.clicked.connect(lambda _checked=False, s=section: self._toggle_group(s))
+                form.addRow(header)
+                start = form.rowCount()
                 self.pickers[section] = BandPicker(self, banded, form)
-            for sl in SLIDERS:
-                if sl.section == section and not sl.band:
-                    row = self._effect_row()
-                    row.slider.setProperty("effect", sl.key)
-                    self.effect_sliders[sl.key] = row
-                    form.addRow(sl.label, row)
+            else:
+                form.addRow(set_props(QLabel(section), role="section"))
+            for sl in sliders:
+                if not sl.band:
+                    self._add_effect_slider(form, sl)
+            if banded:
+                self._effect_groups[section] = (header, range(start, form.rowCount()))
+        self._advanced_rows = range(first_advanced, form.rowCount())
+        self.effects_changed.connect(lambda _adj: self._refresh_advanced())
         mix = self.pickers["Colour mix"]
         self.mix_rows, self.band_buttons, self.select_band = mix.rows, mix.buttons, mix.select
         grading = self.pickers["Colour grading"]
@@ -418,7 +456,82 @@ class ControlPanel(QWidget):
         self.effects_reset_button.clicked.connect(self._reset_effects)
         box.add(self.effects_reset_button)
         self.set_effects(Adjustments())
+        self._gate_pan(False)
+        self._show_effect_rows()
         return box
+
+    def _add_effect_slider(self, form: QFormLayout, sl) -> None:
+        row = self._effect_row()
+        row.slider.setProperty("effect", sl.key)
+        if sl.hint:
+            row.setToolTip(sl.hint)
+        self.effect_sliders[sl.key] = row
+        form.addRow(sl.label, row)
+
+    def _gate_pan(self, on: bool) -> None:
+        for key in ("fx_pan_x", "fx_pan_y"):
+            row = self.effect_sliders[key]
+            row.setEnabled(on)
+            self._effects_form.labelForField(row).setEnabled(on)
+
+    def advanced(self) -> bool:
+        return self.advanced_check.isChecked()
+
+    def set_advanced(self, on: bool) -> None:
+        """Show or hide the Advanced effects without emitting advanced_toggled."""
+        self.advanced_check.blockSignals(True)
+        self.advanced_check.setChecked(bool(on))
+        self.advanced_check.blockSignals(False)
+        self._show_effect_rows()
+
+    def _on_advanced_toggled(self, on: bool) -> None:
+        self._show_effect_rows()
+        self.advanced_toggled.emit(on)
+
+    def _toggle_group(self, section: str) -> None:
+        self._open_groups ^= {section}
+        self._show_effect_rows()
+
+    def _show_effect_rows(self, everything: bool = False) -> None:
+        """Hide what the switch and the closed sections hide (`everything`: show every row, to measure)."""
+        form, on = self._effects_form, everything or self.advanced_check.isChecked()
+        for i in self._advanced_rows:
+            form.setRowVisible(i, on)
+        for section, (_header, rows) in self._effect_groups.items():
+            if on and not everything and section not in self._open_groups:
+                for i in rows:
+                    form.setRowVisible(i, False)
+        self._refresh_advanced()
+
+    def _refresh_advanced(self) -> None:
+        """The "Advanced settings in use" line and the headers of closed sections that hold a change."""
+        adj = self.effects()
+        hidden = not self.advanced_check.isChecked()
+        self._effects_form.setRowVisible(self._advanced_note_row, hidden and advanced_in_use(adj))
+        for section, (header, _rows) in self._effect_groups.items():
+            is_open = section in self._open_groups
+            keys = [sl.key for sl in SLIDERS if sl.section == section]
+            used = not is_open and any(getattr(adj, k) for k in keys)
+            header.setText(f"{section}{' •' if used else ''}  {'−' if is_open else '+'}")
+            header.setToolTip("Hide" if is_open else "Show")
+
+    @contextmanager
+    def all_effect_rows_shown(self) -> Iterator[None]:
+        """Every Effects row shown for the duration, so the panel can be measured as wide as Advanced
+        needs (turning it on later then clips nothing); the labels keep that width afterwards."""
+        self._show_effect_rows(everything=True)
+        form = self._effects_form
+        labels = [form.itemAt(i, QFormLayout.ItemRole.LabelRole) for i in range(form.rowCount())]
+        labels = [item.widget() for item in labels if item is not None and item.widget() is not None]
+        for label in labels:
+            label.setMinimumWidth(0)
+        width = max(label.sizeHint().width() for label in labels)
+        for label in labels:
+            label.setMinimumWidth(width)  # the label column doesn't move when Advanced opens
+        try:
+            yield
+        finally:
+            self._show_effect_rows()
 
     def _build_preset_row(self) -> QWidget:
         """Preset: [list], and under it Save as / Save / more (one row was wider than the panel)."""
@@ -541,6 +654,7 @@ class ControlPanel(QWidget):
             self._configure_effect(row, SLIDERS_BY_KEY[key], getattr(adj, key))
         for picker in self.pickers.values():
             picker.load(adj)
+        self._refresh_advanced()
 
     def _reset_effects(self) -> None:
         self.set_effects(Adjustments())

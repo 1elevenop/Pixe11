@@ -30,6 +30,8 @@ class Slider:
     suffix: str = ""  # e.g. "°" for an angle (shown without a sign)
     spatial: bool = False  # works on pixels by position (grain, glow, zoom, ...), not baked into the colour table
     zero_label: str = ""  # shown instead of 0 (e.g. "Auto")
+    level: str = "advanced"  # "simple" = shown in the Effects card's short view (set from SIMPLE below)
+    hint: str = ""  # one plain line shown under a Simple slider
 
     def fmt(self, value: float) -> str:
         if not value and self.zero_label:
@@ -90,8 +92,30 @@ SLIDERS += [Slider(key, label, lo, hi, 1, section, spatial=True) for key, label,
     ('fx_pan_y', 'Pan Y', -100, 100, 'Frame'),
 ]]
 SLIDERS = [replace(sl, zero_label="Auto") if sl.key == "fx_grain_size" else sl for sl in SLIDERS]
+# The Effects card's Simple view: these sliders, in this order, with a plain name and a one-line hint.
+# Every other slider is "advanced" (behind the card's Advanced switch): a new effect stays Advanced
+# until it gets a line here. Only the shown label changes; keys, settings and presets stay the same.
+SIMPLE = {
+    "exposure": ("Brightness", "Makes the picture lighter or darker"),
+    "contrast": ("Contrast", "More or less punch between light and dark"),
+    "temperature": ("Warmth", "Makes the picture warmer or cooler"),
+    "saturation": ("Colour", "Stronger colours, or fade to black and white"),
+    "fx_sharpen": ("Sharpen", "Crisper edges and fine detail"),
+    "fx_vignette": ("Vignette", "Darker corners, or lighter ones"),
+    "fx_zoom": ("Zoom", "Crops in toward the middle"),
+    "fx_pan_x": ("Pan X", "Moves a zoomed-in picture left or right"),
+    "fx_pan_y": ("Pan Y", "Moves a zoomed-in picture up or down"),
+}
+SLIDERS = [replace(sl, level="simple", label=SIMPLE[sl.key][0], hint=SIMPLE[sl.key][1]) if sl.key in SIMPLE else sl
+           for sl in SLIDERS]
+SIMPLE_KEYS = tuple(SIMPLE)
 SLIDERS_BY_KEY = {s.key: s for s in SLIDERS}
 SPATIAL_KEYS = frozenset(s.key for s in SLIDERS if s.spatial)
+
+
+def advanced_in_use(adj: "Adjustments") -> bool:
+    """True when a slider outside the Simple view is not 0 (the card says so while Advanced is hidden)."""
+    return any(getattr(adj, sl.key) for sl in SLIDERS if sl.level != "simple")
 
 
 @dataclass(frozen=True)
