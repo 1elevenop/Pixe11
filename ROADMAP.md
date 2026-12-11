@@ -89,7 +89,7 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 27. ✅ Fisheye lens effect (§7 D, 2026-12-12)
 28. ❌ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A)
 29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
-   VB-CABLE how-to; saves battery (§8 B; built 2026-12-12, left: a check on the phone and the battery measurement)
+   VB-CABLE how-to; saves battery (§8 B; built 2026-12-12 and checked on the Redmi; left: the battery measurement)
 30. ❌ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C)
 
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
@@ -593,6 +593,11 @@ and only asks for what the user wants.
   the download link and "Rename the mic" (`rename_mic.ps1`), and the switch stays off until it is found
 - ✅ PC -> phone: turning the PC switch on while the phone's mic is off asks the phone to turn it on (`mic{on}`);
   the phone shows the permission flow if it has none yet; both sides show the same state (STATUS `audio`)
+- ✅ Checked on the Redmi (2026-12-12, release build over 0.3.0): an updated install keeps the mic on; switching it on
+  without the permission shows the VB-CABLE sheet, then Android's prompt; "While using the app" turns it on, a final
+  "Don't allow" shows "Microphone is blocked" -> Open settings (App info); the PC's `mic{on}` with the phone's mic off
+  turned it on (STATUS `audio` false -> on, ~100 audio packets/s), and without the permission showed the sheet and
+  kept `audio:false`. The new-install default (off) is covered by `SendingTest` only: checking it needs an uninstall
 - ❌ Measure the battery saving on the S25 Ultra and the Redmi: 30 min of 1080p30 with and without the mic
 - ✅ Protocol stays compatible: an older PC or phone that expects audio just gets none (STATUS `audio:false`,
   already handled); `protocol.md` documents the default
