@@ -99,6 +99,15 @@ SLIDERS += [Slider("heat", "Heat", 0, 1, 1, heat.SECTION),
             Slider("heat_centre", "Centre", -100, 100, 1, heat.SECTION),
             Slider("heat_width", "Width", -100, 100, 1, heat.SECTION),
             Slider("heat_blend", "Blend", 0, 100, 1, heat.SECTION)]
+# ASCII (ascii_fx.py): the picture as text characters, a per-frame pass after the look's effects. A
+# switch with its settings in the Simple view (ascii_panel.py); the lists and colours are stored like
+# sliders (indices, packed 0xRRGGBB), the custom characters separately (effects/ascii_text).
+SLIDERS += [Slider(key, label, lo, hi, 1 if key != "ascii_size" else 2, "ASCII", spatial=True, level="simple")
+            for key, label, lo, hi in [
+                ("ascii", "ASCII", 0, 1), ("ascii_size", "Size", -4, 24), ("ascii_chars", "Characters", 0, 3),
+                ("ascii_colour", "Colour", 0, 3), ("ascii_fg", "Text colour", 0, 0xFFFFFF),
+                ("ascii_background", "Background", 0, 2), ("ascii_bg", "Background colour", 0, 0xFFFFFF),
+                ("ascii_invert", "Invert", 0, 1), ("ascii_contrast", "Contrast boost", 0, 100)]]
 # The Effects card's Simple view: these sliders, in this order, with a plain name and a one-line hint.
 # Every other slider is "advanced" (behind the card's Advanced switch): a new effect stays Advanced
 # until it gets a line here. Only the shown label changes; keys, settings and presets stay the same.
@@ -192,6 +201,15 @@ class Adjustments:
     heat_centre: float = 0.0
     heat_width: float = 0.0
     heat_blend: float = 0.0
+    ascii: float = 0.0
+    ascii_size: float = 0.0
+    ascii_chars: float = 0.0
+    ascii_colour: float = 0.0
+    ascii_fg: float = 0.0
+    ascii_background: float = 0.0
+    ascii_bg: float = 0.0
+    ascii_invert: float = 0.0
+    ascii_contrast: float = 0.0
 
     @property
     def is_identity(self) -> bool:
