@@ -475,6 +475,20 @@ QPushButton:hover {{ background: {c["raised_hover"]}; border-color: {c["border_s
 QPushButton:pressed {{ background: {c["raised_selected"]}; }}
 QPushButton:focus {{ border-color: {c["accent"]}; }}
 QPushButton:disabled {{ color: {c["text_3"]}; background: transparent; border-color: {c["border"]}; }}
+QToolButton {{
+    color: {c["text"]};
+    background: {c["raised"]};
+    border: 1px solid {c["border"]};
+    border-radius: {r["control"]}px;
+    padding: {s["s"]}px {s["l"]}px;
+    min-height: 20px;
+    font-weight: 500;
+}}
+QToolButton:hover {{ background: {c["raised_hover"]}; border-color: {c["border_strong"]}; }}
+QToolButton:pressed {{ background: {c["raised_selected"]}; }}
+QToolButton:focus {{ border-color: {c["accent"]}; }}
+QToolButton:disabled {{ color: {c["text_3"]}; background: transparent; border-color: {c["border"]}; }}
+QToolButton::menu-indicator {{ image: none; width: 0; }}
 QPushButton[role="primary"] {{
     background: {c["accent"]};
     color: {c["on_accent"]};
