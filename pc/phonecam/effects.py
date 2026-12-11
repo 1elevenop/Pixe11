@@ -13,7 +13,7 @@ from dataclasses import dataclass, fields, replace
 
 import numpy as np
 
-from . import heat, looks
+from . import depth, heat, looks
 from .lut import Nv12Lut, NV12Tables
 
 
@@ -113,6 +113,13 @@ SLIDERS += [Slider(key, label, lo, hi, 1 if key != "ascii_size" else 2, "ASCII",
                 ("ascii_colour", "Colour", 0, 3), ("ascii_fg", "Text colour", 0, 0xFFFFFF),
                 ("ascii_background", "Background", 0, 2), ("ascii_bg", "Background colour", 0, 0xFFFFFF),
                 ("ascii_invert", "Invert", 0, 1), ("ascii_contrast", "Contrast boost", 0, 100)]]
+# Depth (depth.py): an AI depth map shown as colours or fog, after the look's effects. On/off, the mode, the
+# palette and the fog colour are a switch and lists in the card; stored like sliders. Never in the colour table.
+SLIDERS += [Slider(key, label, lo, hi, 1, depth.SECTION, spatial=True) for key, label, lo, hi in [
+    ("depth", "Depth", 0, 1), ("depth_mode", "Mode", 0, len(depth.MODES) - 1),
+    ("depth_palette", "Palette", 0, len(depth.PALETTES) - 1), ("depth_blend", "Blend", 0, 100),
+    ("depth_fog", "Fog", -100, 100), ("depth_distance", "Distance", -100, 100),
+    ("depth_fog_colour", "Fog colour", 0, len(depth.FOG_COLOURS) - 1)]]
 # The Effects card's Simple view: these sliders, in this order, with a plain name and a one-line hint.
 # Every other slider is "advanced" (behind the card's Advanced switch): a new effect stays Advanced
 # until it gets a line here. Only the shown label changes; keys, settings and presets stay the same.
@@ -217,6 +224,13 @@ class Adjustments:
     ascii_bg: float = 0.0
     ascii_invert: float = 0.0
     ascii_contrast: float = 0.0
+    depth: float = 0.0
+    depth_mode: float = 0.0
+    depth_palette: float = 0.0
+    depth_blend: float = 0.0
+    depth_fog: float = 0.0
+    depth_distance: float = 0.0
+    depth_fog_colour: float = 0.0
 
     @property
     def is_identity(self) -> bool:

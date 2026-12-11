@@ -66,7 +66,7 @@ from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
-from . import appdata, audio, gpu, updates
+from . import appdata, audio, depth, gpu, updates
 from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
@@ -145,6 +145,9 @@ class _Bridge(QObject):
     update_checked = Signal(object, str, bool)  # (updates.Release or None, error text, asked by the user?)
     photo_saved = Signal(str, str)  # (path, error text)
     recording_done = Signal(object)  # capture.RecordingResult or None
+    depth_progress = Signal(int, int)  # the depth model download: (bytes so far, total)
+    depth_downloaded = Signal(object, str)  # (the download's cancel event, error text: "" = done)
+    depth_error = Signal(str)  # the depth model stopped (from the estimator thread)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -339,6 +342,16 @@ class MainWindow(QMainWindow):
         self._bridge.phones.connect(self._on_phones)
         self._bridge.colour_ready.connect(self._on_colour_ready)
         self._bridge.film_ready.connect(self._on_film_ready)
+        self._bridge.depth_progress.connect(self._on_depth_progress)
+        self._bridge.depth_downloaded.connect(self._on_depth_downloaded)
+        self._bridge.depth_error.connect(self._on_depth_error)
+        self._depth_est = None  # the running depth.DepthEstimator while Depth is on
+        self._depth_cancel: threading.Event | None = None  # set to stop the running model download
+        self._depth_can_ask = False  # at start-up a missing model turns Depth off without asking
+        self._depth_was_on = False  # Depth was on at the last _update_depth: only a switch-on asks
+        self._depth_closed = False  # the window has closed: nothing starts again
+        self._depth_estimator = depth.DepthEstimator  # what runs the model (tests use a fake)
+        self._depth_download = depth.download_model
         self._pipeline.on_preview = self._bridge.post_preview
         self._pipeline.on_stats = self._bridge.stats.emit
         self._pipeline.on_message = self._bridge.message.emit
@@ -451,6 +464,7 @@ class MainWindow(QMainWindow):
         self._update_colour()  # one bake for the restored LUT, look and effects together
         self._update_film()
         self._update_ascii()
+        self._depth_can_ask = True  # from now on only the user turns Depth on
         self._refresh_path()
 
         self._browser = browser_factory(self._bridge.phones.emit)
@@ -1165,6 +1179,8 @@ class MainWindow(QMainWindow):
                   + ("GPU" if s.get("gpu") else "GPU ready" if not s and self.gpu_check.isChecked() else "CPU")]
         if self._cube_name:
             engine.append(f"lut {self._cube_name}")
+        if s.get("depth"):
+            engine.append(f"Depth: {s['depth']}")
         path.set_node(1, look.name if look else "No look", engine, "live" if flowing else "idle")
         path.set_link(1, "nv12")
 
@@ -1213,6 +1229,9 @@ class MainWindow(QMainWindow):
             self.preview.clear()  # mic only: no stale last frame
             self._update_capture()
         self.vcam_label.setText(f"Virtual camera: {s.get('vcam', '--')}")
+        if self._depth_est is not None:
+            self.controls.depth_section.set_status(f"Depth: {s['depth']}" if "depth" in s else
+                                                   "Starting the depth model..." if not self._depth_est.ready else "")
         self.audio_label.setText(f"Mic: {s.get('audio', '--')}")
         self._update_usage(bool(s.get("camera_active")), bool(s.get("mic_active")))
         self._stats = s
@@ -1316,6 +1335,7 @@ class MainWindow(QMainWindow):
         z = (adj.fx_zoom, adj.fx_pan_x, adj.fx_pan_y)
         self._pipeline.set_zoom(*z)  # instant: no preparation needed
         self._pipeline.set_lens(adj.fx_lens, int(adj.fx_lens_mode))  # its map is built off the video thread
+        self._update_depth(adj)
         look = LOOKS_BY_KEY.get(self.controls.look_key())
         strength = self.controls.look_strength_pct() / 100
         target = (look.key if look else None, strength, adj)
@@ -1342,6 +1362,99 @@ class MainWindow(QMainWindow):
                 pass
 
         threading.Thread(target=work, name="eyex1-film", daemon=True).start()
+
+    # -- depth (depth.py: an AI depth map as colours or fog) ------------------------------------------
+
+    def _update_depth(self, adj: Adjustments) -> None:
+        """Depth on: the model's estimator running and the effect's tables in the pipeline. A missing model
+        is downloaded only after the user says yes, when they switch Depth on; at start-up, or when anything
+        else gets here (a look change, a finished effects build), Depth just goes off."""
+        switched_on, self._depth_was_on = bool(adj.depth) and not self._depth_was_on, bool(adj.depth)
+        if not adj.depth or self._depth_closed:
+            self._stop_depth()
+            return
+        if not depth.model_ready():
+            self._pipeline.set_depth(None, None)
+            if self._depth_cancel is not None:  # downloading: Depth starts when it is done
+                return
+            question = (f"Depth needs a one-time 50 MB download ({depth.MODEL_NAME}, {depth.MODEL_LICENCE}).\n\n"
+                        "It is saved on this PC and runs here; no video leaves the PC. Download it now?")
+            if self._depth_can_ask and switched_on and self._ask_yes("Depth", question):
+                self._start_depth_download()
+            else:
+                self._depth_off()
+            return
+        est = self._depth_est
+        if est is None:
+            est = self._depth_est = self._depth_estimator()
+            est.on_error = self._bridge.depth_error.emit
+            est.start()
+            self.controls.depth_section.set_status("Starting the depth model...")
+        accent = QColor(theme.COLORS["accent"])
+        self._pipeline.set_depth(est, depth.effect_tables(adj, (accent.redF(), accent.greenF(), accent.blueF())))
+
+    def _stop_depth(self) -> None:
+        self._pipeline.set_depth(None, None)
+        cancel, self._depth_cancel = self._depth_cancel, None
+        if cancel is not None:
+            cancel.set()
+        est, self._depth_est = self._depth_est, None
+        if est is not None:
+            est.stop(timeout=1.0)
+        self.controls.depth_section.set_status("")
+
+    def _depth_off(self) -> None:
+        """Turn the Depth switch off (saved, as if the user had), keeping its other settings."""
+        adj = self.controls.effects().with_value("depth", 0.0)
+        self.controls.set_effects(adj)
+        self.apply_effects(adj)
+
+    def _start_depth_download(self) -> None:
+        cancel = self._depth_cancel = threading.Event()
+        self.controls.depth_section.set_status("Downloading the depth model...")
+        step = [-1]
+
+        def progress(done: int, total: int) -> None:
+            if done >> 20 != step[0]:  # about once a megabyte
+                step[0] = done >> 20
+                self._bridge.depth_progress.emit(done, total)
+
+        def work() -> None:
+            error = ""
+            try:
+                self._depth_download(progress=progress, cancel=cancel)
+            except depth.DownloadCancelled:
+                error = "cancelled"
+            except Exception as e:
+                error = str(e) or type(e).__name__
+            try:
+                self._bridge.depth_downloaded.emit(cancel, error)
+            except RuntimeError:  # the window closed meanwhile
+                pass
+
+        threading.Thread(target=work, name="eyex1-depth-download", daemon=True).start()
+
+    def _on_depth_progress(self, done: int, total: int) -> None:
+        if self._depth_cancel is not None:
+            self.controls.depth_section.set_status(
+                f"Downloading the depth model: {done / 1e6:.0f} of {total / 1e6:.0f} MB")
+
+    def _on_depth_downloaded(self, cancel, error: str) -> None:
+        if cancel is not self._depth_cancel:
+            return  # switched off (cancelled) meanwhile
+        self._depth_cancel = None
+        self.controls.depth_section.set_status("")
+        if error:
+            QMessageBox.warning(self, "Depth", f"The depth model could not be downloaded: {error}")
+            self._depth_off()
+            return
+        self._update_depth(self.controls.effects())
+
+    def _on_depth_error(self, text: str) -> None:
+        if self._depth_est is None:
+            return  # already off
+        self._on_message(text)
+        self._depth_off()
 
     def _on_film_ready(self, request: int, proc) -> None:
         self._film_busy = False
@@ -1704,6 +1817,8 @@ class MainWindow(QMainWindow):
         if self._tray is not None:
             self._tray.hide()
         self._browser.stop()
+        self._depth_closed = True
+        self._stop_depth()
         if self._recorder.recording:  # finish the file before the app ends
             self._pipeline.set_recorder(None)
             self._recorder.stop()

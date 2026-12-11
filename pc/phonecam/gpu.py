@@ -225,6 +225,37 @@ void main() {
 """
 GL_RGB, GL_RGB32F = 0x1907, 0x8815
 
+# Depth (depth.py), its own pass after the whole chain: each sample's depth code is the small map sampled
+# bilinearly at the sample's centre; the tables give a colour (Y, U, V) and a weight a (0..256) per code,
+# blended as depth.apply: (v * (256 - a) + colour * a + 128) >> 8.
+_DEPTH_COMMON = """#version 330 core
+uniform sampler2D srcTex, depthTex, depthTab;
+uniform ivec2 size;
+out vec4 o;
+float px(float v) { return floor(v * 255.0 + 0.5); }
+vec4 tabAt(ivec2 p) {
+    int d = int(px(texture(depthTex, (vec2(p) + 0.5) / vec2(size)).r));
+    return texelFetch(depthTab, ivec2(d, 0), 0);
+}
+float mixed(float v, float c, float a) { return floor((v * (256.0 - a) + c * a + 128.0) / 256.0); }
+"""
+_DEPTH_LUMA = _DEPTH_COMMON + """
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec4 t = tabAt(p);
+    o = vec4(mixed(px(texelFetch(srcTex, p, 0).r), t.r, t.a) / 255.0, 0.0, 0.0, 1.0);
+}
+"""
+_DEPTH_CHROMA = _DEPTH_COMMON + """
+void main() {
+    ivec2 q = ivec2(gl_FragCoord.xy);
+    vec4 t = tabAt(q);
+    vec2 c = texelFetch(srcTex, q, 0).rg;
+    o = vec4(mixed(px(c.x), t.g, t.a) / 255.0, mixed(px(c.y), t.b, t.a) / 255.0, 0.0, 1.0);
+}
+"""
+GL_RGBA, GL_RGBA32F = 0x1908, 0x8814
+
 _surface = None
 _GL = None  # PySide6.QtOpenGL, imported by prepare() so a build without it fails there, quietly
 
@@ -573,6 +604,49 @@ class GpuEffects:
         self._draw(prog, "out_uv", cw, ch, GL_RG, out[h:])
         prog.release()
 
+    def depth(self, frame: np.ndarray, w: int, h: int, dmap: np.ndarray, tables) -> np.ndarray:
+        """The depth effect (depth.apply) on an NV12 frame with the u8 map `dmap` and depth.DepthTables
+        `tables`: one upload, two passes, one readback. Returns a new buffer."""
+        if w % 2 or h % 2 or frame.shape != (h * 3 // 2, w) or frame.dtype != np.uint8:
+            raise ValueError(f"expected a uint8 NV12 buffer of shape {(h * 3 // 2, w)}, got {frame.shape}")
+        if not self._ctx.makeCurrent(_surface):
+            raise GpuError("could not make the OpenGL context current")
+        progs = self.__dict__.setdefault("_depth_progs", {})
+        if not progs:  # compiled on first use
+            for name, src in (("luma", _DEPTH_LUMA), ("chroma", _DEPTH_CHROMA)):
+                prog = _GL.QOpenGLShaderProgram()
+                if not (prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Vertex, _VERTEX)
+                        and prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Fragment, src)
+                        and prog.link()):
+                    raise GpuError(f"shader depth_{name}: {prog.log()}")
+                progs[name] = prog
+        frame = np.ascontiguousarray(frame)
+        self._texture("y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, frame[:h], linear=True)
+        self._texture("uv", w // 2, h // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, frame[h:])
+        seen = self.__dict__.get("_depth_seen", (None, None))  # (map, tables) now in the textures (`is`)
+        if dmap is not seen[0]:
+            mh, mw = dmap.shape
+            self._texture("depth", mw, mh, GL_R8, GL_RED, GL_UNSIGNED_BYTE, np.ascontiguousarray(dmap, np.uint8),
+                          linear=True)
+        if tables is not seen[1]:
+            self._texture("depthTab", 256, 1, GL_RGBA32F, GL_RGBA, GL_FLOAT, tables.texture())
+        self._depth_seen = (dmap, tables)
+        self._texture("out_y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None)
+        self._texture("out_uv", w // 2, h // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
+        out = np.empty((h * 3 // 2, w), np.uint8)
+        for name, src, target, tw, th, fmt, dst in (("luma", "y", "out_y", w, h, GL_RED, out[:h]),
+                                                    ("chroma", "uv", "out_uv", w // 2, h // 2, GL_RG, out[h:])):
+            prog = progs[name]
+            prog.bind()
+            self._bind(prog, 0, "srcTex", src)
+            self._bind(prog, 1, "depthTex", "depth")
+            self._bind(prog, 2, "depthTab", "depthTab")
+            self.f.glUniform2i(prog.uniformLocation("size"), tw, th)
+            self._draw(prog, target, tw, th, fmt, dst)
+            prog.release()
+        self._check("depth")
+        return out
+
     def close(self) -> None:
         """Free the GL objects with the context current, then release it (from the owning thread)."""
         try:
@@ -584,6 +658,7 @@ class GpuEffects:
                 self._tex.clear()
                 self._vao.destroy()
                 self._programs.clear()
+                self.__dict__.pop("_depth_progs", None)
                 self._ctx.doneCurrent()
         except Exception:
             log.debug("GPU close", exc_info=True)

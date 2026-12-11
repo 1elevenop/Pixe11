@@ -1472,3 +1472,147 @@ def test_ascii_style_presets_and_user_presets_keep_the_characters(qapp, settings
     _choose(c, "Bits")
     assert c.ascii_section.text() == "01" and win._pipeline._ascii.p.chars == "01"
     win.close()
+
+
+def _fake_depth(monkeypatch):
+    """A fake depth model for the window: the estimator runs a stand-in backend, never ONNX Runtime."""
+    from phonecam import depth
+    from test_depth import FakeBackend
+
+    made = []
+    real = depth.DepthEstimator
+
+    def estimator():
+        made.append(real(FakeBackend))
+        return made[-1]
+
+    monkeypatch.setattr(depth, "DepthEstimator", estimator)
+    return made
+
+
+def _put_model():
+    from phonecam import depth
+
+    depth.models_dir().mkdir(parents=True, exist_ok=True)
+    with open(depth.model_path(), "wb") as f:
+        f.truncate(depth.MODEL_BYTES)  # the right size is what model_ready checks
+
+
+def test_effects_depth_asks_before_downloading_and_goes_back_off(qapp, settings, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    made = _fake_depth(monkeypatch)
+    win, _ = make_window(settings)
+    c = win.controls
+    ds = c.depth_section
+    c.advanced_check.setChecked(True)
+    assert not ds.check.isChecked() and not ds.settings_visible()
+    asked = []
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: asked.append(a) or False)
+    ds.check.setChecked(True)  # no model on this "PC": ask first; No = nothing downloaded, the switch off
+    assert len(asked) == 1 and "50 MB" in asked[0][1] and "Apache-2.0" in asked[0][1]
+    assert not ds.check.isChecked() and not c.effects().depth and win._depth_cancel is None and not made
+    assert settings.value("effects/depth", type=float) == 0
+    # Yes, but the download fails: a message, and the switch goes back off
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a))
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: True)
+    ds.check.setChecked(True)
+    assert _wait(qapp, lambda: warned)
+    assert "could not be downloaded" in warned[0][2] and not ds.check.isChecked() and not made
+    win.close()
+
+
+def test_effects_depth_downloads_then_runs_and_switches_modes(qapp, settings, monkeypatch):
+    from phonecam import depth
+    from phonecam.effects import Adjustments
+
+    made = _fake_depth(monkeypatch)
+    win, _ = make_window(settings)
+    c = win.controls
+    ds = c.depth_section
+    c.advanced_check.setChecked(True)
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: True)
+    gate = threading.Event()
+    calls = []
+
+    def download(progress=None, cancel=None):
+        calls.append(cancel)
+        progress(12_000_000, depth.MODEL_BYTES)
+        gate.wait(5)
+        _put_model()
+
+    win._depth_download = download
+    ds.check.setChecked(True)
+    assert _wait(qapp, lambda: "12 of 50 MB" in ds.status.text())
+    assert ds.check.isChecked() and win._pipeline._depth == (None, None)  # nothing runs until it's there
+    gate.set()
+    assert _wait(qapp, lambda: made and win._pipeline._depth[0] is made[0])
+    assert ds.settings_visible() and ds.palette.isVisibleTo(c) and not ds.fog_colour.isVisibleTo(c)
+    est, tables = win._pipeline._depth
+    assert (tables.alpha == 256).all()
+    ds.mode.setCurrentIndex(1)  # Depth fog: its own settings
+    assert _wait(qapp, lambda: win._pipeline._depth[1] is not tables)
+    assert ds.fog_colour.isVisibleTo(c) and not ds.palette.isVisibleTo(c)
+    assert c.effect_sliders["depth_fog"].isVisibleTo(c) and not c.effect_sliders["depth_blend"].isVisibleTo(c)
+    assert win._pipeline._depth[1].alpha[255] == 0 and win._pipeline._depth[0] is est  # the same model
+    win._on_stats({"fps": 30.0, "depth": "CPU"})  # not connected: the stats are ignored
+    assert settings.value("effects/depth_mode", type=float) == 1
+    ds.check.setChecked(False)
+    assert win._pipeline._depth == (None, None) and win._depth_est is None and not est.running
+    assert c.effects() == Adjustments(depth_mode=1)
+    win.close()
+
+    win2, _ = make_window(settings)  # model there, Depth was off: stays off
+    assert not win2.controls.depth_section.check.isChecked() and win2._depth_est is None
+    win2.controls.advanced_check.setChecked(True)
+    win2.controls.depth_section.check.setChecked(True)  # on again: no question, the model is there
+    assert win2._pipeline._depth[0] is made[-1] and len(made) == 2
+    win2.close()
+    assert made[-1]._thread is None  # closing the window stops the model
+
+
+def test_effects_depth_off_while_downloading_cancels(qapp, settings, monkeypatch):
+    made = _fake_depth(monkeypatch)
+    win, _ = make_window(settings)
+    ds = win.controls.depth_section
+    win.controls.advanced_check.setChecked(True)
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: True)
+    cancels = []
+
+    def download(progress=None, cancel=None):
+        cancels.append(cancel)
+        cancel.wait(5)
+        from phonecam import depth
+        raise depth.DownloadCancelled("cancelled")
+
+    win._depth_download = download
+    ds.check.setChecked(True)
+    assert _wait(qapp, lambda: cancels)
+    ds.check.setChecked(False)
+    assert cancels[0].is_set() and win._depth_cancel is None
+    qapp.processEvents()
+    assert not made and not ds.check.isChecked() and ds.status.text() == ""
+    win.close()
+
+
+def test_effects_depth_saved_on_without_the_model_starts_off_without_asking(qapp, settings, monkeypatch):
+    from phonecam.effects import Adjustments
+
+    made = _fake_depth(monkeypatch)
+    settings.setValue("effects/depth", 1.0)
+    settings.setValue("effects/depth_mode", 1.0)
+    asked = []
+    from phonecam.ui import MainWindow
+
+    monkeypatch.setattr(MainWindow, "_ask_yes", lambda *a: asked.append(a) or True)
+    win, _ = make_window(settings)
+    assert not asked and not made and win.controls.effects() == Adjustments(depth_mode=1)
+    assert settings.value("effects/depth", type=float) == 0
+    win.close()
+    _put_model()  # with the model, a saved Depth starts again
+    settings.setValue("effects/depth", 1.0)
+    win2, _ = make_window(settings)
+    assert made and win2._pipeline._depth[0] is made[0] and not asked
+    assert _wait(qapp, lambda: made[0].ready)
+    win2.close()
