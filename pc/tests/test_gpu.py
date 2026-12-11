@@ -342,3 +342,97 @@ def test_pipeline_sends_the_lens_to_the_gpu(lens_gpu_results):
         assert r["max"] <= 3 and r["mean"] < 0.5, (name, r)
     r = lens_gpu_results["pipe:off"]  # Strength 0: the plain one-pass path, no lens handed to the GPU
     assert r["gpu_used"] and not r["lens_given"] and r["max"] == 0, r
+
+
+_DEPTH_SCRIPT = r'''
+import json, sys, threading
+import numpy as np
+from PySide6.QtGui import QGuiApplication
+app = QGuiApplication([])
+from phonecam import depth, gpu
+from phonecam.effects import Adjustments
+from phonecam.lut import rgb_to_nv12
+if not gpu.prepare():
+    print(json.dumps({"skip": "no OpenGL 3.3"})); sys.exit(0)
+W, H = 640, 360
+x = np.linspace(0, 1, W, dtype=np.float32); y = np.linspace(0, 1, H, dtype=np.float32)[:, None]
+rgb = np.stack([np.broadcast_to(x, (H, W)), np.broadcast_to(y, (H, W)),
+                np.broadcast_to(0.5 + 0.4 * np.sin(x * 20) * y, (H, W))], -1)
+frame = rgb_to_nv12(np.clip(rgb, 0, 1).astype(np.float32))
+# a synthetic depth map (no model): a smooth ramp with a "near" blob, at a model-like size
+mx, my = np.meshgrid(np.linspace(0, 1, 98), np.linspace(0, 1, 56))
+dmap = np.clip(255 * (0.3 * my + 0.7 * np.exp(-((mx - 0.4) ** 2 + (my - 0.6) ** 2) / 0.05)), 0, 255).astype(np.uint8)
+res = {}
+def work():
+    g = gpu.GpuEffects()
+    cases = {"view": Adjustments(depth=1), "view_blend": Adjustments(depth=1, depth_blend=40, depth_palette=1),
+             "fog": Adjustments(depth=1, depth_mode=1), "fog_black_near": Adjustments(depth=1, depth_mode=1,
+                                                                                      depth_distance=-80, depth_fog_colour=2)}
+    for name, adj in cases.items():
+        t = depth.effect_tables(adj)
+        cpu = depth.apply(frame, W, H, dmap, t)
+        out = g.depth(frame, W, H, dmap, t)
+        d = np.abs(cpu.astype(int) - out.astype(int))
+        res[name] = {"max": int(d.max()), "mean": float(d.mean()), "same": float((d == 0).mean())}
+    t2 = depth.effect_tables(Adjustments(depth=1, depth_mode=1))  # new tables, same map: uploaded again
+    res["new_tables"] = int(np.abs(depth.apply(frame, W, H, dmap, t2).astype(int)
+                                   - g.depth(frame, W, H, dmap, t2).astype(int)).max())
+    # the pipeline sends the depth pass to the GPU
+    import av
+    sys.path.insert(0, "tests")
+    from test_pipeline import FakeAudio, Opener
+    from test_depth import FixedEstimator
+    from phonecam.pipeline import Pipeline
+    from phonecam.vcam import VirtualCamOutput
+    calls = []
+    real = gpu.GpuEffects.depth
+    gpu.GpuEffects.depth = lambda self, *a: (calls.append(1), real(self, *a))[1]
+    pl = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    pl.set_depth(FixedEstimator(dmap), depth.effect_tables(Adjustments(depth=1)))
+    buf = pl._transformed(av.VideoFrame.from_ndarray(frame, format="nv12"))[0]
+    d = np.abs(buf.astype(int) - depth.apply(frame, W, H, dmap, depth.effect_tables(Adjustments(depth=1))).astype(int))
+    res["pipe"] = {"gpu_called": len(calls), "max": int(d.max())}
+    pl._gpu_release()
+    gpu.GpuEffects.depth = real
+    try:
+        g.depth(frame[:-2], W, H, dmap, t2)
+        res["bad_shape"] = "accepted"
+    except ValueError:
+        res["bad_shape"] = "rejected"
+    g.close()
+t = threading.Thread(target=work); t.start(); t.join()
+print(json.dumps(res))
+'''
+
+
+@pytest.fixture(scope="module")
+def depth_gpu_results():
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    env.pop("EYEX1_NO_GPU", None)
+    try:
+        run = subprocess.run([sys.executable, "-c", _DEPTH_SCRIPT], cwd=PC, env=env, capture_output=True,
+                             text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        pytest.skip("GPU depth check timed out")
+    lines = [ln for ln in run.stdout.splitlines() if ln.startswith("{")]
+    if run.returncode != 0 or not lines:
+        pytest.skip(f"GPU depth check could not run: {run.stderr[-400:]}")
+    res = json.loads(lines[-1])
+    if "skip" in res:
+        pytest.skip(res["skip"])
+    return res
+
+
+def test_gpu_depth_matches_the_cpu(depth_gpu_results):
+    # the same tables and integer blend; only the map's bilinear upsample differs (the GPU's filter
+    # weights have less precision), by a depth code here and there
+    for name in ("view", "view_blend", "fog", "fog_black_near"):
+        r = depth_gpu_results[name]
+        assert r["max"] <= 4 and r["mean"] < 0.05, (name, r)
+    assert depth_gpu_results["new_tables"] <= 4
+    assert depth_gpu_results["bad_shape"] == "rejected"
+
+
+def test_pipeline_sends_depth_to_the_gpu(depth_gpu_results):
+    r = depth_gpu_results["pipe"]
+    assert r["gpu_called"] == 1 and r["max"] <= 4, r

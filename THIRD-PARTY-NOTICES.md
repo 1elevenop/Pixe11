@@ -22,6 +22,8 @@ inside the packaged PC app (`dist/Pixe11/_internal/`).
 | cffi | 2.1.1 | MIT-0 | https://github.com/python-cffi/cffi |
 | pycparser | 3.12 | BSD-3-Clause | https://github.com/eliben/pycparser |
 | CPython runtime | 3.14 | PSF-2.0 | https://www.python.org |
+| ONNX Runtime (`onnxruntime-directml`, runs the Depth effect's model) | 1.24.4 | MIT, Copyright (c) Microsoft Corporation (its `LICENSE` and `ThirdPartyNotices.txt` are in `_internal/onnxruntime/`) | https://github.com/microsoft/onnxruntime |
+| DirectML (`DirectML.dll`, bundled in the `onnxruntime-directml` wheel) | | Microsoft's DirectML redistributable terms (the wheel names no separate licence for it) | https://github.com/microsoft/DirectML |
 | Geist and Geist Mono fonts | | SIL OFL 1.1 (`pc/phonecam/fonts/LICENSE-OFL.txt`) | https://github.com/vercel/geist-font |
 | Lucide icons (13 SVGs) | 0.468.0 | ISC (`pc/phonecam/assets/lucide/LICENSE-ISC.txt`) | https://lucide.dev |
 
@@ -31,6 +33,18 @@ packaged `Pixe11.exe` folder is distributed under the terms of the GNU GPL versi
 source stays MIT (which is GPL-compatible) and is published in this repository; the sources of the
 GPL and LGPL parts are at the links above. The LGPL libraries (Qt, FFmpeg, zeroconf) are separate DLLs and
 Python modules in `dist/Pixe11/_internal/` and can be replaced with your own builds.
+
+## Depth model (downloaded on first use, not bundled)
+
+The Depth effect uses **Depth Anything V2 Small** (ONNX, fp16) by Lihe Yang, Bingyi Kang, Zilong Huang,
+Zhen Zhao, Xiaogang Xu, Jiashi Feng and Hengshuang Zhao, licensed under the **Apache License 2.0**
+(`licenses/Apache-2.0.txt`). Only the Small model is Apache-2.0 (the Base, Large and Giant models are under
+CC-BY-NC-4.0); Pixe11 uses Small only.
+
+It is not part of the app or its downloads. The first time Depth is switched on, the app asks, then downloads
+the ONNX export from https://huggingface.co/onnx-community/depth-anything-v2-small (pinned revision
+`4472b7362082ad9968fee890ca0f1e5aca36b93d`, `onnx/model_fp16.onnx`, 49.6 MB, checked against its SHA-256)
+into `%LOCALAPPDATA%\Pixe11\models\`. Original model: https://github.com/DepthAnything/Depth-Anything-V2.
 
 ## Virtual cameras
 

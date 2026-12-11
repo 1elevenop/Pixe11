@@ -347,6 +347,8 @@ class MainWindow(QMainWindow):
         self._depth_est = None  # the running depth.DepthEstimator while Depth is on
         self._depth_cancel: threading.Event | None = None  # set to stop the running model download
         self._depth_can_ask = False  # at start-up a missing model turns Depth off without asking
+        self._depth_was_on = False  # Depth was on at the last _update_depth: only a switch-on asks
+        self._depth_closed = False  # the window has closed: nothing starts again
         self._depth_estimator = depth.DepthEstimator  # what runs the model (tests use a fake)
         self._depth_download = depth.download_model
         self._pipeline.on_preview = self._bridge.post_preview
@@ -1361,8 +1363,10 @@ class MainWindow(QMainWindow):
 
     def _update_depth(self, adj: Adjustments) -> None:
         """Depth on: the model's estimator running and the effect's tables in the pipeline. A missing model
-        is downloaded only after the user says yes; at start-up (nobody asked) Depth just goes off."""
-        if not adj.depth:
+        is downloaded only after the user says yes, when they switch Depth on; at start-up, or when anything
+        else gets here (a look change, a finished effects build), Depth just goes off."""
+        switched_on, self._depth_was_on = bool(adj.depth) and not self._depth_was_on, bool(adj.depth)
+        if not adj.depth or self._depth_closed:
             self._stop_depth()
             return
         if not depth.model_ready():
@@ -1371,7 +1375,7 @@ class MainWindow(QMainWindow):
                 return
             question = (f"Depth needs a one-time 50 MB download ({depth.MODEL_NAME}, {depth.MODEL_LICENCE}).\n\n"
                         "It is saved on this PC and runs here; no video leaves the PC. Download it now?")
-            if self._depth_can_ask and self._ask_yes("Depth", question):
+            if self._depth_can_ask and switched_on and self._ask_yes("Depth", question):
                 self._start_depth_download()
             else:
                 self._depth_off()
@@ -1787,6 +1791,7 @@ class MainWindow(QMainWindow):
         if self._tray is not None:
             self._tray.hide()
         self._browser.stop()
+        self._depth_closed = True
         self._stop_depth()
         if self._recorder.recording:  # finish the file before the app ends
             self._pipeline.set_recorder(None)

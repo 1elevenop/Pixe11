@@ -4,7 +4,7 @@
 # windowed (no console; logs go to %LOCALAPPDATA%/Pixe11/pixe11.log). Ship the whole
 # dist/Pixe11 folder. The Pixe11 cameras (DirectShow, and the Windows camera on Windows 11) are
 # installed separately with tools/install_vcam.ps1; vcam.py reaches both through ctypes, so nothing extra is bundled.
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 hiddenimports = collect_submodules("zeroconf")  # Cython modules imported from compiled code
 binaries = []
@@ -14,8 +14,12 @@ datas = [("phonecam/fonts", "phonecam/fonts"),   # Geist TTFs + OFL licence
          ("../LICENSE", "."),                     # licences: see THIRD-PARTY-NOTICES.md
          ("../THIRD-PARTY-NOTICES.md", "."),
          ("../licenses", "licenses")]
-for dist in ("av", "numpy", "PySide6", "shiboken6", "sounddevice", "zeroconf", "ifaddr", "cffi", "pycparser"):
+for dist in ("av", "numpy", "PySide6", "shiboken6", "sounddevice", "zeroconf", "ifaddr", "cffi", "pycparser",
+             "onnxruntime-directml"):
     datas += copy_metadata(dist)  # each package's *.dist-info, licence files included
+# ONNX Runtime (the Depth effect): its DLLs (onnxruntime.dll, DirectML.dll, onnxruntime_providers_shared.dll) come
+# with PyInstaller's own onnxruntime hook; its licence and third-party notices live in the package, not the dist-info.
+datas += collect_data_files("onnxruntime", includes=["LICENSE", "ThirdPartyNotices.txt", "Privacy.md"])
 
 a = Analysis(
     ["phonecam_launcher.py"],
