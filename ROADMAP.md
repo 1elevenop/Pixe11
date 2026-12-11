@@ -53,9 +53,11 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 12. ✅ Say the stream is unencrypted on the LAN (only the pairing code and lockout protect it): `SECURITY.md` and README
 13. ✅ One version number for PC and phone: the root `VERSION` file (0.3.0) is the only source; `phonecam/version.py`
    and the Android build read it (checked 2026-12-11: the S25 Ultra runs versionName 0.3.0)
-14. ❌ CI running the PC and Android unit tests on every PR: `.github/workflows/ci.yml` written (2026-12-11; PC suite on
-   windows-latest with uv, Android `testDebugUnitTest` on ubuntu with JDK 21; on every PR and push to master). Not yet
-   run on GitHub: needs a push
+14. ❌ CI running the PC and Android unit tests on every PR (2026-12-12): `.github/workflows/ci-pc.yml` (pc/**,
+   protocol/**: the window tests and the rest as two parallel Windows jobs) and `ci-android.yml` (android/**,
+   protocol/**: `testDebugUnitTest` on ubuntu, JDK 21); each runs only when its files change. A crash at interpreter
+   exit (0xC0000409, Qt widgets outliving the QApplication) failed runs whose tests all passed: `tests/conftest.py`
+   tears Qt down at the end of the session now. ✅ once a run on PR #26 is green
 15. ❌ Decide whether `docs/superpowers/` and `CLAUDE.md` stay in the public repo; make the repo public. The repo is
    already public (checked 2026-12-11) with both in it, so only the keep/remove decision is left (removing them now
    doesn't take them out of the history)
