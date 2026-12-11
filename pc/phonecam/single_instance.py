@@ -16,7 +16,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 log = logging.getLogger(__name__)
 
-TIMEOUT_MS = 1000
+TIMEOUT_MS = 3000  # a slow or busy machine can take over a second to answer
 STARTUP_WAIT_S = 15  # how long a later launch waits for a starting one to listen
 
 
@@ -53,7 +53,11 @@ def hand_over(name: str, message: dict) -> bool:
     sock.flush()
     if not sock.waitForBytesWritten(TIMEOUT_MS):
         log.warning("single instance: the running Pixe11 didn't take the message")
+    # Close and wait until the pipe is really closed: this process exits right after, and an exit
+    # while the message is still on its way loses it.
     sock.disconnectFromServer()
+    if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+        sock.waitForDisconnected(TIMEOUT_MS)
     return True  # one is running either way: don't start a second
 
 
