@@ -156,6 +156,8 @@ def bench_video(frame: np.ndarray, prefer_gpu: bool | None, seconds: float = 6.0
 
 
 def save_pngs(frame: np.ndarray, folder: Path) -> None:
+    from PySide6.QtGui import QImage
+
     folder.mkdir(parents=True, exist_ok=True)
     b = depth.OnnxBackend(depth.model_path())
     mw, mh = depth.model_size(W, H, b.long_side)
@@ -170,9 +172,9 @@ def save_pngs(frame: np.ndarray, folder: Path) -> None:
              "fog-blue-haze": Adjustments(depth=1, depth_mode=1, depth_fog_colour=3, depth_fog=40)}
     for name, adj in shots.items():
         out = frame if adj is None else depth.apply(frame, W, H, dmap, depth.effect_tables(adj))
-        img = av.VideoFrame.from_ndarray(out, format="nv12").reformat(
-            width=960, height=540, format="rgb24", src_colorspace="ITU709", src_color_range="MPEG")
-        img.to_image().save(folder / f"depth-{name}.png")
+        rgb = np.ascontiguousarray(av.VideoFrame.from_ndarray(out, format="nv12").reformat(
+            width=960, height=540, format="rgb24", src_colorspace="ITU709", src_color_range="MPEG").to_ndarray())
+        QImage(rgb.data, 960, 540, 960 * 3, QImage.Format.Format_RGB888).save(str(folder / f"depth-{name}.png"))
     print(f"PNGs ({b.provider}, map {mw}x{mh}) in {folder}")
 
 

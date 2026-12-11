@@ -151,6 +151,7 @@ class DepthTables:
     u: np.ndarray
     v: np.ndarray
     alpha: np.ndarray  # uint16 (256,), 0..256
+    mixed: np.ndarray  # uint8 (3, 65536): the blend for Y, U, V, indexed by d << 8 | the pixel's value (apply)
 
     def texture(self) -> np.ndarray:
         """(1, 256, 4) float32 of Y, U, V, alpha (exact integers) for gpu.py."""
@@ -181,8 +182,11 @@ def effect_tables(adj, accent: tuple[float, float, float] = (0.15, 0.4, 1.0)) ->
         colours = heat.palette_table(index, 256)  # position 0 = cold = far
         alpha = np.full(256, 1.0 - adj.depth_blend / 100)
     yuv = _to_u8(rgb_to_yuv(np.asarray(colours, np.float32)))
-    a = np.clip(np.rint(alpha * 256), 0, 256).astype(np.uint16)
-    return DepthTables(yuv[:, 0].copy(), yuv[:, 1].copy(), yuv[:, 2].copy(), a)
+    a = np.clip(np.rint(alpha * 256), 0, 256).astype(np.int32)
+    v = np.arange(256, dtype=np.int32)
+    mixed = np.stack([((v[None] * (256 - a[:, None]) + yuv[:, c, None].astype(np.int32) * a[:, None] + 128) >> 8)
+                      .astype(np.uint8).ravel() for c in range(3)])
+    return DepthTables(yuv[:, 0].copy(), yuv[:, 1].copy(), yuv[:, 2].copy(), a.astype(np.uint16), mixed)
 
 
 # -- the effect on a frame (CPU) ---------------------------------------------------------------------
@@ -217,28 +221,40 @@ def upsample(dmap: np.ndarray, w: int, h: int) -> np.ndarray:
     return ((out + 32768) >> 16).astype(np.uint8)
 
 
-def apply(frame: np.ndarray, w: int, h: int, dmap: np.ndarray, tables: DepthTables) -> np.ndarray:
-    """The depth effect on an NV12 buffer (h*3//2, w); returns a new buffer, `frame` is not modified."""
+def apply(frame: np.ndarray, w: int, h: int, dmap: np.ndarray, tables: DepthTables,
+          threads: int | None = None) -> np.ndarray:
+    """The depth effect on an NV12 buffer (h*3//2, w); returns a new buffer, `frame` is not modified.
+    Per sample one lookup in `tables.mixed` at (depth code << 8 | value), the blend of the GPU pass;
+    in row stripes over threads for big frames (numpy releases the GIL)."""
     if w % 2 or h % 2 or frame.shape[0] < h * 3 // 2 or frame.shape[1] < w or frame.dtype != np.uint8:
         raise ValueError(f"expected a uint8 NV12 buffer of shape {(h * 3 // 2, w)}, got {frame.shape}")
     out = np.empty((h * 3 // 2, w), np.uint8)
-    dy = upsample(dmap, w, h)
-    _blend(frame[:h, :w], tables.y[dy], tables.alpha[dy], out[:h])
-    dc = upsample(dmap, w // 2, h // 2)
-    a = np.repeat(tables.alpha[dc], 2, axis=1)  # one weight for each U, V pair
-    col = np.empty((h // 2, w), np.uint8)
-    col[:, 0::2], col[:, 1::2] = tables.u[dc], tables.v[dc]
-    _blend(frame[h:h * 3 // 2, :w], col, a, out[h:])
+    dy, dc = upsample(dmap, w, h), upsample(dmap, w // 2, h // 2)
+    y, uv, out_y, out_uv = frame[:h, :w], frame[h:h * 3 // 2, :w], out[:h], out[h:]
+    mix_y, mix_u, mix_v = tables.mixed
+
+    def rows(a: int, b: int) -> None:  # chroma rows a..b and the luma rows over them
+        _mix(dy[2 * a:2 * b], y[2 * a:2 * b], mix_y, out_y[2 * a:2 * b])
+        _mix(dc[a:b], uv[a:b, 0::2], mix_u, out_uv[a:b, 0::2])
+        _mix(dc[a:b], uv[a:b, 1::2], mix_v, out_uv[a:b, 1::2])
+
+    from . import lens  # its thread pool and stripes
+
+    if threads is None:
+        threads = lens._THREADS if w * h >= 640 * 360 else 1
+    if threads <= 1:
+        rows(0, h // 2)
+    else:
+        for f in [lens._executor().submit(rows, a, b) for a, b in lens._stripes(h // 2, threads * 2)]:
+            f.result()
     return out
 
 
-def _blend(src: np.ndarray, col: np.ndarray, a: np.ndarray, dst: np.ndarray) -> None:
-    """dst = (src * (256 - a) + col * a + 128) >> 8 in uint16 (the weights add up to 256, so no overflow)."""
-    acc = np.multiply(src, 256 - a, dtype=np.uint16)
-    acc += np.multiply(col, a, dtype=np.uint16)
-    acc += 128
-    acc >>= 8
-    dst[...] = acc
+def _mix(d: np.ndarray, src: np.ndarray, table: np.ndarray, dst: np.ndarray) -> None:
+    idx = d.astype(np.uint16)
+    idx <<= 8
+    idx |= src
+    dst[...] = table[idx]
 
 
 # -- smoothing ---------------------------------------------------------------------------------------
