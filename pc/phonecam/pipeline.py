@@ -7,7 +7,8 @@ Threads:
 - the PhoneClient reader thread calls the ClientListener methods below. It only enqueues
   video packets / CONFIG markers into a bounded queue and pushes audio straight to AudioOut.
 - one decode thread: decode -> nv12_transform -> vcam.send -> preview, and emits stats
-  once per second.
+  once per second. When packets pile up (a Wi-Fi burst) it decodes them all but outputs only
+  the newest (LATE_PACKETS), instead of dropping the queue and waiting for a keyframe.
 - for a local source, one source thread instead of the client and decode threads.
 
 The `on_*` callbacks are plain attributes, called from those worker threads; a UI must
@@ -36,7 +37,12 @@ from .vcam import VirtualCamOutput, VirtualCamOutputs, VirtualCamUnavailable, de
 
 log = logging.getLogger("phonecam.pipeline")
 
-QUEUE_MAX = 4  # video packets (CONFIG markers are not counted and never dropped)
+# Video packets waiting for the decode thread (CONFIG markers are not counted and never dropped).
+# Wi-Fi delivers frames in bursts, so a short backlog is normal: the decode thread catches up by decoding
+# every packet but outputting only the newest frames (LATE_PACKETS). Only a backlog this long, where even
+# decoding can't keep up, is flushed, which freezes the picture until the next keyframe.
+QUEUE_MAX = 30
+LATE_PACKETS = 2  # this many packets still waiting: decode this one but skip its output (camera, preview)
 PREVIEW_FPS = 30
 PREVIEW_MAX_W = 960
 STATS_PERIOD = 1.0
@@ -418,7 +424,7 @@ class Pipeline:
         decoder = self._decoder_factory()
         decoder_key: tuple | None = None  # (codec, width, height) the decoder is open for
         fps = 30
-        frames = 0
+        frames = skipped = 0  # frames output / decoded but not output (catching up) this stats window
         window_start = time.monotonic()
         next_preview = 0.0
         last_vcam_error = ""
@@ -433,7 +439,11 @@ class Pipeline:
                     elif kind == "video_off":
                         self._vcam.close()
                     else:
-                        for frame in decoder.decode(payload):
+                        decoded = decoder.decode(payload)
+                        if self._queued_packets >= LATE_PACKETS:  # behind: decode only, show a newer frame
+                            skipped += len(decoded)
+                            decoded = []
+                        for frame in decoded:
                             out = self._transformed(frame)
                             last_vcam_error = self._send_vcam(out, fps, last_vcam_error)
                             frames += 1
@@ -448,8 +458,10 @@ class Pipeline:
             if elapsed >= STATS_PERIOD:
                 with self._cond:
                     rx, self._rx_bytes = self._rx_bytes, 0
+                if skipped:
+                    log.info("decoder catching up: skipped the output of %d frames", skipped)
                 self._emit_stats(frames / elapsed, rx * 8 / elapsed / 1e6, decoder.hw, last_vcam_error)
-                frames, window_start = 0, now
+                frames, skipped, window_start = 0, 0, now
 
     def _source_loop(self, source) -> None:
         try:

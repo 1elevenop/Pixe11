@@ -21,6 +21,7 @@ keystore.properties
 
 # Agent workspace
 .superpowers/
+.claude/
 
 # EyeX1 camera driver build output
 pc/native/eyex1-cam/x64/

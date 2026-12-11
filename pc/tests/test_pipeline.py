@@ -2,6 +2,7 @@ import os
 import threading
 import time
 
+import av
 import numpy as np
 import pytest
 
@@ -300,7 +301,8 @@ CFG_360 = {"codec": "h264", "width": 640, "height": 360, "fps": 30, "bitrate_kbp
 CFG_720 = {"codec": "h264", "width": 1280, "height": 720, "fps": 30, "bitrate_kbps": 4000}
 
 
-def test_full_queue_drops_until_keyframe_and_requests_one(stub_client, make_pipeline):
+def test_full_queue_drops_until_keyframe_and_requests_one(stub_client, make_pipeline, monkeypatch):
+    monkeypatch.setattr(pipeline_mod, "QUEUE_MAX", 4)
     dec = GatedDecoder(hold=(0, 9))
     p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio(),
                       decoder_factory=lambda: dec)
@@ -340,7 +342,8 @@ def test_full_queue_drops_until_keyframe_and_requests_one(stub_client, make_pipe
         dec.release_all()
 
 
-def test_overflow_on_keyframe_keeps_the_keyframe(stub_client, make_pipeline):
+def test_overflow_on_keyframe_keeps_the_keyframe(stub_client, make_pipeline, monkeypatch):
+    monkeypatch.setattr(pipeline_mod, "QUEUE_MAX", 4)
     dec = GatedDecoder(hold=(0,))
     p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio(),
                       decoder_factory=lambda: dec)
@@ -358,6 +361,38 @@ def test_overflow_on_keyframe_keeps_the_keyframe(stub_client, make_pipeline):
         dec.hold[0].set()
         assert wait_for(lambda: len(dec.events) >= 4, 2.0)
         assert [e[1] for e in dec.events if e[0] == "pkt"] == [0, 5, 6]
+    finally:
+        dec.release_all()
+
+
+class FrameDecoder(GatedDecoder):
+    """A GatedDecoder that returns one small black frame per packet."""
+
+    def decode(self, pkt):
+        super().decode(pkt)
+        return [av.VideoFrame.from_ndarray(np.full((72, 64), 16, np.uint8), format="nv12")]
+
+
+def test_backlog_decodes_every_packet_but_outputs_only_the_newest(stub_client, make_pipeline):
+    """A Wi-Fi burst is absorbed without a keyframe request: every packet is decoded (the decoder needs
+    them all), the stale ones are not sent to the camera."""
+    dec = FrameDecoder(hold=(0,))
+    opener = Opener()
+    p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio(), decoder_factory=lambda: dec)
+    try:
+        p.connect("h", 1, "1234")
+        client = stub_client[-1]
+        p.on_config(CFG_360)
+        p.on_video(pkt(0, key=True))
+        assert dec.entered[0].wait(2.0)
+        for i in range(1, 6):
+            p.on_video(pkt(i))  # a burst of 5 while packet 0 is still being decoded
+        dec.hold[0].set()
+        assert wait_for(lambda: len(dec.events) >= 7 and opener.frame_count() >= 2, 2.0)
+        time.sleep(0.2)
+        assert [e[1] for e in dec.events if e[0] == "pkt"] == [0, 1, 2, 3, 4, 5]  # all decoded
+        assert opener.frame_count() == 2  # 4 and 5 once caught up; 0-3 were stale when their decode ended
+        assert client.sent == []  # no keyframe request, no freeze
     finally:
         dec.release_all()
 
@@ -831,3 +866,4 @@ def test_vcam_reopens_when_phone_video_comes_back(fake_phone, make_pipeline):
     assert wait_for(lambda: opener.frame_count() >= 5, 3.0)
     p.on_status({"battery": 50, "video": False})  # the fake phone keeps streaming; its next STATUS has no key
     assert wait_for(lambda: len(opener.cams) == 2 and opener.cams[1].frames, 3.0), len(opener.cams)
+
