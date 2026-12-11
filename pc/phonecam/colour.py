@@ -1,4 +1,5 @@
-"""The whole colour part of the output as ONE baked NV12 table: LUT -> look colour -> effects colour.
+"""The whole colour part of the output as ONE baked NV12 table: LUT -> look colour -> effects colour
+(-> Heat, heat.py, when it is on).
 
 Before, each stage had its own table pass per frame (and quantised chroma again each time); now
 the three colour functions are composed and baked together, so a frame pays one pass (~3-4 ms at
@@ -14,11 +15,11 @@ only re-runs what it affects:
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from . import effects
+from . import effects, heat
 from .looks import Look, _GradeCube
 from .lut import CubeLut, Nv12Lut, NV12Tables, knot_rgb
 
@@ -61,8 +62,12 @@ class ColourBaker:
             return None
         with self._lock:
             x = self._lut_and_look(state)
-        if not state.adj.is_identity:
-            x = effects.grade(state.adj)(x)
+        heat_fn = heat.heat_fn(state.adj)
+        adj = replace(state.adj, **{k: 0.0 for k in heat.KEYS}) if heat_fn else state.adj
+        if not adj.is_identity:
+            x = effects.grade(adj)(x)
+        if heat_fn is not None:  # last, evaluated at every luma level (see heat.py)
+            return heat.bake_tables(x, knot_rgb(), heat_fn)
         return Nv12Lut.from_knots(x, "Colour").tables(1.0)
 
     def _lut_and_look(self, state: ColourState) -> np.ndarray:

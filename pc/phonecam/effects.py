@@ -13,7 +13,7 @@ from dataclasses import dataclass, fields, replace
 
 import numpy as np
 
-from . import looks
+from . import heat, looks
 from .lut import Nv12Lut, NV12Tables
 
 
@@ -90,6 +90,13 @@ SLIDERS += [Slider(key, label, lo, hi, 1, section, spatial=True) for key, label,
     ('fx_pan_y', 'Pan Y', -100, 100, 'Frame'),
 ]]
 SLIDERS = [replace(sl, zero_label="Auto") if sl.key == "fx_grain_size" else sl for sl in SLIDERS]
+# Heat (heat.py): a thermal-camera look baked last into the colour table. On/off and the palette
+# are a switch and a list in the card; they are stored like sliders (0 = off / the first palette).
+SLIDERS += [Slider("heat", "Heat", 0, 1, 1, heat.SECTION),
+            Slider("heat_palette", "Palette", 0, len(heat.PALETTES) - 1, 1, heat.SECTION),
+            Slider("heat_centre", "Centre", -100, 100, 1, heat.SECTION),
+            Slider("heat_width", "Width", -100, 100, 1, heat.SECTION),
+            Slider("heat_blend", "Blend", 0, 100, 1, heat.SECTION)]
 SLIDERS_BY_KEY = {s.key: s for s in SLIDERS}
 SPATIAL_KEYS = frozenset(s.key for s in SLIDERS if s.spatial)
 
@@ -156,14 +163,21 @@ class Adjustments:
     fx_zoom: float = 0.0
     fx_pan_x: float = 0.0
     fx_pan_y: float = 0.0
+    heat: float = 0.0
+    heat_palette: float = 0.0
+    heat_centre: float = 0.0
+    heat_width: float = 0.0
+    heat_blend: float = 0.0
 
     @property
     def is_identity(self) -> bool:
         return not any(getattr(self, f.name) for f in fields(self))
 
     def colour_part(self) -> Adjustments:
-        """Only the colour sliders (what goes into the colour table); the spatial ones at 0."""
-        return replace(self, **{k: 0.0 for k in SPATIAL_KEYS})
+        """Only the colour sliders (what goes into the colour table); the spatial ones at 0, and
+        the Heat settings too while Heat is off (they are kept for when it is switched on)."""
+        off = {k: 0.0 for k in heat.KEYS} if not self.heat else {}
+        return replace(self, **{k: 0.0 for k in SPATIAL_KEYS}, **off)
 
     @property
     def has_spatial(self) -> bool:

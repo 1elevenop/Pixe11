@@ -742,6 +742,37 @@ def test_effects_double_click_resets_one_slider(qapp, settings):
     win.close()
 
 
+def test_effects_heat_section_shows_settings_only_while_on(qapp, settings):
+    from phonecam.effects import Adjustments
+
+    win, _ = make_window(settings)
+    c = win.controls
+    hs = c.heat_section
+    seen = []
+    c.effects_changed.connect(seen.append)
+    assert not hs.check.isChecked() and not hs.settings_visible()
+    assert "not a real temperature" in hs.hint.text()
+    hs.check.setChecked(True)
+    assert hs.settings_visible() and seen[-1].heat == 1
+    assert _wait(qapp, lambda: win._pipeline._colour is not None)
+    hs.palette.setCurrentIndex(2)
+    c.effect_sliders["heat_width"].slider.setValue(-40)
+    assert _wait(qapp, lambda: settings.value("effects/heat_width", type=float) == -40)
+    assert settings.value("effects/heat_palette", type=float) == 2 and settings.value("effects/heat", type=float) == 1
+    hs.check.setChecked(False)  # off: settings hidden but kept, and no colour table
+    assert not hs.settings_visible() and c.effects().heat_palette == 2
+    assert _wait(qapp, lambda: not win._colour_busy and win._pipeline._colour is None)
+    hs.check.setChecked(True)
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.controls.effects() == Adjustments(heat=1, heat_palette=2, heat_width=-40)
+    assert win2.controls.heat_section.settings_visible() and win2.controls.heat_section.palette.currentIndex() == 2
+    win2.controls.effects_reset_button.click()
+    assert not win2.controls.heat_section.settings_visible() and win2.controls.effects().is_identity
+    win2.close()
+
+
 def test_colour_mix_bands_keep_their_own_values(qapp, settings):
     win, _ = make_window(settings)
     c = win.controls

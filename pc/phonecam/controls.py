@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import heat
 from .effects import GRADE_REGIONS, MIX_BANDS, SLIDERS, SLIDERS_BY_KEY, Adjustments
 from .looks import LOOKS
 from .presets import Preset
@@ -401,6 +402,9 @@ class ControlPanel(QWidget):
         sections = list(dict.fromkeys(sl.section for sl in SLIDERS))
         for section in sections:
             form.addRow(set_props(QLabel(section), role="section"))
+            if section == heat.SECTION:  # a switch and a palette list; the sliders show only while on
+                self.heat_section = self.pickers[section] = HeatSection(self, form)
+                continue
             banded = [sl for sl in SLIDERS if sl.section == section and sl.band]
             if banded:
                 self.pickers[section] = BandPicker(self, banded, form)
@@ -903,3 +907,75 @@ class BandPicker:
         for key in self.values:
             self.values[key] = getattr(adj, key)
         self._show()
+
+
+class HeatSection:
+    """The Heat section of the Effects card (heat.py): an on/off switch, then (only while on) the
+    palette list and the Centre, Width and Blend sliders. Duck-types BandPicker (`values`, `load`)
+    for the switch and the palette; the sliders are ordinary effect sliders."""
+
+    def __init__(self, panel: "ControlPanel", form: QFormLayout):
+        self._panel = panel
+        self._form = form
+        self.values = {"heat": 0.0, "heat_palette": 0.0}
+        self.check = QCheckBox("Thermal camera look")
+        self.check.setToolTip(heat.HINT)
+        self.check.toggled.connect(self._on_toggled)
+        form.addRow(self.check)
+        self.hint = set_props(QLabel(heat.HINT), role="hint")
+        self.hint.setWordWrap(True)
+        form.addRow(self.hint)
+        self.palette = QComboBox()
+        self.palette.setIconSize(QSize(32, 12))
+        for i, name in enumerate(heat.NAMES):
+            self.palette.addItem(_palette_icon(i), name, i)
+        self.palette.currentIndexChanged.connect(self._on_palette)
+        form.addRow("Palette", self.palette)
+        self.rows: dict[str, SliderRow] = {}
+        for key in ("heat_centre", "heat_width", "heat_blend"):
+            sl = SLIDERS_BY_KEY[key]
+            row = panel._effect_row()
+            row.slider.setProperty("effect", key)
+            panel.effect_sliders[key] = row
+            self.rows[key] = row
+            form.addRow(sl.label, row)
+        self._show()
+
+    def settings_visible(self) -> bool:
+        return self._form.isRowVisible(self.palette)
+
+    def _show(self) -> None:
+        on = bool(self.values["heat"])
+        for w in (self.palette, *self.rows.values()):
+            self._form.setRowVisible(w, on)
+
+    def _on_toggled(self, on: bool) -> None:
+        self.values["heat"] = 1.0 if on else 0.0
+        self._show()
+        self._panel.effects_changed.emit(self._panel.effects())
+
+    def _on_palette(self, index: int) -> None:
+        self.values["heat_palette"] = float(max(0, index))
+        self._panel.effects_changed.emit(self._panel.effects())
+
+    def load(self, adj: Adjustments) -> None:
+        self.values = {"heat": 1.0 if adj.heat else 0.0, "heat_palette": float(adj.heat_palette)}
+        for w in (self.check, self.palette):
+            w.blockSignals(True)
+        self.check.setChecked(bool(adj.heat))
+        self.palette.setCurrentIndex(int(adj.heat_palette))
+        for w in (self.check, self.palette):
+            w.blockSignals(False)
+        self._show()
+
+
+def _palette_icon(index: int, w: int = 32, h: int = 12) -> QIcon:
+    """A strip of the palette, dark to bright."""
+    pix = QPixmap(w, h)
+    table = heat.palette_table(index, w)
+    p = QPainter(pix)
+    for x, (r, g, b) in enumerate(table):
+        p.setPen(QColor.fromRgbF(float(r), float(g), float(b)))
+        p.drawLine(x, 0, x, h - 1)
+    p.end()
+    return QIcon(pix)
