@@ -931,3 +931,23 @@ def test_photo_and_recorder_get_the_output_frames(fake_phone, make_pipeline):
     n = len(rec.frames)
     time.sleep(0.3)
     assert len(rec.frames) == n
+
+
+def test_overlays_go_on_after_the_mirror_and_before_the_aspect_bars(tmp_path):
+    from phonecam.overlay import Layer, OverlayStack
+    from test_overlay import write_png
+
+    rgba = np.zeros((20, 40, 4), np.uint8)
+    rgba[...] = (255, 0, 0, 255)
+    stack = OverlayStack()
+    stack.set_layers([Layer(write_png(tmp_path / "red.png", rgba), anchor=0, size=25, margin=0)])
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    p.set_overlays(stack)
+    p.set_transform(True, False, 0)  # Mirror on: the overlay is not mirrored
+    img = np.zeros((360, 640, 3), np.uint8)
+    img[:, 320:] = 255  # right half white, so mirroring shows on the picture
+    buf, w, h, _changed = p._transformed(av.VideoFrame.from_ndarray(img, format="rgb24").reformat(format="nv12"))
+    assert (w, h) == (640, 360)
+    assert buf[20, 40] == 63  # red layer at the top left, where it was put
+    assert buf[200, 40] > 200 and buf[200, 600] < 30  # the picture itself is mirrored
+    stack.close()

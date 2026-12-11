@@ -236,6 +236,41 @@ FULL_HELLO = {
 }
 
 
+def test_overlays_card_adds_orders_hides_and_remembers_layers(qapp, settings, tmp_path):
+    from phonecam.overlay import Layer
+    from test_overlay import write_png
+
+    a = write_png(tmp_path / "a.png", np.full((20, 40, 4), 255, np.uint8))
+    b = write_png(tmp_path / "b.png", np.full((20, 40, 4), 255, np.uint8))
+    bad = tmp_path / "bad.png"
+    bad.write_bytes(b"x")
+    win, _ = make_window(settings)
+    o = win.controls.overlays
+    assert o.layers() == [] and not o.remove_button.isEnabled()
+    o.add_files([a, b])
+    assert [l.path for l in o.layers()] == [a, b] and o.list.item(0).text() == "b.png"  # the top layer first
+    assert len(win._overlays._entries) == 2 and win._pipeline._overlays is win._overlays
+    o.size.set_silently(40)
+    o.size.changed.emit(40)  # as a user drag does, debounced
+    o.anchor.setCurrentIndex(0)
+    assert o.layers()[1] == Layer(b, anchor=0, size=40)
+    o.down_button.click()  # b goes below a
+    assert [l.path for l in o.layers()] == [b, a]
+    o.list.item(1).setCheckState(Qt.CheckState.Unchecked)  # hide b (now listed second)
+    assert not o.layers()[0].visible and [e.layer.path for e in win._overlays._entries] == [a]
+    o.add_files([str(bad)])
+    assert o.error.text() and "bad.png" in o.error.text()
+    win.close()
+
+    win2, _ = make_window(settings)  # remembered
+    o2 = win2.controls.overlays
+    assert [l.path for l in o2.layers()] == [b, a, str(bad)] and not o2.layers()[0].visible
+    assert o2.layers()[0].size == 40 and o2.list.currentRow() == 0
+    o2.remove_button.click()  # the selected (top) layer: bad.png
+    assert [l.path for l in o2.layers()] == [b, a] and not o2.error.text()
+    win2.close()
+
+
 def test_focus_distance_in_words():
     from phonecam.controls import focus_label
 

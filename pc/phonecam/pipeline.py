@@ -198,6 +198,7 @@ class Pipeline:
         self._vcam_enabled = True  # the user's "Start/Stop virtual camera"
         self._look = None  # looks.LookProcessor applied after the LUT (None = off)
         self._ascii = None  # ascii_fx.AsciiRenderer after the look, before the bars (None = off)
+        self._overlays = None  # overlay.OverlayStack: after every effect, before the bars
         self._source = None  # the running local source (sources.py), if any
         self._recorder = None  # capture.Recorder: output frames (and the phone's mic) while it records
         self._photo = None  # a callback(nv12, w, h) waiting for the next output frame (take_photo)
@@ -272,6 +273,11 @@ class Pipeline:
         self._thread = threading.Thread(target=self._source_loop, args=(source,), name="phonecam-source",
                                         daemon=True)
         self._thread.start()
+
+    def set_overlays(self, stack) -> None:
+        """The overlay.OverlayStack blended on every output frame (None = none). Its layers change under its
+        own lock, so the GUI thread edits them while frames flow."""
+        self._overlays = stack
 
     def set_ascii(self, renderer) -> None:
         """The ASCII effect (ascii_fx.AsciiRenderer) after the colour table and the look's effects, before the
@@ -672,6 +678,12 @@ class Pipeline:
         buf, changed = self._depth_pass(buf, w, h, changed)
         if self._ascii is not None:
             buf, changed = self._ascii_frame(self._ascii, buf, w, h), True
+        overlays = self._overlays
+        if overlays is not None and overlays:  # after every effect, never mirrored; before the bars
+            if not changed:  # may still be the decoder's frame: draw on a copy
+                buf = buf.copy()
+            overlays.apply(buf, w, h)
+            changed = True
         bars = letterbox_bars(w, h, self._aspect)
         if bars is not None:
             if not changed:  # may still be the decoder's frame: draw on a copy

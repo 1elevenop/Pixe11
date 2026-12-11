@@ -33,7 +33,7 @@ LUCIDE = {
     "source": "smartphone", "phone": "smartphone", "webcam": "webcam", "image": "image",
     "vcam": "video", "camera": "video", "stream": "radio", "output": "aperture", "looks": "film",
     "effects": "sliders-horizontal", "timer": "timer", "gear": "settings", "engine": "cpu",
-    "mic": "mic", "chevron": "chevron-down", "photo": "camera", "folder": "folder",
+    "mic": "mic", "chevron": "chevron-down", "photo": "camera", "folder": "folder", "overlays": "layers",
 }
 
 DEFAULT_ACCENT = "#2057d4"  # cobalt

@@ -7,6 +7,7 @@ signals so every widget update happens on the GUI thread.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
@@ -66,7 +67,7 @@ from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
-from . import appdata, audio, depth, gpu, updates
+from . import appdata, audio, depth, gpu, overlay, updates
 from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
@@ -400,6 +401,16 @@ class MainWindow(QMainWindow):
         self.controls.mic_check.blockSignals(False)
         self.controls.phone_mic_changed.connect(lambda on: self._settings.setValue("audio/phone_mic", on))
         self.controls.cable_missing.connect(self._show_cable_howto)
+        # Overlays (card 07): blended after every effect; the list is remembered
+        self._overlays = overlay.OverlayStack()
+        self._pipeline.set_overlays(self._overlays)
+        try:
+            stored = json.loads(self._settings.value("overlays/layers", "[]", type=str) or "[]")
+        except ValueError:
+            stored = []
+        self.controls.overlays.set_layers(overlay.layers_from_json(stored))
+        self.controls.overlays.changed.connect(self._on_overlays_changed)
+        self._on_overlays_changed(self.controls.overlays.layers(), save=False)
         self.controls.transform_changed.connect(self._pipeline.set_transform)
         self.controls.transform_changed.connect(self._save_transform)
         self.controls.set_transform(self._settings.value("output/mirror", False, type=bool),
@@ -1566,6 +1577,12 @@ class MainWindow(QMainWindow):
         value, ok = QInputDialog.getText(self, title, label, text=text)
         return value if ok else None
 
+    def _on_overlays_changed(self, layers: list, save: bool = True) -> None:
+        self._overlays.set_layers(layers)
+        self.controls.overlays.set_errors(self._overlays.errors)
+        if save:
+            self._settings.setValue("overlays/layers", json.dumps(overlay.layers_to_json(layers)))
+
     def _show_cable_howto(self) -> None:
         """The phone mic plays into VB-Cable, which isn't installed: how to get it."""
         box = QMessageBox(self)
@@ -1850,5 +1867,6 @@ class MainWindow(QMainWindow):
             self._pipeline.set_recorder(None)
             self._recorder.stop()
         self._disconnect()
+        self._overlays.close()
         self._settings.sync()
         super().closeEvent(event)

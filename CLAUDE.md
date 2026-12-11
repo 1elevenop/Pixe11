@@ -70,6 +70,7 @@ decode (d3d11va) -> nv12_transform (mirror/flip/rotate, + phone auto-rotate)
   -> ONE colour table          (colour.ColourBaker: LUT -> look colour -> effects colour sliders)
   -> optical effects           (looks.LookProcessor: glow/halation/leaks -> clarity -> sharpen -> vignette -> grain;
                                 GPU via gpu.GpuEffects, CPU fallback)
+  -> overlays                  (overlay.OverlayStack: card 07 layers, never mirrored; GIF/video on their own threads)
   -> aspect bars               (pipeline.letterbox_bars / paint_bars, after every effect)
   -> vcam.send (NV12 -> BGR24) + preview (<=960 px wide, <=30 fps)
   -> capture (Pipeline._capture): a waiting photo, the recording (capture.Recorder)

@@ -216,6 +216,7 @@ class ControlPanel(QWidget):
         layout.addWidget(self._build_camera_output())
         layout.addWidget(self._build_looks_lut())
         layout.addWidget(self._build_effects())
+        layout.addWidget(self._build_overlays())
         layout.addStretch(1)
         self.set_hello(None)
 
@@ -506,6 +507,12 @@ class ControlPanel(QWidget):
         self.set_effects(Adjustments())
         self._gate_pan(False)
         self._show_effect_rows()
+        return box
+
+    def _build_overlays(self) -> Card:
+        box = Card(7, "Overlays")
+        from .overlay_panel import OverlayPanel  # it builds on this module's SliderRow
+        self.overlays = OverlayPanel(_form(box), parent=self)
         return box
 
     def _add_effect_slider(self, form: QFormLayout, sl) -> None:

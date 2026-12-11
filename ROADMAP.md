@@ -90,7 +90,8 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 28. ✅ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A, 2026-12-12; focus peaking still open)
 29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
    VB-CABLE how-to; saves battery (§8 B; built 2026-12-12 and checked on the Redmi; left: the battery measurement)
-30. ❌ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C)
+30. ❌ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C; first version 2026-12-12:
+   card 07 with layers, anchors, size, margin, opacity; left: drag on the preview, rotation, chroma key, presets, GPU pass)
 
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
 phones, a real low-end phone for the 720p fallback, the native Zoom and Teams apps and the Windows 10 path,
@@ -610,15 +611,22 @@ and only asks for what the user wants.
 
 **C. Overlays on the camera (PC)**
 Pictures on top of the camera picture, for a logo, a frame, a name tag, an animated sticker or a looping video.
-- ❌ An "Overlays" card: add PNG / JPG / WebP / GIF / MP4 / WebM / MOV files; a list of layers (show/hide, reorder,
-  remove); the list is remembered
-- ❌ Each layer: position (9 anchors + drag it on the preview), size, opacity, rotation, and for videos and GIFs
-  loop / play once and speed. PNG / WebP / GIF transparency kept; a video can use a chroma key (green screen) colour
-- ❌ Where in the chain: after the colour table and the look's effects (so a logo keeps its colours), before the
-  aspect bars; an option per layer "under the effects" for overlays that should take the look too
+- ✅ An "Overlays" card: add PNG / JPG / WebP / GIF / MP4 / WebM / MOV files; a list of layers (show/hide, reorder,
+  remove); the list is remembered (card 07, `overlay_panel.py`, `overlays/layers`; a file that can't be opened is
+  named under the list)
+- ✅ Each layer: position (9 anchors), size (% of the frame width), margin, opacity; PNG / WebP / GIF transparency kept;
+  GIFs and videos loop at their own speed
+- ❌ Still to do per layer: drag it on the preview, rotation, play once / speed, chroma key (green screen)
+- ✅ Where in the chain: after every effect (colour table, look, depth, ASCII), so a logo keeps its colours, and before
+  the aspect bars (`Pipeline._transformed`); ❌ an option per layer "under the effects"
+- ✅ CPU for now (`overlay.py`): each GIF / video plays on its own thread, which also converts each new frame to
+  NV12 + alpha at the layer's size, so the video thread only blends the layer's rectangle (integer maths, the layer's
+  half precomputed, an opaque layer copied, big layers in row stripes over threads). Measured at 1080p (with the full
+  test suite running alongside): a 20% PNG logo 0.5 ms; logo + GIF + a full-frame 1080p video at 50% opacity 7.8 ms
+  mean, spikes to ~18 ms (p95) while the player converts
 - ❌ GPU: each layer is a texture drawn in one extra pass (alpha blend in NV12); animated layers are decoded on
   their own thread (reuse `sources.py`'s GIF/video reader) and only the current frame is uploaded. CPU fallback:
   a pre-converted NV12 + alpha copy blended in place
-- ❌ Mirror: overlays are never mirrored (text stays readable) even when the picture is
-- ❌ Saved with presets (optional) so a "Stream" preset brings its logo; photos and recordings include the overlays
+- ✅ Mirror: overlays are never mirrored (text stays readable) even when the picture is
+- ✅ Photos and recordings include the overlays (they take the output frame); ❌ saved with presets
 - ❌ Measure: 1080p60 with 3 layers (one 1080p video) must stay at 60 fps on the GPU
