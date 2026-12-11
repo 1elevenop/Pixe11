@@ -8,12 +8,12 @@ Imported by controls.ControlPanel once controls.py is loaded (it uses its Slider
 """
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QCheckBox, QColorDialog, QComboBox, QFormLayout, QLabel, QLineEdit, QPushButton
 
 from . import ascii_fx
 from .controls import EFFECTS_DEBOUNCE_MS, Debouncer, SliderRow
-from .theme import set_props
+from .theme import qcolor, set_props
 
 _CHARSET_LABELS = ["Classic  .:-=+*#%@", "Blocks  ░▒▓█", "Binary  01", "Custom"]
 
@@ -21,6 +21,10 @@ _CHARSET_LABELS = ["Classic  .:-=+*#%@", "Blocks  ░▒▓█", "Binary  01", "
 def _swatch(rgb: int, size: int = 14) -> QIcon:
     pm = QPixmap(size, size)
     pm.fill(QColor(f"#{rgb:06X}"))  # the user's chosen colour, not a theme colour
+    p = QPainter(pm)
+    p.setPen(qcolor("text_3"))  # an outline, so paper white shows on a light button
+    p.drawRect(0, 0, size - 1, size - 1)
+    p.end()
     return QIcon(pm)
 
 
