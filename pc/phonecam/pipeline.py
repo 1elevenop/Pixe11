@@ -27,7 +27,7 @@ import numpy as np
 
 from .audio import MIC_FALLBACK, AudioOut
 from .decoder import Decoder
-from . import gpu, lens
+from . import depth, gpu, lens
 from .lut import NV12Tables
 from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
@@ -177,6 +177,8 @@ class Pipeline:
         self._lens_target = (0.0, lens.FILL)  # Effects card Lens strength and mode (set_lens)
         self._lens_shown: lens.LensMap | None = None  # the map the last frame used (unlens maps clicks by it)
         self._lens_building: tuple | None = None  # the key a background build is making
+        self._depth: tuple = (None, None)  # (depth.DepthEstimator, depth.DepthTables) while Depth is on (set_depth)
+        self._depth_shown = ""  # where the model ran ("GPU"/"CPU") for the last frame's map; "" = no map applied
 
         self.on_preview: Callable[[np.ndarray], None] = _noop
         self.on_stats: Callable[[dict], None] = _noop
@@ -227,6 +229,7 @@ class Pipeline:
             self._rx_bytes = 0
         self._status = {}
         self._phone_rotation = 0
+        self._depth_reset()
         self._stop.clear()
         self._thread = threading.Thread(target=self._decode_loop, name="phonecam-decode", daemon=True)
         self._thread.start()
@@ -263,6 +266,7 @@ class Pipeline:
         self._status = {}
         self._phone_rotation = 0
         self._source = source
+        self._depth_reset()
         self._stop.clear()
         self._thread = threading.Thread(target=self._source_loop, args=(source,), name="phonecam-source",
                                         daemon=True)
@@ -414,6 +418,39 @@ class Pipeline:
         if m is None:
             return x, y
         return lens.source_point(x, y, m.strength, m.mode, m.w, m.h, m.vw, m.vh)
+
+    def set_depth(self, estimator, tables) -> None:
+        """Depth (depth.py): the running depth.DepthEstimator and the effect's depth.DepthTables; either None =
+        off. Each frame is offered to the estimator and its latest map is applied; the video never waits."""
+        self._depth = (estimator, tables) if estimator is not None and tables is not None else (None, None)
+
+    def _depth_reset(self) -> None:
+        est = self._depth[0]
+        if est is not None:
+            est.reset()
+
+    def _depth_pass(self, buf: np.ndarray, w: int, h: int, changed: bool) -> tuple[np.ndarray, bool]:
+        """Offer the frame to the depth model, then apply its latest map (after every effect, before the bars)."""
+        est, tables = self._depth
+        if est is None or w % 2 or h % 2:
+            self._depth_shown = ""
+            return buf, changed
+        est.offer(buf, w, h)
+        m = est.latest()
+        if m is None:
+            self._depth_shown = ""
+            return buf, changed
+        out = None
+        try:
+            g = self._gpu()
+            if g is not None:
+                out = g.depth(buf[:h * 3 // 2, :w], w, h, m.data, tables)
+        except Exception as e:
+            self._gpu_failed_now(e)
+        if out is None:
+            out = depth.apply(buf, w, h, m.data, tables)
+        self._depth_shown = m.provider
+        return out, True
 
     def set_colour(self, tables: NV12Tables | None) -> None:
         """The output's colour table (colour.ColourBaker: LUT + look colour + effects colour);
@@ -626,6 +663,7 @@ class Pipeline:
         """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, Zoom, the colour table and the
         look's optical effects, with a running colour/look fade blended in, then the aspect bars."""
         buf, w, h, changed = self._faded(frame)
+        buf, changed = self._depth_pass(buf, w, h, changed)
         bars = letterbox_bars(w, h, self._aspect)
         if bars is not None:
             if not changed:  # may still be the decoder's frame: draw on a copy
@@ -801,6 +839,8 @@ class Pipeline:
             "camera_active": bool(self._vcam_enabled and phone_video and self._vcam.device and fps > 0),
             "mic_active": bool(self._client is not None and self._audio_ok and status.get("audio") is not False),
         }
+        if self._depth_shown:
+            stats["depth"] = self._depth_shown  # where the depth model ran for the frames shown now
         if self._source is not None:
             stats["source"] = self._source.name
         if status:  # the phone's STATUS: what it sends (its card 02) and its battery

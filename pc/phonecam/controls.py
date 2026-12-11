@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import heat
+from . import depth, heat
 from .effects import (GRADE_REGIONS, LENS_MODE_KEY, MIX_BANDS, SIMPLE_KEYS, SLIDERS, SLIDERS_BY_KEY, Adjustments,
                       advanced_in_use)
 from .lens import MODES as LENS_MODES
@@ -437,6 +437,10 @@ class ControlPanel(QWidget):
                 form.addRow(set_props(QLabel(section), role="section"))
                 self.heat_section = self.pickers[section] = HeatSection(self, form)
                 continue
+            if section == depth.SECTION:  # a switch, then the mode and its settings only while on
+                form.addRow(set_props(QLabel(section), role="section"))
+                self.depth_section = self.pickers[section] = DepthSection(self, form)
+                continue
             sliders = [sl for sl in SLIDERS if sl.section == section and sl.level != "simple"]
             banded = [sl for sl in sliders if sl.band]
             if banded:  # colour mix, colour grading: many sliders, so a header opens them
@@ -513,6 +517,9 @@ class ControlPanel(QWidget):
         heat_section = getattr(self, "heat_section", None)
         if heat_section is not None and not everything:
             heat_section._show()  # its palette and sliders only while Heat is on
+        depth_section = getattr(self, "depth_section", None)
+        if depth_section is not None and not everything:
+            depth_section._show()
         self._refresh_advanced()
 
     def _refresh_advanced(self) -> None:
@@ -1112,3 +1119,101 @@ def _palette_icon(index: int, w: int = 32, h: int = 12) -> QIcon:
         p.drawLine(x, 0, x, h - 1)
     p.end()
     return QIcon(pix)
+
+
+class DepthSection:
+    """The Depth section of the Effects card (depth.py): an on/off switch and a status line, then (only
+    while on) Depth view / Depth fog and that mode's settings. Duck-types BandPicker (`values`, `load`)
+    for the switch and the lists; the sliders are ordinary effect sliders."""
+
+    LIST_KEYS = ("depth", "depth_mode", "depth_palette", "depth_fog_colour")
+    VIEW_KEYS = ("depth_blend",)
+    FOG_KEYS = ("depth_fog", "depth_distance")
+
+    def __init__(self, panel: "ControlPanel", form: QFormLayout):
+        self._panel = panel
+        self._form = form
+        self.values = {k: 0.0 for k in self.LIST_KEYS}
+        self.check = QCheckBox("Depth effect (AI)")
+        self.check.setToolTip(depth.HINT)
+        self.check.toggled.connect(self._on_toggled)
+        form.addRow(self.check)
+        self.hint = set_props(QLabel(depth.HINT), role="hint")
+        self.hint.setWordWrap(True)
+        form.addRow(self.hint)
+        self.status = set_props(QLabel(""), role="hint")  # the model: downloading, starting, GPU / CPU
+        self.status.setWordWrap(True)
+        form.addRow(self.status)
+        self.mode = Segmented()
+        for label, mode in depth.MODES:
+            self.mode.addItem(label, mode)
+        self.mode.setToolTip("Depth view: near is warm, far is cool. Depth fog: far parts fade into a colour.")
+        self.mode.currentIndexChanged.connect(lambda i: self._on_list("depth_mode", i))
+        form.addRow(self.mode)
+        self.palette = QComboBox()
+        self.palette.setIconSize(QSize(32, 12))
+        for i, (name, heat_index) in enumerate(depth.PALETTES):
+            self.palette.addItem(_palette_icon(heat_index), name, i)
+        self.palette.currentIndexChanged.connect(lambda i: self._on_list("depth_palette", i))
+        form.addRow("Palette", self.palette)
+        self.fog_colour = QComboBox()
+        self.fog_colour.setIconSize(QSize(16, 12))
+        for i, (name, rgb) in enumerate(depth.FOG_COLOURS):
+            self.fog_colour.addItem(name, i)
+            if rgb is not None:
+                pix = QPixmap(16, 12)
+                pix.fill(QColor.fromRgbF(*rgb))
+                self.fog_colour.setItemIcon(i, QIcon(pix))
+        self.fog_colour.currentIndexChanged.connect(lambda i: self._on_list("depth_fog_colour", i))
+        self.rows: dict[str, SliderRow] = {}
+        for key in self.VIEW_KEYS + self.FOG_KEYS:
+            sl = SLIDERS_BY_KEY[key]
+            row = panel._effect_row()
+            row.slider.setProperty("effect", key)
+            panel.effect_sliders[key] = row
+            self.rows[key] = row
+            form.addRow(sl.label, row)
+        form.addRow("Fog colour", self.fog_colour)
+        self._show()
+
+    def settings_visible(self) -> bool:
+        return self._form.isRowVisible(self.mode)
+
+    def set_status(self, text: str) -> None:
+        self.status.setText(text)
+        self._show()
+
+    def _show(self) -> None:
+        shown = self._panel.advanced_check.isChecked()
+        on = bool(self.values["depth"]) and shown
+        fog = int(self.values["depth_mode"]) == depth.FOG
+        self._form.setRowVisible(self.status, shown and bool(self.status.text()))
+        self._form.setRowVisible(self.mode, on)
+        for w, visible in ((self.palette, not fog), (self.fog_colour, fog)):
+            self._form.setRowVisible(w, on and visible)
+        for key, row in self.rows.items():
+            self._form.setRowVisible(row, on and (key in self.FOG_KEYS) == fog)
+
+    def _on_toggled(self, on: bool) -> None:
+        self.values["depth"] = 1.0 if on else 0.0
+        self._show()
+        self._panel.effects_changed.emit(self._panel.effects())
+
+    def _on_list(self, key: str, index: int) -> None:
+        self.values[key] = float(max(0, index))
+        self._show()
+        self._panel.effects_changed.emit(self._panel.effects())
+
+    def load(self, adj: Adjustments) -> None:
+        self.values = {k: float(getattr(adj, k)) for k in self.LIST_KEYS}
+        self.values["depth"] = 1.0 if adj.depth else 0.0
+        widgets = (self.check, self.mode, self.palette, self.fog_colour)
+        for w in widgets:
+            w.blockSignals(True)
+        self.check.setChecked(bool(adj.depth))
+        self.mode.setCurrentIndex(max(0, self.mode.findData(int(adj.depth_mode))))
+        self.palette.setCurrentIndex(int(adj.depth_palette))
+        self.fog_colour.setCurrentIndex(int(adj.depth_fog_colour))
+        for w in widgets:
+            w.blockSignals(False)
+        self._show()

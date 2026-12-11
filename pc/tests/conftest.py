@@ -30,6 +30,20 @@ def _no_update_check(monkeypatch):
     monkeypatch.setattr(updates, "ENABLED", False)
 
 
+@pytest.fixture(autouse=True)
+def _no_depth_model(monkeypatch, tmp_path):
+    """The depth model's folder is an empty temporary one (this PC may have the real 50 MB model) and nothing
+    is downloaded; test_depth.py's one real-model test opts back in."""
+    from phonecam import depth
+
+    monkeypatch.setattr(depth, "models_dir", lambda: tmp_path / "models")
+
+    def no_download(*_a, **_k):
+        raise depth.DownloadError("no downloads in tests")
+
+    monkeypatch.setattr(depth, "download_model", no_download)
+
+
 @pytest.fixture
 def fake_phone():
     phone = FakePhone()
