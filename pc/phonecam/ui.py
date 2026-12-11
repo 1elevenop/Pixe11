@@ -1269,8 +1269,11 @@ class MainWindow(QMainWindow):
             return
         # The preview shows the output, so invert what was really applied (incl. the phone's rotation).
         size = self._pipeline.output_size
-        if size is not None:  # undo Zoom & Pan first, then the rotation and mirroring
-            x, y = unzoom(x, y, self._pipeline.zoom_crop(*size), *size)
+        if size is not None:  # undo the lens, then Zoom & Pan, then the rotation and mirroring
+            point = self._pipeline.unlens(x, y)
+            if point is None:  # outside the lens circle: nothing there to focus on
+                return
+            x, y = unzoom(*point, self._pipeline.zoom_crop(*size), *size)
         sx, sy = preview_to_stream(x, y, *self._pipeline.effective_transform())
         self._send_control({"cmd": "focus_point", "x": round(sx, 4), "y": round(sy, 4)})
 
@@ -1308,6 +1311,7 @@ class MainWindow(QMainWindow):
         adj = self.controls.effects()
         z = (adj.fx_zoom, adj.fx_pan_x, adj.fx_pan_y)
         self._pipeline.set_zoom(*z)  # instant: no preparation needed
+        self._pipeline.set_lens(adj.fx_lens, int(adj.fx_lens_mode))  # its map is built off the video thread
         look = LOOKS_BY_KEY.get(self.controls.look_key())
         strength = self.controls.look_strength_pct() / 100
         target = (look.key if look else None, strength, adj)

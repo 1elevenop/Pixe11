@@ -1342,3 +1342,64 @@ def test_capture_folders_default_to_pictures_and_videos(qapp, settings, tmp_path
         win.settings_panel.hide()
     finally:
         win.close()
+
+
+def test_effects_lens_strength_and_mode_are_remembered_and_reset(qapp, settings):
+    from phonecam import lens
+
+    win, _ = make_window(settings)
+    c = win.controls
+    assert [c.lens_mode.itemText(i) for i in range(c.lens_mode.count())] == ["Fill", "Circle"]
+    seen = []
+    c.effects_changed.connect(seen.append)
+    c.effect_sliders["fx_lens"].slider.setValue(-40)
+    c.lens_mode.setCurrentIndex(1)
+    assert seen and seen[-1].fx_lens == -40 and seen[-1].fx_lens_mode == lens.CIRCLE
+    assert _wait(qapp, lambda: win._pipeline._lens_target == (-40.0, lens.CIRCLE))
+    assert win._pipeline._colour is None  # the lens never touches the colour table
+    assert settings.value("effects/fx_lens_mode", type=float) == 1
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.controls.effects() == Adjustments(fx_lens=-40, fx_lens_mode=1)
+    assert win2.controls.lens_mode.currentText() == "Circle"
+    win2.controls.effects_reset_button.click()
+    assert win2.controls.effects().is_identity and win2.controls.lens_mode.currentText() == "Fill"
+    win2.close()
+
+
+def test_preview_click_focus_maps_through_the_lens(qapp, settings):
+    import av
+
+    from phonecam import lens
+
+    win, _ = make_window(settings)
+    sent = []
+    win._pipeline.send_control = lambda cmd: sent.append(cmd) or True
+    try:
+        win.resize(1200, 700)
+        win.show()
+        win.controls.set_hello(FULL_HELLO)
+        win._connected = True
+        pl = win._pipeline
+        pl.LENS_ASYNC = False
+        pl.set_lens(60, lens.CIRCLE)
+        frame = np.full((540 * 3 // 2, 960), 128, np.uint8)
+        pl._transformed(av.VideoFrame.from_ndarray(frame, format="nv12"))
+        win.preview.set_frame(np.zeros((540, 960, 3), np.uint8))
+        qapp.processEvents()
+        rect = win.preview._image_rect()
+
+        def click(fx, fy):
+            pos = QPointF(rect.x() + rect.width() * fx, rect.y() + rect.height() * fy).toPoint()
+            QTest.mouseClick(win.preview, Qt.MouseButton.LeftButton, pos=pos)
+
+        click(0.04, 0.06)  # outside the circle: nothing to focus on
+        assert sent == []
+        click(0.6, 0.5)  # inside: sent where that point came from (barrel: nearer the centre)
+        assert len(sent) == 1 and sent[0]["cmd"] == "focus_point"
+        x, y = lens.source_point(0.6, 0.5, 60, lens.CIRCLE, 960, 540)
+        assert sent[0]["x"] == pytest.approx(x, abs=0.01) and sent[0]["y"] == pytest.approx(y, abs=0.01)
+        assert 0.5 < sent[0]["x"] < 0.595
+    finally:
+        win.close()

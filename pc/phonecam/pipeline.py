@@ -27,7 +27,7 @@ import numpy as np
 
 from .audio import MIC_FALLBACK, AudioOut
 from .decoder import Decoder
-from . import gpu
+from . import gpu, lens
 from .lut import NV12Tables
 from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
@@ -152,6 +152,7 @@ class Pipeline:
     # ZOOM_TAU). Tests set both to 0 (tests/conftest.py) unless they test the easing.
     FADE_S = 0.25
     ZOOM_TAU = 0.08
+    LENS_ASYNC = True  # build a new lens map off the video thread (the old one stays until it is ready)
 
     def __init__(
         self,
@@ -173,6 +174,9 @@ class Pipeline:
         self._aspect: float | None = None  # the output's picture shape (set_aspect); None = full frame
         self.output_size: tuple[int, int] | None = None  # (w, h) of the last output frame
         self._max_h: int | None = None  # output quality cap (set_output_max)
+        self._lens_target = (0.0, lens.FILL)  # Effects card Lens strength and mode (set_lens)
+        self._lens_shown: lens.LensMap | None = None  # the map the last frame used (unlens maps clicks by it)
+        self._lens_building: tuple | None = None  # the key a background build is making
 
         self.on_preview: Callable[[np.ndarray], None] = _noop
         self.on_stats: Callable[[dict], None] = _noop
@@ -365,6 +369,51 @@ class Pipeline:
 
         z, px, py = self._zoom
         return zoom_crop(Adjustments(fx_zoom=z, fx_pan_x=px, fx_pan_y=py), w, h) if z else None
+
+    def set_lens(self, strength: float, mode: int) -> None:
+        """Effects card Lens: Strength -100..100 (0 = off, negative = pincushion), mode lens.FILL / CIRCLE."""
+        self._lens_target = (float(strength), int(mode))
+
+    def _lens_for(self, w: int, h: int) -> lens.LensMap | None:
+        """The lens map for a w x h output (worker thread). A new one is built in the background; until it
+        is ready the previous map of this size (or none) is used, so the video never waits for it."""
+        strength, mode = self._lens_target
+        if not lens.is_on(strength) or w % 2 or h % 2 or w < 4 or h < 4:
+            self._lens_shown = None
+            return None
+        vw, vh = lens.visible_size(w, h, self._aspect)
+        m = lens.cached(strength, mode, w, h, vw, vh)
+        if m is None and not self.LENS_ASYNC:
+            m = lens.lens_map(strength, mode, w, h, vw, vh)
+        if m is None:
+            key = (strength, mode, w, h, vw, vh)
+            if self._lens_building != key:
+                self._lens_building = key
+                cpu = not gpu.available() or self._gpu_failed
+
+                def build() -> None:
+                    try:
+                        built = lens.lens_map(*key)
+                        if cpu:
+                            built.cpu_arrays()
+                    except Exception:
+                        log.exception("lens map failed")
+                    finally:
+                        if self._lens_building == key:
+                            self._lens_building = None
+
+                threading.Thread(target=build, name="phonecam-lens", daemon=True).start()
+            old = self._lens_shown
+            m = old if old is not None and (old.w, old.h) == (w, h) else None
+        self._lens_shown = m
+        return m
+
+    def unlens(self, x: float, y: float) -> tuple[float, float] | None:
+        """A point (0..1) of the last output frame before the lens; None outside the Circle mode's circle."""
+        m = self._lens_shown
+        if m is None:
+            return x, y
+        return lens.source_point(x, y, m.strength, m.mode, m.w, m.h, m.vw, m.vh)
 
     def set_colour(self, tables: NV12Tables | None) -> None:
         """The output's colour table (colour.ColourBaker: LUT + look colour + effects colour);
@@ -618,8 +667,10 @@ class Pipeline:
         tw, th = (h0, w0) if rotate % 180 else (w0, h0)
         crop = self.zoom_crop(tw, th)
         out = capped_size(tw, th, self._max_h)
-        if crop is None and out == (tw, th) and (mirror or flip or rotate or colour is not None or fx is not None):
-            done = self._gpu_chain(frame.to_ndarray(), w0, h0, mirror, flip, rotate, colour, fx)
+        lm = self._lens_for(*out)  # after mirror/rotate and Zoom, before the colour table (lens.py)
+        if crop is None and out == (tw, th) and (mirror or flip or rotate or colour is not None or fx is not None
+                                                 or lm is not None):
+            done = self._gpu_chain(frame.to_ndarray(), w0, h0, mirror, flip, rotate, colour, fx, lm)
             if done is not None:
                 buf, w, h = done
                 self.output_size = (w, h)
@@ -630,12 +681,14 @@ class Pipeline:
             buf, changed = nv12_zoom(buf, w, h, crop or (0, 0, w, h), out), True
             w, h = out
         self.output_size = (w, h)
-        if colour is not None or fx is not None:
-            done = self._gpu_chain(buf, w, h, False, False, 0, colour, fx)
+        if colour is not None or fx is not None or lm is not None:
+            done = self._gpu_chain(buf, w, h, False, False, 0, colour, fx, lm)
             if done is not None:
                 return done[0], w, h, True
         self._gpu_used = False  # the CPU from here (the look's effects may still go to the GPU)
         owned = False
+        if lm is not None:
+            buf, changed, owned = lm.apply(buf), True, True
         if colour is not None and not (w % 2 or h % 2):
             buf, changed, owned = colour.apply(buf, w, h), True, True  # a new buffer of our own
         if look is not None and not (w % 2 or h % 2):
@@ -658,7 +711,7 @@ class Pipeline:
         self._message(f"GPU effects stopped ({e}); using the CPU instead")
 
     def _gpu_chain(self, buf: np.ndarray, w: int, h: int, mirror: bool, flip: bool, rotate: int,
-                   colour, fx) -> tuple[np.ndarray, int, int] | None:
+                   colour, fx, lm=None) -> tuple[np.ndarray, int, int] | None:
         """Transform + colour + effects on the GPU; None (use the CPU) when it can't."""
         if w % 2 or h % 2:
             return None
@@ -667,7 +720,7 @@ class Pipeline:
             if g is None:
                 self._gpu_used = False
                 return None
-            done = g.process(buf, w, h, mirror, flip, rotate, tables=colour, proc=fx)
+            done = g.process(buf, w, h, mirror, flip, rotate, tables=colour, proc=fx, lens=lm)
             self._gpu_used = True
             return done
         except Exception as e:

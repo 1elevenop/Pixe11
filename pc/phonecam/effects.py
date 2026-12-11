@@ -91,6 +91,11 @@ SLIDERS += [Slider(key, label, lo, hi, 1, section, spatial=True) for key, label,
     ('fx_pan_x', 'Pan X', -100, 100, 'Frame'),
     ('fx_pan_y', 'Pan Y', -100, 100, 'Frame'),
 ]]
+# Fisheye lens (lens.py): Strength (negative = pincushion) and the mode, 0 = Fill / 1 = Circle (shown as a
+# Fill/Circle choice in the card, not a slider). A remap of the frame, so never in the colour table.
+LENS_MODE_KEY = "fx_lens_mode"
+SLIDERS += [Slider("fx_lens", "Strength", -100, 100, 1, "Lens", spatial=True),
+            Slider(LENS_MODE_KEY, "Mode", 0, 1, 1, "Lens", spatial=True)]
 SLIDERS = [replace(sl, zero_label="Auto") if sl.key == "fx_grain_size" else sl for sl in SLIDERS]
 # Heat (heat.py): a thermal-camera look baked last into the colour table. On/off and the palette
 # are a switch and a list in the card; they are stored like sliders (0 = off / the first palette).
@@ -187,6 +192,8 @@ class Adjustments:
     fx_zoom: float = 0.0
     fx_pan_x: float = 0.0
     fx_pan_y: float = 0.0
+    fx_lens: float = 0.0
+    fx_lens_mode: float = 0.0
     heat: float = 0.0
     heat_palette: float = 0.0
     heat_centre: float = 0.0

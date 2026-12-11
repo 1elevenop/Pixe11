@@ -33,7 +33,9 @@ from PySide6.QtWidgets import (
 )
 
 from . import heat
-from .effects import GRADE_REGIONS, MIX_BANDS, SIMPLE_KEYS, SLIDERS, SLIDERS_BY_KEY, Adjustments, advanced_in_use
+from .effects import (GRADE_REGIONS, LENS_MODE_KEY, MIX_BANDS, SIMPLE_KEYS, SLIDERS, SLIDERS_BY_KEY, Adjustments,
+                      advanced_in_use)
+from .lens import MODES as LENS_MODES
 from .looks import LOOKS
 from .presets import Preset
 from .theme import SPACE, mono, set_props
@@ -447,7 +449,9 @@ class ControlPanel(QWidget):
             else:
                 form.addRow(set_props(QLabel(section), role="section"))
             for sl in sliders:
-                if not sl.band:
+                if sl.key == LENS_MODE_KEY:  # a Fill / Circle choice, not a slider
+                    form.addRow(sl.label, self._build_lens_mode())
+                elif not sl.band:
                     self._add_effect_slider(form, sl)
             if banded:
                 self._effect_groups[section] = (header, range(start, form.rowCount()))
@@ -540,6 +544,14 @@ class ControlPanel(QWidget):
             yield
         finally:
             self._show_effect_rows()
+
+    def _build_lens_mode(self) -> Segmented:
+        self.lens_mode = Segmented()
+        for label, mode in LENS_MODES:
+            self.lens_mode.addItem(label, mode)
+        self.lens_mode.setToolTip("Fill: zoomed so no black shows. Circle: a round picture, black outside.")
+        self.lens_mode.currentIndexChanged.connect(lambda _i: self.effects_changed.emit(self.effects()))
+        return self.lens_mode
 
     def _build_preset_row(self) -> QWidget:
         """Preset: [list], and under it Save as / Save / more (one row was wider than the panel)."""
@@ -654,7 +666,7 @@ class ControlPanel(QWidget):
         for picker in self.pickers.values():
             for key, value in picker.values.items():
                 adj = adj.with_value(key, value)
-        return adj
+        return adj.with_value(LENS_MODE_KEY, float(self.lens_mode.currentData() or 0))
 
     def set_effects(self, adj: Adjustments) -> None:
         """Show `adj` on the sliders without emitting effects_changed."""
@@ -662,6 +674,9 @@ class ControlPanel(QWidget):
             self._configure_effect(row, SLIDERS_BY_KEY[key], getattr(adj, key))
         for picker in self.pickers.values():
             picker.load(adj)
+        self.lens_mode.blockSignals(True)
+        self.lens_mode.setCurrentIndex(max(0, self.lens_mode.findData(int(getattr(adj, LENS_MODE_KEY)))))
+        self.lens_mode.blockSignals(False)
         self._refresh_advanced()
 
     def _reset_effects(self) -> None:
