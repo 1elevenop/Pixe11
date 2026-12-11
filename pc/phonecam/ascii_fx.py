@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -116,6 +116,11 @@ def params(adj, text: str = "", accent: str = "#2F5BFF") -> AsciiParams | None:
                        background=int(adj.ascii_background) if int(adj.ascii_background) in range(3) else BLACK,
                        bg=int(adj.ascii_bg) & 0xFFFFFF, invert=bool(adj.ascii_invert),
                        contrast=float(adj.ascii_contrast))
+
+
+def without(adj):
+    """effects.Adjustments with the ASCII settings at 0 (for what doesn't depend on them)."""
+    return replace(adj, **dict.fromkeys(KEYS, 0.0))
 
 
 def yuv_of(rgb: int) -> tuple[int, int, int]:

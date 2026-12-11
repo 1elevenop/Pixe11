@@ -1309,7 +1309,7 @@ class MainWindow(QMainWindow):
         video. One at a time; changes meanwhile are folded into one follow-up."""
         if self._restoring:
             return
-        adj = self.controls.effects()
+        adj = ascii_fx.without(self.controls.effects())  # ASCII is _update_ascii's: no new look processor for it
         z = (adj.fx_zoom, adj.fx_pan_x, adj.fx_pan_y)
         self._pipeline.set_zoom(*z)  # instant: no preparation needed
         look = LOOKS_BY_KEY.get(self.controls.look_key())
