@@ -81,12 +81,12 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 21. ❌ Voice effects on PC with an NVIDIA GPU: NVIDIA Maxine Audio Effects SDK on the phone mic, between the
    phone's audio and VB-Cable (§5)
 22. ❌ The same voice effects on PCs without an NVIDIA GPU (AMD, Intel, no GPU), with a CPU fallback (§5)
-23. ❌ Simpler Effects card for people who don't know photo editing: fewer sliders in front, the rest behind
-   "Advanced" (§6)
-24. ❌ ASCII live effect with its own settings (§7 A)
+23. ✅ Simpler Effects card for people who don't know photo editing: fewer sliders in front, the rest behind
+   "Advanced" (§6, 2026-12-11; screenshots and README table still to update)
+24. ✅ ASCII live effect with its own settings (§7 A, 2026-12-12)
 25. ✅ Photo and record buttons at the bottom centre of the preview, save folders in Settings (§7 B, 2026-12-11)
-26. ❌ Heat (thermal) and depth effects (§7 C)
-27. ❌ Fisheye lens effect (§7 D)
+26. ✅ Heat (thermal) and depth effects (§7 C, 2026-12-12; depth background blur later)
+27. ✅ Fisheye lens effect (§7 D, 2026-12-12)
 28. ❌ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A)
 29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
    VB-CABLE how-to; saves battery (§8 B)
@@ -485,39 +485,42 @@ models take. The effects run on the PC, not the phone, so the phone's load does 
 - ❌ Measure CPU load and delay on a slower PC so the fallback does not make the video stutter
 - ❌ Same test clips as A; write down how close the CPU result comes to Maxine
 
-### 6. Simpler Effects card (requested 2026-12-11) ❌
+### 6. Simpler Effects card (requested 2026-12-11) ✅ (2026-12-11, except the last line)
 Card 06 has about 60 sliders today (6 light & tone, 4 colour, 24 colour mix, 14 colour grading, 12 spatial and
 frame). That is a lot for someone who just wants to look better on a call. Plan: a short **Simple** view by default,
 with everything else behind an **Advanced** switch. Nothing is deleted from the engine, so looks, presets and
 saved values keep working; a preset can still set hidden sliders.
 
-- ❌ Simple view (default), plain names, about 8 sliders:
+- ✅ Simple view (default), plain names, about 8 sliders (`effects.SIMPLE`; Look stays in its own card):
   Look + Look strength · Brightness (Exposure) · Contrast · Warmth (Temperature) · Colour (Saturation) ·
   Sharpen · Vignette · Zoom
-- ❌ Advanced view (switch in the card, remembered): Highlights, Shadows, Whites, Blacks, Tint, Vibrance,
+- ✅ Advanced view (switch in the card, remembered as `effects/advanced`): Highlights, Shadows, Whites, Blacks, Tint, Vibrance,
   Colour mix, Colour grading, Clarity, Glow, Grain + Grain size, Pan X / Pan Y, and the rarer ones below
-- ❌ Candidates to remove from the UI (the user decides): Halation (close to Glow), Chromatic aberration and
+- ➖ Candidates to remove from the UI (the user decides; nothing removed yet): Halation (close to Glow), Chromatic aberration and
   Light leaks (rarely wanted on a call), Grain size (keep Auto). Colour mix and Colour grading could fold into
   one "Colour (advanced)" section that starts collapsed
-- ❌ A one-line hint under each Simple slider ("Makes the picture warmer or cooler")
-- ❌ If a hidden slider is not at 0, show "Advanced settings in use" so the picture never changes for no
+- ✅ A one-line hint under each Simple slider ("Makes the picture warmer or cooler")
+- ✅ If a hidden slider is not at 0, show "Advanced settings in use" so the picture never changes for no
   visible reason; Reset all still resets everything
 - ❌ Update the tests, the screenshots (`pc/tools/screenshots.py`) and the README feature table
 
-### 7. More features (requested 2026-12-11) ❌
+### 7. More features (requested 2026-12-11) ✅ (2026-12-12; depth background blur later)
 New effects go in the same chain as the others (`pipeline._transformed`), on the GPU first with a CPU fallback,
 and each must keep 1080p at 30 fps (aim 60). They are styles, so each one is a single switch or choice in the
-Simple view (§6), with its settings shown only while it is on.
+Simple view (§6), with its settings shown only while it is on. Done: the Simple view shows Heat, ASCII, Lens and
+Depth, each with its settings only while on; they do not count as "Advanced settings in use".
 
-**A. ASCII live effect**
-- ❌ Turns the picture into text characters, live: each cell of the frame becomes one character picked by brightness
-- ❌ Settings: cell size (character size), character set (Classic ` .:-=+*#%@`, Blocks `░▒▓█`, Binary `01`, Custom
+**A. ASCII live effect** ✅ (2026-12-12)
+- ✅ Turns the picture into text characters, live: each cell of the frame becomes one character picked by brightness
+- ✅ Settings: cell size (character size), character set (Classic ` .:-=+*#%@`, Blocks `░▒▓█`, Binary `01`, Custom
   text box), colour (original colours / one colour / green terminal / the accent), background (black / transparent
   to the picture / custom colour), invert, contrast boost
-- ❌ GPU: one shader pass with a glyph atlas texture (Geist Mono, already bundled); CPU fallback renders it at
+- ✅ GPU: one shader pass with a glyph atlas texture (Geist Mono, already bundled); CPU fallback renders it at
   cell resolution, so it stays cheap. Goes after the colour table and before the aspect bars
-- ❌ Presets: "Matrix", "Typewriter", "Colour ASCII"; savable like the other presets
-- ❌ Tests: the same picture gives the same characters on GPU and CPU; measure ms per 1080p frame
+- ✅ Presets: "Matrix", "Typewriter", "Colour ASCII"; savable like the other presets
+- ✅ Tests: the same picture gives the same bytes on GPU and CPU (`test_gpu.py`, 18 cases incl. cells cut by the
+  edges). Measured per 1080p frame (`tools/bench_pipeline.py`): GPU 1.8–2.1 ms, CPU 4.9–7.1 ms (16 ms with the
+  dimmed picture behind)
 
 **B. Photo and record buttons (bottom centre of the preview)** ✅ (2026-12-11)
 - ✅ Two round buttons centred under the preview, like a phone camera app (`capture_bar.py`): **Photo** (Lucide
@@ -543,24 +546,26 @@ Simple view (§6), with its settings shown only while it is on.
   `test_pipeline.py::test_photo_and_recorder_get_the_output_frames`, `test_ui.py` capture tests (fake phone ->
   photo + video with audio -> disconnect while recording)
 
-**C. Heat and depth effects**
-- ❌ Heat (thermal camera look): brightness mapped to a heat palette (black → purple → red → yellow → white;
+**C. Heat and depth effects** ✅ (2026-12-12; background blur later)
+- ✅ Heat (thermal camera look, `heat.py`): brightness mapped to a heat palette (black → purple → red → yellow → white;
   also Ironbow, Rainbow, White-hot, Black-hot). It is a colour function, so it bakes into the one colour table and
   costs nothing extra per frame. Settings: palette, range, blend with the original. It is a look, not real
   temperature: say so in the hint
-- ❌ Depth: a depth map from an AI model on the PC (e.g. Depth Anything small, ONNX Runtime with DirectML, so it
-  works on NVIDIA, AMD and Intel GPUs; CPU at a lower rate). Measure the model's ms per frame first; run it at a
-  lower size and rate (e.g. 256 px, 10–15 fps) and smooth between frames if needed
-- ❌ Depth uses: "Depth view" (depth shown as colours, near = warm, far = cool), "Depth fog" (far parts fade into
-  a colour) and, later, background blur (the "Background blur" idea from §3's dropped list)
-- ❌ Check the model's licence before bundling, and the download size it adds
+- ✅ Depth (`depth.py`): Depth Anything V2 Small fp16 (Apache-2.0, 50 MB, downloaded on first switch-on after a
+  question, sha256 checked). Measured on an RTX 3080 Ti: model 5.5 ms on the GPU (DirectML, 364×210, fixed input
+  size), 65 ms on the CPU (266×154); depth pass per 1080p frame 2 ms GPU, 21 ms CPU; video stays at 30 fps with
+  Depth fog either way (maps at 15/s GPU, 10/s CPU, smoothed). ONNX Runtime with DirectML, so it works on NVIDIA,
+  AMD and Intel GPUs; the CPU is the fallback
+- ✅ Depth uses: "Depth view" (depth shown as colours, near = warm, far = cool), "Depth fog" (far parts fade into
+  a colour) and, later, background blur ❌ (the "Background blur" idea from §3's dropped list)
+- ✅ Check the model's licence before bundling, and the download size it adds
 
-**D. Fisheye lens effect**
-- ❌ Barrel distortion like a fisheye / GoPro lens: Strength (negative = pincushion), Zoom-to-fill (no black
+**D. Fisheye lens effect** ✅ (2026-12-12)
+- ✅ Barrel distortion like a fisheye / GoPro lens: Strength (negative = pincushion), Zoom-to-fill (no black
   corners) or Circle (round frame with black outside)
-- ❌ GPU: one remap in the first shader pass (texture lookups, near free); CPU fallback with a precomputed map,
+- ✅ GPU: one remap in the first shader pass (about 1.3 ms per 1080p frame) (texture lookups, near free); CPU fallback with a precomputed map,
   rebuilt only when the slider changes. Works with Zoom & Pan and the aspect bars
-- ❌ Tap-to-focus must map through the distortion so the phone focuses where the user tapped
+- ✅ Tap-to-focus must map through the distortion so the phone focuses where the user tapped
 
 ### 8. More features, second list (requested 2026-12-11) ❌
 
