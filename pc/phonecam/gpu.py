@@ -266,10 +266,10 @@ class GpuError(RuntimeError):
 
 def prepare() -> bool:
     """On the GUI thread, once: make the offscreen surface the worker threads draw on.
-    False (and the CPU is used) when EYEX1_NO_GPU is set or OpenGL 3.3 is not available."""
+    False (and the CPU is used) when PIXE11_NO_GPU is set or OpenGL 3.3 is not available."""
     global _surface, _GL
-    if os.environ.get("EYEX1_NO_GPU"):
-        log.info("GPU off (EYEX1_NO_GPU)")
+    if os.environ.get("PIXE11_NO_GPU"):
+        log.info("GPU off (PIXE11_NO_GPU)")
         return False
     try:
         from PySide6 import QtOpenGL

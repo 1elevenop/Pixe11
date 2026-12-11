@@ -1,7 +1,7 @@
 """The app side of the Windows (Media Foundation) camera buffer: phonecam.vcam.MFOutput.
 
-A fake media source creates a Local\\ mapping with the same layout as pc/native/eyex1-mfcam/src/SharedFrames.h
-(the C++ reader side is tested by eyex1mftest.exe)."""
+A fake media source creates a Local\\ mapping with the same layout as pc/native/pixe11-mfcam/src/SharedFrames.h
+(the C++ reader side is tested by pixe11mftest.exe)."""
 import ctypes
 import itertools
 import os
@@ -28,7 +28,7 @@ class FakeSource:
         k.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
         k.CloseHandle.argtypes = [ctypes.c_void_p]
         self.k = k
-        self.name = f"Local\\EyeX1MF_PyTest_{os.getpid()}_{next(_names)}"
+        self.name = f"Local\\Pixe11MF_PyTest_{os.getpid()}_{next(_names)}"
         self.handle = k.CreateFileMappingW(ctypes.c_void_p(-1), None, 0x04, 0, vcam._MF_TOTAL, self.name)
         self.addr = k.MapViewOfFile(self.handle, 0x0006, 0, 0, vcam._MF_TOTAL)
         raw = (ctypes.c_uint8 * vcam._MF_TOTAL).from_address(self.addr)
@@ -86,7 +86,7 @@ def test_no_buffer_yet_is_a_quiet_no_op_with_throttled_retries(monkeypatch):
 
     monkeypatch.setattr(vcam, "_Mapping", counting)
     clock = Clock()
-    out = MFOutput(mapping="Local\\EyeX1MF_DoesNotExist", clock=clock)
+    out = MFOutput(mapping="Local\\Pixe11MF_DoesNotExist", clock=clock)
     out.send(nv12(1920, 1080), 1920, 1080, 30)
     out.send(nv12(1920, 1080), 1920, 1080, 30)
     clock.t = 0.6
@@ -206,7 +206,7 @@ def test_fan_out_fails_only_when_every_output_fails():
 
 
 def _installed(monkeypatch, tmp_path, ds: bool, mf: bool) -> None:
-    for attr, name, on in (("INSTALLED_DLL", "eyex1cam.dll", ds), ("MF_INSTALLED_DLL", "eyex1mfcam.dll", mf)):
+    for attr, name, on in (("INSTALLED_DLL", "pixe11cam.dll", ds), ("MF_INSTALLED_DLL", "pixe11mfcam.dll", mf)):
         path = tmp_path / name
         if on:
             path.write_bytes(b"")

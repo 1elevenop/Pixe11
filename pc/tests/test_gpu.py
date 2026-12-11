@@ -117,7 +117,7 @@ print(json.dumps(res))
 @pytest.fixture(scope="module")
 def gpu_results():
     env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
-    env.pop("EYEX1_NO_GPU", None)
+    env.pop("PIXE11_NO_GPU", None)
     try:
         run = subprocess.run([sys.executable, "-c", _SCRIPT], cwd=PC, env=env, capture_output=True,
                              text=True, timeout=180)
@@ -345,7 +345,7 @@ print(json.dumps(res))
 @pytest.fixture(scope="module")
 def lens_gpu_results():
     env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
-    env.pop("EYEX1_NO_GPU", None)
+    env.pop("PIXE11_NO_GPU", None)
     try:
         run = subprocess.run([sys.executable, "-c", _LENS_SCRIPT], cwd=PC, env=env, capture_output=True,
                              text=True, timeout=180)
@@ -381,7 +381,7 @@ def test_pipeline_sends_the_lens_to_the_gpu(lens_gpu_results):
 
 def test_gpu_ascii_gives_the_cpu_bytes():
     env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
-    env.pop("EYEX1_NO_GPU", None)
+    env.pop("PIXE11_NO_GPU", None)
     try:
         run = subprocess.run([sys.executable, "-c", _ASCII_SCRIPT], cwd=PC, env=env, capture_output=True,
                              text=True, timeout=120)
@@ -460,7 +460,7 @@ print(json.dumps(res))
 @pytest.fixture(scope="module")
 def depth_gpu_results():
     env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
-    env.pop("EYEX1_NO_GPU", None)
+    env.pop("PIXE11_NO_GPU", None)
     try:
         run = subprocess.run([sys.executable, "-c", _DEPTH_SCRIPT], cwd=PC, env=env, capture_output=True,
                              text=True, timeout=180)

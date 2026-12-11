@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("EYEX1_NO_GPU", "1")
+os.environ.setdefault("PIXE11_NO_GPU", "1")
 os.environ.setdefault("QT_SCALE_FACTOR", "2")  # 3200x1800 grabs: sharp on high-DPI screens and in the README
 
 from PySide6.QtCore import QSettings  # noqa: E402

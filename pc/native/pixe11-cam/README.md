@@ -7,4 +7,4 @@ softcam-based camera. The PC app sends frames to it through the exported `scCrea
 `scSendFrame` / `scDeleteCamera` functions (BGR24 frames).
 
 Build (VS 2022 Build Tools, x64): `pc\tools\build_vcam.ps1`. Register once (admin):
-`regsvr32 eyex1cam.dll`; unregister with `regsvr32 /u eyex1cam.dll`.
+`regsvr32 pixe11cam.dll`; unregister with `regsvr32 /u pixe11cam.dll`.

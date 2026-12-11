@@ -10,9 +10,9 @@ colour / effects, and feeds the Pixe11 DirectShow camera (video) and VB-Cable (a
 
 - `android/`: Kotlin phone app (Camera2, MediaCodec, foreground service). Package `dev.phonecam`, minSdk 28, no third-party libraries.
 - `pc/`: Python 3.14 + PySide6 Windows app, managed with uv. Package `phonecam`.
-- `pc/native/eyex1-cam/`: the virtual camera driver (fork of softcam, C++).
+- `pc/native/pixe11-cam/`: the virtual camera driver (fork of softcam, C++).
 - `protocol.md`: the wire protocol (TCP 4747, mDNS `_phonecam._tcp`). `protocol/vectors.json`: shared test vectors checked by both `pc/tests/test_protocol.py` and `android/.../net/ProtocolTest.kt`.
-- The project was called PhoneCam, then EyeX1 (renamed to Pixe11 on 2026-12-05). Code identifiers, the QSettings store (`PhoneCam/PhoneCam`) and the protocol keep PhoneCam on purpose. The install folder `C:\Program Files\EyeX1`, the camera DLL names, shared-memory names and CLSIDs, `pc/native/eyex1-*` and `EYEX1_*` variables keep EyeX1 (preset files are written with `pixe11_preset`; files with `eyex1_preset` still load), so existing installs keep working. Only user-facing text says Pixe11. `phonecam.appdata` moves `%LOCALAPPDATA%\EyeX1` to `Pixe11` once.
+- The project was called PhoneCam, then EyeX1 (renamed to Pixe11 on 2026-12-05). Code identifiers, the QSettings store (`PhoneCam/PhoneCam`) and the protocol keep PhoneCam on purpose. Everything EyeX1 was renamed to Pixe11 on 2026-12-12 (install folder `C:\Program Files\Pixe11`, `pixe11cam.dll` / `pixe11mfcam.dll`, shared-memory names, `pc/native/pixe11-*`, `PIXE11_*` variables); the camera CLSIDs did not change, so apps keep the camera they picked. EyeX1 is left only where old installs and files are read: `install_vcam.ps1` / `install_mfcam.ps1` remove an EyeX1 install first, `vcam.py` uses one until then, presets with `eyex1_preset` load, the old camera name is skipped as a source. `phonecam.appdata` moves `%LOCALAPPDATA%\EyeX1` to `Pixe11` once.
 
 `ROADMAP.md` is the living plan: ✅ done / ❌ not done. Update its marks (and add new items and measured numbers) in the same change as the work.
 
@@ -45,7 +45,7 @@ drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.
   Start (`uiautomator dump` for its bounds), read the code with `adb exec-out run-as dev.phonecam cat
   shared_prefs/phonecam.xml`, `adb forward`, then `tools/probe_phone.py 127.0.0.1 CODE --port N`.
 
-Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (one UAC prompt; `-Uninstall` removes both). On Windows 11 they also build and install the Media Foundation camera (`build_mfcam.ps1`, `install_mfcam.ps1`); `-WindowsCameraOnly` installs it alone (Windows serves a virtual camera to one app at a time, so the DirectShow camera stays by default). Installing stops Frame Server, which interrupts any camera in use. Installing also lists "Pixe11" in Windows' installed apps (HKLM `...\Uninstall\Pixe11`, scripts copied to `C:\Program Files\EyeX1\uninstall`); its Uninstall removes the cameras and the listing, not the portable app folder.
+Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (one UAC prompt; `-Uninstall` removes both). On Windows 11 they also build and install the Media Foundation camera (`build_mfcam.ps1`, `install_mfcam.ps1`); `-WindowsCameraOnly` installs it alone (Windows serves a virtual camera to one app at a time, so the DirectShow camera stays by default). Installing stops Frame Server, which interrupts any camera in use. Installing also lists "Pixe11" in Windows' installed apps (HKLM `...\Uninstall\Pixe11`, scripts copied to `C:\Program Files\Pixe11\uninstall`); its Uninstall removes the cameras and the listing, not the portable app folder.
 
 Version: the root `VERSION` file is the one source (`phonecam/version.py`; the Android build makes versionName and versionCode = major·10000+minor·100+patch from it). Both apps check GitHub `releases/latest` (at most every 6 h, quiet offline) and show "Update available" when the tag is newer (`phonecam/updates.py` + `update_bar.py`, `UpdateCheck.kt`); `docs/releasing.md` is the publish guide. Tests switch the check off in `tests/conftest.py`.
 
@@ -58,7 +58,7 @@ Notes:
 - The Desktop/Start-menu shortcuts (`pc\tools\make_shortcut.ps1`) point at `pc\dist\Pixe11\Pixe11.exe` of the checkout they were made from.
 - PyInstaller cannot replace the build while `Pixe11.exe` is running.
 - The UI tests use Qt's `offscreen` platform, which has no OpenGL. So `tests/test_gpu.py` runs the GPU check in a subprocess with `QT_QPA_PLATFORM=windows`, and skips on machines without OpenGL 3.3.
-- `EYEX1_NO_GPU=1` forces the CPU path.
+- `PIXE11_NO_GPU=1` forces the CPU path.
 
 ## PC architecture
 

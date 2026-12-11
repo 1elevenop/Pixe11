@@ -1,7 +1,7 @@
-// eyex1mfreg: registers the Pixe11 Media Foundation camera with Windows (MFCreateVirtualCamera, Windows 11).
-//   eyex1mfreg install      System lifetime, all users; survives reboots (needs admin; the DLL must be registered)
-//   eyex1mfreg uninstall    removes the System camera (needs admin)
-//   eyex1mfreg hold <sec>   Session lifetime, current user, for <sec> seconds; for development, no admin
+// pixe11mfreg: registers the Pixe11 Media Foundation camera with Windows (MFCreateVirtualCamera, Windows 11).
+//   pixe11mfreg install      System lifetime, all users; survives reboots (needs admin; the DLL must be registered)
+//   pixe11mfreg uninstall    removes the System camera (needs admin)
+//   pixe11mfreg hold <sec>   Session lifetime, current user, for <sec> seconds; for development, no admin
 // Prints each HRESULT; exit code 0 on success.
 #include <windows.h>
 #include <mfapi.h>
@@ -12,7 +12,7 @@
 #pragma comment(lib, "mfsensorgroup.lib")
 #pragma comment(lib, "ole32.lib")
 
-static const wchar_t* CLSID_EYEX1_MF = L"{31CE3E79-FA45-4445-AC75-A9C3BE13BC5B}";
+static const wchar_t* CLSID_PIXE11_MF = L"{31CE3E79-FA45-4445-AC75-A9C3BE13BC5B}";
 static const wchar_t* CAMERA_NAME = L"Pixe11";
 
 static int Fail(const wchar_t* what, HRESULT hr)
@@ -25,7 +25,7 @@ int wmain(int argc, wchar_t** argv)
 {
     if (argc < 2)
     {
-        wprintf(L"usage: eyex1mfreg install | uninstall | hold <seconds>\n");
+        wprintf(L"usage: pixe11mfreg install | uninstall | hold <seconds>\n");
         return 2;
     }
     const bool install = wcscmp(argv[1], L"install") == 0;
@@ -48,7 +48,7 @@ int wmain(int argc, wchar_t** argv)
     hr = MFCreateVirtualCamera(MFVirtualCameraType_SoftwareCameraSource,
         system ? MFVirtualCameraLifetime_System : MFVirtualCameraLifetime_Session,
         system ? MFVirtualCameraAccess_AllUsers : MFVirtualCameraAccess_CurrentUser,
-        CAMERA_NAME, CLSID_EYEX1_MF, nullptr, 0, &cam);
+        CAMERA_NAME, CLSID_PIXE11_MF, nullptr, 0, &cam);
     wprintf(L"MFCreateVirtualCamera 0x%08X\n", hr);
     if (FAILED(hr))
     {

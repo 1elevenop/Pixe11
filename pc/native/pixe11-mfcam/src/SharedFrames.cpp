@@ -36,7 +36,7 @@ void SharedFrames::Open()
 	_qpcFreq = f.QuadPart;
 
 	wchar_t name[256];
-	if (!GetEnvironmentVariableW(L"EYEX1_MF_MAPPING", name, _countof(name)))
+	if (!GetEnvironmentVariableW(L"PIXE11_MF_MAPPING", name, _countof(name)))
 	{
 		lstrcpynW(name, DEFAULT_NAME, _countof(name));
 	}

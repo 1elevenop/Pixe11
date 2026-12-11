@@ -50,8 +50,8 @@ into `%LOCALAPPDATA%\Pixe11\models\`. Original model: https://github.com/DepthAn
 
 | Component | Licence | Source |
 |---|---|---|
-| softcam, base of the Pixe11 DirectShow camera (`pc/native/eyex1-cam`) | MIT, Copyright (c) 2020 tshino (`pc/native/eyex1-cam/LICENSE`) | https://github.com/tshino/softcam |
-| VCamSample, base of the Pixe11 Windows camera (`pc/native/eyex1-mfcam`) | MIT, Copyright (c) 2024-2026 Simon Mourier (`pc/native/eyex1-mfcam/LICENSE`) | https://github.com/smourier/VCamSample |
+| softcam, base of the Pixe11 DirectShow camera (`pc/native/pixe11-cam`) | MIT, Copyright (c) 2020 tshino (`pc/native/pixe11-cam/LICENSE`) | https://github.com/tshino/softcam |
+| VCamSample, base of the Pixe11 Windows camera (`pc/native/pixe11-mfcam`) | MIT, Copyright (c) 2024-2026 Simon Mourier (`pc/native/pixe11-mfcam/LICENSE`) | https://github.com/smourier/VCamSample |
 
 ## Phone app
 

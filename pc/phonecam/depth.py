@@ -322,7 +322,7 @@ class OnnxBackend:
 
         self._ort = ort
         self.path = str(path or model_path())
-        self.gpu = prefer_gpu and not os.environ.get("EYEX1_NO_GPU") and \
+        self.gpu = prefer_gpu and not os.environ.get("PIXE11_NO_GPU") and \
             "DmlExecutionProvider" in ort.get_available_providers()
         self._session = None
         self._size: tuple[int, int] | None = None
