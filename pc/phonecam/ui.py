@@ -8,25 +8,32 @@ signals so every widget update happens on the GUI thread.
 from __future__ import annotations
 
 import logging
+import os
+import subprocess
 import threading
 import time
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QCoreApplication, QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import (QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer,
+                            QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
+    QColor,
+    QDesktopServices,
     QFont,
     QFontMetricsF,
     QPen,
     QIcon,
     QImage,
+    QKeySequence,
     QMouseEvent,
     QPainter,
     QPaintEvent,
     QPixmap,
     QRegularExpressionValidator,
+    QShortcut,
 )
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -51,6 +58,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .capture import Recorder, RecordingResult, default_photos_dir, default_videos_dir, save_photo
+from .capture_bar import CaptureBar
 from .controls import ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
 from .colour import ColourBaker, ColourState
@@ -133,6 +142,8 @@ class _Bridge(QObject):
     colour_ready = Signal(int, object, bool)  # (request number, NV12Tables or None, failed?)
     film_ready = Signal(int, object)  # (request number, looks.LookProcessor or None)
     update_checked = Signal(object, str, bool)  # (updates.Release or None, error text, asked by the user?)
+    photo_saved = Signal(str, str)  # (path, error text)
+    recording_done = Signal(object)  # capture.RecordingResult or None
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -176,6 +187,22 @@ class PreviewWidget(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._mascot = QImage(str(ASSETS_DIR / "mascot-figure.png"))  # shown while there is no video
         self.setCursor(Qt.CursorShape.CrossCursor)
+        self._flash = 0.0  # white over the picture when a photo is taken, fading out
+        self._flash_anim = QVariantAnimation(self)
+        self._flash_anim.setDuration(theme.MOTION["enter"] + 120)
+        self._flash_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._flash_anim.valueChanged.connect(self._set_flash)
+
+    def flash(self) -> None:
+        """The shutter: a quick white flash over the picture."""
+        self._flash_anim.stop()
+        self._flash_anim.setStartValue(0.75)
+        self._flash_anim.setEndValue(0.0)
+        self._flash_anim.start()
+
+    def _set_flash(self, value) -> None:
+        self._flash = float(value)
+        self.update()
 
     def has_frame(self) -> bool:
         return self._img is not None
@@ -218,6 +245,8 @@ class PreviewWidget(QWidget):
         else:
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(rect, self._img)
+            if self._flash > 0:
+                p.fillRect(rect, QColor(255, 255, 255, int(255 * self._flash)))
         self._paint_corners(p)
         p.end()
 
@@ -332,6 +361,21 @@ class MainWindow(QMainWindow):
         self.preview = PreviewWidget()
         self.preview.clicked.connect(self._on_preview_clicked)
         centre.addWidget(self.preview, 1)
+        self.capture_bar = CaptureBar()
+        self.capture_bar.photo_clicked.connect(self.take_photo)
+        self.capture_bar.record_clicked.connect(self.toggle_recording)
+        self.capture_bar.open_folder.connect(self._open_last_capture)
+        centre.addWidget(self.capture_bar)
+        self._recorder = Recorder()
+        self._last_capture: Path | None = None
+        self._saving_video = False
+        self._rec_tick = QTimer(self)
+        self._rec_tick.setInterval(500)
+        self._rec_tick.timeout.connect(self._show_recording)
+        QShortcut(QKeySequence("F9"), self, activated=self.take_photo)
+        QShortcut(QKeySequence("F10"), self, activated=self.toggle_recording)
+        self._bridge.photo_saved.connect(self._on_photo_saved)
+        self._bridge.recording_done.connect(self._on_recording_done)
         layout.addLayout(centre, 1)
         self.controls = ControlPanel()
         self.controls.command.connect(self._send_control)
@@ -666,6 +710,8 @@ class MainWindow(QMainWindow):
         self.settings_panel.check_updates_now.connect(lambda: self.check_updates(manual=True))
         self.settings_panel.auto_updates_changed.connect(self._set_auto_updates)
         self.settings_panel.close_to_tray_changed.connect(self._set_close_to_tray)
+        self.settings_panel.choose_capture_dir.connect(self._choose_capture_dir)
+        self.settings_panel.open_capture_dir.connect(lambda kind: self._open_folder(self.capture_dir(kind)))
         self._quitting = False
         self._tray: QSystemTrayIcon | None = None
         self._tray_hinted = False
@@ -700,6 +746,8 @@ class MainWindow(QMainWindow):
             self.settings_button.setIcon(QIcon(theme.tinted_icon("gear", theme.COLORS["text_2"], size=16)))
             self.usage_icon.setPixmap(theme.tinted_icon("timer", theme.COLORS["text_2"], size=14))
             self.settings_panel.refresh_art()
+        if hasattr(self, "capture_bar"):
+            self.capture_bar.refresh_art()
 
     def show_settings(self) -> None:
         self.settings_panel.set_state(theme.current_mode(), theme.COLORS["accent"])
@@ -707,6 +755,7 @@ class MainWindow(QMainWindow):
         self.settings_panel.set_usage(self.usage_label.text(), self.usage.history)
         self.settings_panel.set_updates(self._settings.value("updates/auto", True, type=bool), self._update_status)
         self.settings_panel.set_close_to_tray(self.close_to_tray())
+        self.settings_panel.set_capture_dirs(str(self.capture_dir("photos")), str(self.capture_dir("videos")))
         corner = self.settings_button.mapToGlobal(QPoint(self.settings_button.width(), 0))
         self.settings_panel.popup_at(corner)
 
@@ -937,9 +986,132 @@ class MainWindow(QMainWindow):
 
     def _disconnect(self) -> None:
         self._connected = False
+        if self._recorder.recording:
+            self._stop_recording()  # the video ends with the stream
         self._pipeline.disconnect()
         self._update_buttons()
         self._stop_usage()
+        self.preview.clear()
+        self._update_capture()
+
+    # -- photo and video capture (capture.py) ---------------------------------------------------
+
+    CAPTURE_DEFAULTS = {"photos": default_photos_dir, "videos": default_videos_dir}
+    ENCODER_NAMES = {"h264_nvenc": "NVIDIA GPU encoder", "h264_amf": "AMD GPU encoder",
+                     "h264_qsv": "Intel GPU encoder", "libx264": "CPU encoder"}
+
+    def capture_dir(self, kind: str) -> Path:
+        """Where photos / videos are saved: the user's choice (settings), else Pictures\\Pixe11 / Videos\\Pixe11."""
+        saved = self._settings.value(f"capture/{kind}_dir", "", type=str)
+        return Path(saved) if saved else self.CAPTURE_DEFAULTS[kind]()
+
+    def _choose_capture_dir(self, kind: str) -> None:
+        self.settings_panel.hide()  # the folder dialog would close the popup anyway
+        current = self.capture_dir(kind)
+        start = str(current if current.exists() else current.parent)
+        folder = QFileDialog.getExistingDirectory(self, f"Save {kind} to", start)
+        if folder:
+            self._settings.setValue(f"capture/{kind}_dir", folder)
+            log.info("%s are saved to %s", kind, folder)
+        self.show_settings()
+
+    def _update_capture(self) -> None:
+        self.capture_bar.set_available(self._connected and self.preview.has_frame())
+
+    def take_photo(self) -> None:
+        """Save the next output frame (what apps get, after every effect) as a PNG."""
+        if not self.capture_bar.photo_button.isEnabled():
+            return
+        self.preview.flash()
+        folder, bridge = self.capture_dir("photos"), self._bridge
+
+        def save(buf, w, h):  # worker thread: hand the encoding to a thread of its own, the video goes on
+            def run():
+                try:
+                    bridge.photo_saved.emit(str(save_photo(buf, w, h, folder)), "")
+                except Exception as e:
+                    log.exception("photo not saved")
+                    bridge.photo_saved.emit("", str(e) or type(e).__name__)
+            threading.Thread(target=run, name="phonecam-photo", daemon=True).start()
+
+        self._pipeline.take_photo(save)
+
+    def _on_photo_saved(self, path: str, error: str) -> None:
+        if error:
+            self.capture_bar.show_saved(f"Photo not saved: {error}", error=True)
+            return
+        self._last_capture = Path(path)
+        self.capture_bar.show_saved(f"Saved {self._last_capture.name}", openable=True)
+        log.info("photo saved: %s", path)
+
+    def toggle_recording(self) -> None:
+        if self._recorder.recording:
+            self._stop_recording()
+        elif self.capture_bar.photo_button.isEnabled() and not self._saving_video:
+            self._start_recording()
+
+    def _start_recording(self) -> None:
+        size = self._pipeline.output_size
+        if size is None:
+            return
+        fps = int(self._stream_cfg.get("fps") or round(float(self._stats.get("fps", 0) or 0)) or 30)
+        phone = bool(self._stream_cfg)  # the phone is the source: its mic goes into the video
+        try:
+            self._recorder.start(self.capture_dir("videos"), size[0], size[1], fps, audio=phone)
+        except Exception as e:
+            log.exception("recording did not start")
+            self.capture_bar.show_saved(f"Recording didn't start: {e}", error=True)
+            return
+        self._pipeline.set_recorder(self._recorder)
+        self.capture_bar.set_recording(True)
+        self.capture_bar.show_saved(f"Recording · {self.ENCODER_NAMES.get(self._recorder.encoder, self._recorder.encoder)}")
+        self._rec_tick.start()
+
+    def _show_recording(self) -> None:
+        if self._recorder.recording:
+            self.capture_bar.set_recording(True, self._recorder.elapsed())
+
+    def _stop_recording(self) -> None:
+        """Stop taking frames now; the file is finished on a thread (the encoder empties its queue)."""
+        self._pipeline.set_recorder(None)
+        self._rec_tick.stop()
+        self.capture_bar.set_recording(False)
+        self.capture_bar.show_saved("Saving the video...")
+        self._saving_video = True
+        recorder, bridge = self._recorder, self._bridge
+        threading.Thread(target=lambda: bridge.recording_done.emit(recorder.stop()), name="phonecam-rec-stop",
+                         daemon=True).start()
+
+    def _on_recording_done(self, result: RecordingResult | None) -> None:
+        self._saving_video = False
+        self._update_capture()
+        if result is None:
+            return
+        if result.error:
+            self.capture_bar.show_saved(f"Video not saved properly: {result.error}", error=True)
+            return
+        self._last_capture = result.path
+        dropped = f" · {result.dropped} frames dropped" if result.dropped else ""
+        self.capture_bar.show_saved(f"Saved {result.path.name} · {format_duration(result.seconds)}{dropped}",
+                                    openable=True)
+
+    def _open_last_capture(self) -> None:
+        """Explorer with the last photo or video selected."""
+        path = self._last_capture
+        if path is None:
+            return
+        if os.name == "nt" and path.exists():
+            subprocess.Popen(["explorer", "/select,", str(path)])
+        else:
+            self._open_folder(path.parent)
+
+    def _open_folder(self, folder: Path) -> None:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            self.capture_bar.show_saved(f"Can't open {folder}: {e}", error=True)
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _update_buttons(self) -> None:
         self.connect_button.setEnabled(not self._connected)
@@ -1011,6 +1183,7 @@ class MainWindow(QMainWindow):
         img = self._bridge.take_preview()
         if img is not None and self._connected:
             self.preview.set_frame(img)
+            self._update_capture()
 
     def _on_stats(self, s: dict) -> None:
         if not self._connected:
@@ -1031,6 +1204,7 @@ class MainWindow(QMainWindow):
             self.controls.set_phone_audio(bool(s["phone_audio"]))
         if s.get("phone_video") is False:
             self.preview.clear()  # mic only: no stale last frame
+            self._update_capture()
         self.vcam_label.setText(f"Virtual camera: {s.get('vcam', '--')}")
         self.audio_label.setText(f"Mic: {s.get('audio', '--')}")
         self._update_usage(bool(s.get("camera_active")), bool(s.get("mic_active")))
@@ -1073,6 +1247,7 @@ class MainWindow(QMainWindow):
         if state in ("stopped", *_GAVE_UP):
             self.controls.set_hello(None)
             self.preview.clear()
+            self._update_capture()
             self._reset_stats()
             self._stop_usage()
 
@@ -1496,6 +1671,9 @@ class MainWindow(QMainWindow):
         if self._tray is not None:
             self._tray.hide()
         self._browser.stop()
+        if self._recorder.recording:  # finish the file before the app ends
+            self._pipeline.set_recorder(None)
+            self._recorder.stop()
         self._disconnect()
         self._settings.sync()
         super().closeEvent(event)

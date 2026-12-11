@@ -867,3 +867,31 @@ def test_vcam_reopens_when_phone_video_comes_back(fake_phone, make_pipeline):
     p.on_status({"battery": 50, "video": False})  # the fake phone keeps streaming; its next STATUS has no key
     assert wait_for(lambda: len(opener.cams) == 2 and opener.cams[1].frames, 3.0), len(opener.cams)
 
+
+class FakeRecorder:
+    def __init__(self):
+        self.frames, self.audio = [], 0
+
+    def add_frame(self, buf, w, h):
+        self.frames.append((buf.shape, w, h))
+
+    def add_audio(self, pcm):
+        self.audio += len(pcm)
+
+
+def test_photo_and_recorder_get_the_output_frames(fake_phone, make_pipeline):
+    p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    rec, photos = FakeRecorder(), []
+    p.set_recorder(rec)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: len(rec.frames) >= 5 and rec.audio > 0, 3.0)
+    p.take_photo(lambda buf, w, h: photos.append((buf, w, h)))
+    assert wait_for(lambda: photos, 2.0)
+    buf, w, h = photos[0]
+    assert buf.shape == (h * 3 // 2, w) and (w, h) == p.output_size and buf.flags.owndata  # a copy of its own
+    time.sleep(0.2)
+    assert len(photos) == 1  # one frame per request
+    p.set_recorder(None)
+    n = len(rec.frames)
+    time.sleep(0.3)
+    assert len(rec.frames) == n

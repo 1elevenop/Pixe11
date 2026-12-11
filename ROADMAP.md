@@ -84,9 +84,13 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 23. ❌ Simpler Effects card for people who don't know photo editing: fewer sliders in front, the rest behind
    "Advanced" (§6)
 24. ❌ ASCII live effect with its own settings (§7 A)
-25. ❌ Photo and record buttons at the bottom centre of the preview (§7 B)
+25. ✅ Photo and record buttons at the bottom centre of the preview, save folders in Settings (§7 B, 2026-12-11)
 26. ❌ Heat (thermal) and depth effects (§7 C)
 27. ❌ Fisheye lens effect (§7 D)
+28. ❌ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A)
+29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
+   VB-CABLE how-to; saves battery (§8 B)
+30. ❌ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C)
 
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
 phones, a real low-end phone for the 720p fallback, the native Zoom and Teams apps and the Windows 10 path,
@@ -515,16 +519,29 @@ Simple view (§6), with its settings shown only while it is on.
 - ❌ Presets: "Matrix", "Typewriter", "Colour ASCII"; savable like the other presets
 - ❌ Tests: the same picture gives the same characters on GPU and CPU; measure ms per 1080p frame
 
-**B. Photo and record buttons (bottom centre of the preview)**
-- ❌ Two round buttons centred under the preview, like a phone camera app: **Photo** (click sound optional, a short
-  white flash on the preview) and **Record** (red dot, turns into a stop square with a running time)
-- ❌ They save the camera output (after every effect, the same picture apps get), not the raw phone picture
-- ❌ Photo: PNG at full output size. Record: MP4 (H.264 through PyAV, already a dependency) with the phone mic
-  audio, at the output size and fps. Saved to `Pictures\Pixe11` / `Videos\Pixe11` (changeable in settings); a
-  small toast with "Open folder"
-- ❌ Recording must not slow the live camera: encode on its own thread, drop to a lower quality rather than drop
-  camera frames; check the GPU encoder (NVENC / AMF / QSV) when present, x264 otherwise
-- ❌ Greyed out when no video is flowing; a hotkey for each (e.g. F9 photo, F10 record)
+**B. Photo and record buttons (bottom centre of the preview)** ✅ (2026-12-11)
+- ✅ Two round buttons centred under the preview, like a phone camera app (`capture_bar.py`): **Photo** (Lucide
+  camera icon, a short white flash on the preview) and **Record** (red dot, turns into a red stop square with the
+  running time beside it). Click sound: ➖ not added
+- ✅ They save the camera output (after every effect, aspect bars included: the same picture apps get), not the
+  raw phone picture: `Pipeline.take_photo` / `set_recorder` take each frame right after the virtual camera
+- ✅ Photo: PNG at full output size (BT.709 limited range converted to full-range RGB). Record: MP4, H.264 + AAC
+  48 kHz mono from the phone mic (no audio track for a webcam or media source), at the output size; frames are
+  stamped when they arrive (ms time base), a size change mid-recording is scaled to the first size
+  (`capture.py`). Saved to `Pictures\Pixe11` / `Videos\Pixe11` (Windows' own folders, so a Pictures folder moved
+  to OneDrive is followed), changeable in Settings -> "Photos & videos · saved to" (Change... / Open, remembered
+  as `capture/photos_dir`, `capture/videos_dir`). The line under the buttons says what was saved, with "Open
+  folder" (Explorer with the file selected)
+- ✅ Recording never slows the live camera: frames are copied into a queue of 8 (0.7–0.8 ms per 1080p frame) and
+  one encoder thread does the work; when it falls behind, frames are left out of the file (counted, shown after
+  saving), never out of the camera. Encoder: the first that opens of NVENC, AMF, Quick Sync, x264 (veryfast;
+  ultrafast above 1080p30). Measured 1080p60 for 5 s on random noise, the worst case for an encoder, with the full
+  test suite running: NVENC 299/300 frames, x264 ultrafast 300/300 (veryfast kept only 136/300)
+- ✅ Greyed out when no video is flowing; a running recording can always be stopped, and Disconnect or quitting
+  finishes the file. F9 photo, F10 record. A recording that got no frames reports it and leaves no file
+- Tests: `test_capture.py` (PNG colours, H.264 + AAC file, scaling, encoder fallback, drops, empty recording),
+  `test_pipeline.py::test_photo_and_recorder_get_the_output_frames`, `test_ui.py` capture tests (fake phone ->
+  photo + video with audio -> disconnect while recording)
 
 **C. Heat and depth effects**
 - ❌ Heat (thermal camera look): brightness mapped to a heat palette (black → purple → red → yellow → white;
@@ -544,3 +561,47 @@ Simple view (§6), with its settings shown only while it is on.
 - ❌ GPU: one remap in the first shader pass (texture lookups, near free); CPU fallback with a precomputed map,
   rebuilt only when the slider changes. Works with Zoom & Pan and the aspect bars
 - ❌ Tap-to-focus must map through the distortion so the phone focuses where the user tapped
+
+### 8. More features, second list (requested 2026-12-11) ❌
+
+**A. Manual focus (AF) slider**
+Today the PC has it (card 04 -> Phone camera -> Focus: **Auto** switch + slider, `focus_distance{diopters|null}`),
+greyed out on fixed-focus lenses; the phone app has no focus control of its own.
+- ❌ Phone app: a Focus slider on the phone's camera screen (Auto / manual), the same `focus_distance` the PC sends;
+  both stay in sync through STATUS, so moving one moves the other
+- ❌ Show the distance in words, not diopters: "10 cm ... 1 m ... ∞" (1 / diopters), with Auto as its own position
+- ❌ Smooth: send at most ~15 changes a second while dragging; the phone eases the lens
+- ❌ Remember the manual distance per camera (lens) on the phone; a camera switch goes back to Auto unless saved
+- ❌ Optional: focus peaking on the PC preview (edges in focus tinted) while the slider moves, to see what is sharp
+- ❌ Check on the S25 Ultra's hidden lenses (`"0:7"` style ids) and the Redmi; fixed-focus lenses keep it hidden
+
+**B. Microphone off by default (phone and PC)**
+The phone mic is on today: the phone records and sends audio as soon as it streams. Off by default saves battery
+and only asks for what the user wants.
+- ❌ Phone: card 02 "Send to PC" -> Microphone starts **off** on a new install (an existing install keeps its choice)
+- ❌ Phone: don't ask for RECORD_AUDIO at first start; ask when the user turns the Microphone on. Before the system
+  prompt, a short sheet: "To use this phone as a PC microphone, install VB-CABLE on the PC (vb-audio.com/Cable),
+  then pick "Pixe11 Microphone" in Zoom/Teams/Discord." Denied -> the switch goes back off with a hint; "Don't ask
+  again" -> a button to the app's settings page
+- ❌ PC: card 03 "Phone microphone" starts **off**; turning it on checks for VB-CABLE: missing -> a short how-to with
+  the download link and "Rename the mic" (`rename_mic.ps1`), and the switch stays off until it is found
+- ❌ PC -> phone: turning the PC switch on while the phone's mic is off asks the phone to turn it on (`mic{on}`);
+  the phone shows the permission flow if it has none yet; both sides show the same state (STATUS `audio`)
+- ❌ Measure the battery saving on the S25 Ultra and the Redmi: 30 min of 1080p30 with and without the mic
+- ❌ Protocol stays compatible: an older PC or phone that expects audio just gets none (STATUS `audio:false`,
+  already handled); `protocol.md` documents the default
+
+**C. Overlays on the camera (PC)**
+Pictures on top of the camera picture, for a logo, a frame, a name tag, an animated sticker or a looping video.
+- ❌ An "Overlays" card: add PNG / JPG / WebP / GIF / MP4 / WebM / MOV files; a list of layers (show/hide, reorder,
+  remove); the list is remembered
+- ❌ Each layer: position (9 anchors + drag it on the preview), size, opacity, rotation, and for videos and GIFs
+  loop / play once and speed. PNG / WebP / GIF transparency kept; a video can use a chroma key (green screen) colour
+- ❌ Where in the chain: after the colour table and the look's effects (so a logo keeps its colours), before the
+  aspect bars; an option per layer "under the effects" for overlays that should take the look too
+- ❌ GPU: each layer is a texture drawn in one extra pass (alpha blend in NV12); animated layers are decoded on
+  their own thread (reuse `sources.py`'s GIF/video reader) and only the current frame is uploaded. CPU fallback:
+  a pre-converted NV12 + alpha copy blended in place
+- ❌ Mirror: overlays are never mirrored (text stays readable) even when the picture is
+- ❌ Saved with presets (optional) so a "Stream" preset brings its logo; photos and recordings include the overlays
+- ❌ Measure: 1080p60 with 3 layers (one 1080p video) must stay at 60 fps on the GPU

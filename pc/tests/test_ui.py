@@ -1186,3 +1186,59 @@ def test_usage_timer_follows_stats_and_is_logged(qapp, settings):
     win2.settings_panel.clear_history.emit()
     assert win2.usage.history == [] and settings.value("usage/history") == "[]"
     win2.close()
+
+
+def test_photo_and_recording_from_the_capture_bar(qapp, settings, fake_phone, tmp_path):
+    import av
+
+    settings.setValue("capture/photos_dir", str(tmp_path / "photos"))
+    settings.setValue("capture/videos_dir", str(tmp_path / "videos"))
+    win, _ = make_window(settings)
+    bar = win.capture_bar
+    try:
+        assert not bar.photo_button.isEnabled() and not bar.record_button.isEnabled()  # no video yet
+        win.connect_to(f"127.0.0.1:{fake_phone.port}", fake_phone.code)
+        assert pump(qapp, bar.photo_button.isEnabled, 5.0)
+
+        win.take_photo()
+        assert pump(qapp, lambda: list((tmp_path / "photos").glob("*.png")), 3.0)
+        assert pump(qapp, lambda: bar.saved_label.text().startswith("Saved Pixe11 photo"), 1.0)
+        assert bar.open_button.isVisibleTo(win)
+
+        win.toggle_recording()
+        assert win._recorder.recording and bar.record_button.recording
+        pump(qapp, lambda: False, 1.2)
+        assert bar.time_label.text() != ""
+        win.toggle_recording()
+        assert not bar.record_button.recording
+        assert pump(qapp, lambda: bar.saved_label.text().startswith("Saved Pixe11 video"), 10.0), bar.saved_label.text()
+        [video] = list((tmp_path / "videos").glob("*.mp4"))
+        with av.open(str(video)) as c:
+            assert c.streams.video and c.streams.audio  # the phone's mic is in the video
+            assert sum(1 for _ in c.decode(video=0)) > 5
+
+        win.toggle_recording()  # a recording still running at Disconnect is finished, not lost
+        assert win._recorder.recording
+        pump(qapp, lambda: False, 0.5)
+        win.disconnect_button.click()
+        assert not bar.photo_button.isEnabled() and not bar.record_button.isEnabled()
+        ok = pump(qapp, lambda: len(list((tmp_path / "videos").glob("*.mp4"))) == 2 and not win._saving_video, 10.0)
+        assert ok, (list((tmp_path / "videos").iterdir()), win._saving_video, bar.saved_label.text())
+    finally:
+        win.close()
+
+
+def test_capture_folders_default_to_pictures_and_videos(qapp, settings, tmp_path):
+    from phonecam import capture
+
+    win, _ = make_window(settings)
+    try:
+        assert win.capture_dir("photos") == capture.default_photos_dir()
+        assert win.capture_dir("videos") == capture.default_videos_dir()
+        settings.setValue("capture/videos_dir", str(tmp_path))
+        assert win.capture_dir("videos") == tmp_path
+        win.show_settings()
+        assert win.settings_panel.capture_rows["videos"].toolTip() == str(tmp_path)
+        win.settings_panel.hide()
+    finally:
+        win.close()

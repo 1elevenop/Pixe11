@@ -72,6 +72,7 @@ decode (d3d11va) -> nv12_transform (mirror/flip/rotate, + phone auto-rotate)
                                 GPU via gpu.GpuEffects, CPU fallback)
   -> aspect bars               (pipeline.letterbox_bars / paint_bars, after every effect)
   -> vcam.send (NV12 -> BGR24) + preview (<=960 px wide, <=30 fps)
+  -> capture (Pipeline._capture): a waiting photo, the recording (capture.Recorder)
 ```
 
 Changes ease in: Zoom & Pan move toward the slider per frame (`Pipeline._step_zoom`), and a new colour
@@ -119,6 +120,7 @@ stripes.
 - The Pixe11 design language (2026-12): Midnight and Light themes, cobalt accent, Swiss/editorial type, Lucide line icons, a dot-grid backdrop, and cobalt light only for what is live. Every colour, spacing, radius and motion value is a token in `theme.py`; don't hard-code colours elsewhere. Geist and Geist Mono are bundled in `phonecam/fonts` (no third family).
 - Theme is live module state: `theme.set_theme(mode, accent)` fills `COLORS` from the `PALETTES` (`"dark"` is shown as Midnight) plus derived accent tokens (`accent_text`, `accent_hover`, `accent_soft`); `theme.restyle` re-applies the app stylesheet and recolours every `theme.glow` effect. `danger` stays red whatever the accent; `on_accent` is black or white by luminance. Tests reset it to dark + cobalt in an autouse fixture (`tests/conftest.py`). Switch and chevron images for the stylesheet are drawn per theme into a temp folder (`theme._stylesheet_images`).
 - Text roles live in the stylesheet (`display`, `title`, `eyebrow`, `section`, `value`, `state`, `dot` + `tone`, card tabs); `set_props` also makes `section`/`eyebrow`/`tab` uppercase and tracked through the font (QSS can't). What a stylesheet can't colour is redrawn by `MainWindow._paint_accent_art`: the section icons (`theme.tinted_icon`, Lucide SVGs in `phonecam/assets/lucide` mapped by `theme.LUCIDE`; the older Affinity PNGs in `assets/icons` are only a fallback), the gear and the timer.
+- Photo and Record (`capture_bar.CaptureBar`, under the preview; F9 / F10) save the output frame, after every effect. `capture.py` has no Qt: PNG photos, and MP4 recordings on one encoder thread (NVENC/AMF/QSV, else x264; the phone mic as AAC). The pipeline only copies frames into its queue, which drops from the file, never from the camera. Folders: Settings -> Photos & videos (`capture/photos_dir`, `capture/videos_dir`), default Pictures\Pixe11 and Videos\Pixe11.
 - The signal path (`signal_path.SignalPath`, above the preview) is fed by `MainWindow._refresh_path` from real state only; don't put invented numbers in it.
 - Cards (`widgets.Card`) are numbered and collapsible, and their open state is remembered; a card's key picks its icon (`widgets.CARD_ICONS`).
 - The right-hand panel has a fixed width measured by `MainWindow._fit_controls` (again on first show). A combo that grows to its contents on show clips every row, so panel combos use `AdjustToMinimumContentsLengthWithIcon`.

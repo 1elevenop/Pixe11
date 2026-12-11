@@ -192,6 +192,8 @@ class Pipeline:
         self._vcam_enabled = True  # the user's "Start/Stop virtual camera"
         self._look = None  # looks.LookProcessor applied after the LUT (None = off)
         self._source = None  # the running local source (sources.py), if any
+        self._recorder = None  # capture.Recorder: output frames (and the phone's mic) while it records
+        self._photo = None  # a callback(nv12, w, h) waiting for the next output frame (take_photo)
 
         # queue shared by the reader thread (producer) and the decode thread (consumer)
         self._cond = threading.Condition()
@@ -274,6 +276,28 @@ class Pipeline:
         """Fade from (old_colour, old_look), the settings until now, to the ones being set. A change during
         a fade starts again from the previous target (a small jump instead of blending three states)."""
         self._fade = (old_colour, old_look, time.monotonic()) if self.FADE_S > 0 else None
+
+    def set_recorder(self, recorder) -> None:
+        """Hand every output frame (what the camera gets) and the phone's mic to `recorder`
+        (capture.Recorder, add_frame / add_audio) until set back to None."""
+        self._recorder = recorder
+
+    def take_photo(self, callback: Callable[[np.ndarray, int, int], None]) -> None:
+        """Call `callback(nv12 copy, w, h)` with the next output frame, on the worker thread."""
+        self._photo = callback
+
+    def _capture(self, out: tuple[np.ndarray, int, int, bool]) -> None:
+        """After the camera got the frame: a waiting photo, and the recording."""
+        buf, w, h, _ = out
+        photo, self._photo = self._photo, None
+        if photo is not None:
+            try:
+                photo(np.array(buf[: h * 3 // 2, :w], copy=True), w, h)
+            except Exception:
+                log.exception("photo callback failed")
+        rec = self._recorder
+        if rec is not None:
+            rec.add_frame(buf, w, h)
 
     def set_vcam_enabled(self, on: bool) -> None:
         """Off: nothing is sent to the virtual cameras and they are closed (apps lose the DirectShow camera;
@@ -389,6 +413,9 @@ class Pipeline:
     def on_audio(self, pkt: AudioPacket) -> None:
         if self._audio_ok:
             self._audio.push(pkt.pcm)
+        rec = self._recorder
+        if rec is not None:
+            rec.add_audio(pkt.pcm)
 
     def on_status(self, msg: dict) -> None:
         video_off = msg.get("video") is False
@@ -446,6 +473,7 @@ class Pipeline:
                         for frame in decoded:
                             out = self._transformed(frame)
                             last_vcam_error = self._send_vcam(out, fps, last_vcam_error)
+                            self._capture(out)
                             frames += 1
                             now = time.monotonic()
                             if now >= next_preview:
@@ -499,6 +527,7 @@ class Pipeline:
             try:
                 out = self._transformed(frame)
                 last_vcam_error = self._send_vcam(out, fps, last_vcam_error)
+                self._capture(out)
                 now = time.monotonic()
                 if now >= next_preview:
                     next_preview = max(next_preview + 1.0 / PREVIEW_FPS, now - 0.5 / PREVIEW_FPS)
