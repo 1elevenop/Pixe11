@@ -17,9 +17,10 @@ from phonecam.presets import (
 
 
 def test_builtins_match_the_recipe_table():
-    assert len(BUILTINS) == 11
+    assert len(BUILTINS) == 14
     assert all(p.builtin for p in BUILTINS)
-    assert [p.name for p in BUILTINS] == [
+    assert [p.name for p in BUILTINS[11:]] == ["Matrix", "Typewriter", "Colour ASCII"]  # the ASCII styles
+    assert [p.name for p in BUILTINS[:11]] == [
         "Kodak Gold 200",
         "Kodak Portra 400",
         "Fuji Superia 400",
@@ -261,3 +262,42 @@ def test_store_listing_is_cached(tmp_path, caplog):
     assert not caplog.records
     store.refresh()
     assert len(caplog.records) == 1
+
+
+def test_ascii_styles_are_builtins_that_switch_ascii_on():
+    from phonecam import ascii_fx
+
+    by_name = {p.name: p for p in BUILTINS}
+    for name in ("Matrix", "Typewriter", "Colour ASCII"):
+        adj = apply(by_name[name], Adjustments(contrast=40, fx_zoom=30))
+        assert adj.ascii == 1 and adj.contrast == 0 and adj.fx_zoom == 30, name  # a whole recipe; frame kept
+    matrix = ascii_fx.params(apply(by_name["Matrix"], Adjustments()))
+    assert matrix.colour == ascii_fx.GREEN and matrix.cell == 6 and matrix.background == ascii_fx.BLACK
+    paper = ascii_fx.params(apply(by_name["Typewriter"], Adjustments()))
+    assert (paper.fg, paper.bg, paper.background, paper.invert) == (0x1A1A1A, 0xF4F1E8, ascii_fx.CUSTOM_BG, True)
+    colour = ascii_fx.params(apply(by_name["Colour ASCII"], Adjustments()))
+    assert colour.colour == ascii_fx.ORIGINAL and colour.background == ascii_fx.BLACK
+    assert apply(by_name["Kodak Gold 200"], Adjustments(ascii=1)).ascii == 0  # a film recipe turns it off
+
+
+def test_ascii_settings_and_custom_characters_round_trip(tmp_path):
+    adj = Adjustments(exposure=0.3, ascii=1, ascii_chars=3, ascii_colour=1, ascii_fg=float(0xFFFFFF - 0x123456),
+                      ascii_background=2, ascii_bg=float(0xABCDEF), ascii_invert=1, ascii_size=6, ascii_contrast=45)
+    p = from_adjustments("Mine", adj, " .oO@")
+    back = from_json(to_json(p))
+    assert back.text == " .oO@" and apply(back, Adjustments()) == adj
+    store = PresetStore(tmp_path)
+    store.save(p)
+    store.rename("Mine", "Mine 2")
+    assert store.get("Mine 2").text == " .oO@" and apply(store.get("Mine 2"), Adjustments()) == adj
+    out = tmp_path / "out" / "x.json"
+    store.export_file("Mine 2", out)
+    assert store.import_file(out).text == " .oO@"
+
+
+def test_old_preset_files_without_ascii_still_load():
+    old = json.dumps({"eyex1_preset": 1, "name": "Old", "values": {"exposure": 0.5}})
+    p = from_json(old)
+    assert p.text == "" and apply(p, Adjustments(ascii=1)).ascii == 0
+    assert "ascii_text" not in to_json(p)  # nothing new written when there are no custom characters
+    assert from_json(json.dumps({"eyex1_preset": 1, "name": "Bad", "values": {}, "ascii_text": 5})).text == ""

@@ -973,7 +973,7 @@ def _choose(c, text):
 
 def test_preset_row_lists_and_enables(qapp, settings):
     c = _preset_panel(settings)
-    assert c.preset_combo.count() == 13
+    assert c.preset_combo.count() == 16  # None, 11 film recipes, 3 ASCII styles, Warm
     assert c.preset_combo.itemText(0) == "None"
     _choose(c, "Kodak Gold 200 (built-in)")
     assert not c.preset_save_button.isEnabled()
@@ -1342,3 +1342,72 @@ def test_capture_folders_default_to_pictures_and_videos(qapp, settings, tmp_path
         win.settings_panel.hide()
     finally:
         win.close()
+
+
+def test_effects_ascii_section_in_the_simple_view_with_settings_only_while_on(qapp, settings):
+    from phonecam import ascii_fx
+    from phonecam.effects import Adjustments
+
+    win, _ = make_window(settings)
+    c = win.controls
+    a = c.ascii_section
+    assert not c.advanced_check.isChecked()  # the switch is in the Simple view
+    assert a.check.isVisibleTo(win) and not a.settings_visible() and win._pipeline._ascii is None
+    seen = []
+    c.effects_changed.connect(seen.append)
+    a.check.setChecked(True)
+    assert a.settings_visible() and seen[-1].ascii == 1 and not c.advanced_note.isVisibleTo(win)
+    assert _wait(qapp, lambda: win._pipeline._ascii is not None)
+    assert not c._effects_form.isRowVisible(a.text_edit) and not c._effects_form.isRowVisible(a.fg_button)
+    a.chars.setCurrentIndex(ascii_fx.CUSTOM)  # the text box shows only for Custom
+    assert c._effects_form.isRowVisible(a.text_edit)
+    a.text_edit.setText(" xX")
+    a.text_edit.textEdited.emit(" xX")
+    assert _wait(qapp, lambda: win._pipeline._ascii.p.chars == " xX")
+    a.colour.setCurrentIndex(ascii_fx.ONE)
+    assert c._effects_form.isRowVisible(a.fg_button)
+    a.set_colour("ascii_fg", 0x123456)
+    assert a.fg_button.text() == "#123456" and win._pipeline._ascii.p.fg == 0x123456
+    a.size.slider.setValue(4)  # 8 px
+    assert _wait(qapp, lambda: settings.value("effects/ascii_size", type=float) == 8)
+    assert a.size.label.text() == "16 px" and win._pipeline._ascii.cw == 16
+    win.close()
+
+    win2, _ = make_window(settings)  # remembered, the custom characters too
+    c2 = win2.controls
+    assert c2.effects() == Adjustments(ascii=1, ascii_chars=3, ascii_colour=1, ascii_fg=ascii_fx.fg_value(0x123456),
+                                       ascii_size=8)
+    assert c2.ascii_section.text() == " xX" and c2.ascii_section.settings_visible()
+    assert win2._pipeline._ascii is not None and win2._pipeline._ascii.p.chars == " xX"
+    c2.ascii_section.check.setChecked(False)  # off: settings hidden but kept, the effect gone
+    assert not c2.ascii_section.settings_visible() and c2.effects().ascii_size == 8
+    assert win2._pipeline._ascii is None
+    c2.effects_reset_button.click()
+    assert c2.effects().is_identity
+    win2.close()
+
+
+def test_ascii_style_presets_and_user_presets_keep_the_characters(qapp, settings):
+    from phonecam import ascii_fx, theme
+    from phonecam.presets import from_adjustments
+
+    win, _ = make_window(settings)
+    c = win.controls
+    _choose(c, "Matrix (built-in)")
+    assert c.ascii_section.check.isChecked() and win._pipeline._ascii.p.fg == ascii_fx.GREEN_RGB
+    _choose(c, "Colour ASCII (built-in)")
+    win.controls.ascii_section.colour.setCurrentIndex(ascii_fx.ACCENT)  # the accent colour follows the theme
+    assert win._pipeline._ascii.p.fg == ascii_fx.parse_hex(theme.COLORS["accent"])
+    win.set_theme(None, "#FF8800")
+    assert win._pipeline._ascii.p.fg == 0xFF8800
+    c.ascii_section.chars.setCurrentIndex(ascii_fx.CUSTOM)
+    c.ascii_section.set_text("01")
+    c.ascii_section.text_edit.textEdited.emit("01")
+    win.presets.save(from_adjustments("Bits", c.effects(), "01"))
+    win._refresh_presets("")
+    c.ascii_section.set_text("zz")
+    _choose(c, "Kodak Gold 200 (built-in)")  # a film recipe: ASCII off, the text box left alone
+    assert win._pipeline._ascii is None and c.ascii_section.text() == "zz"
+    _choose(c, "Bits")
+    assert c.ascii_section.text() == "01" and win._pipeline._ascii.p.chars == "01"
+    win.close()

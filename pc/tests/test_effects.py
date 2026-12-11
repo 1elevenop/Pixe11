@@ -31,9 +31,12 @@ def test_every_slider_has_a_field_and_units_match_the_recipes():
 
 
 def test_simple_view_is_a_short_plain_list_and_the_rest_is_advanced():
-    simple = [s for s in SLIDERS if s.level == "simple"]
+    styles = {"ASCII"}  # a style: a switch (and its own settings) in the Simple view, not a slider row
+    simple = [s for s in SLIDERS if s.level == "simple" and s.section not in styles]
     assert {s.key for s in simple} == set(effects.SIMPLE_KEYS) and len(simple) <= 9
-    assert all(s.hint for s in simple) and all(s.level == "advanced" for s in SLIDERS if s.key not in effects.SIMPLE)
+    assert all(s.hint for s in simple)
+    assert all(s.level == "advanced" for s in SLIDERS if s.key not in effects.SIMPLE and s.section not in styles)
+    assert not effects.advanced_in_use(Adjustments(ascii=1, ascii_size=4, ascii_colour=2))
     labels = {k: effects.SLIDERS_BY_KEY[k].label for k in ("exposure", "temperature", "saturation")}
     assert labels == {"exposure": "Brightness", "temperature": "Warmth", "saturation": "Colour"}  # keys unchanged
     assert not effects.advanced_in_use(Adjustments(exposure=1, contrast=20, fx_zoom=50, fx_pan_x=10))
