@@ -315,7 +315,7 @@ class MainWindow(QMainWindow):
                  settings: QSettings | None = None, presets_dir: Path | None = None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.setWindowIcon(QIcon(str(ASSETS_DIR / "eyex1-icon.png")))
+        self.setWindowIcon(QIcon(str(ASSETS_DIR / "pixe11-icon.png")))
         self.resize(1500, 820)
         self._pipeline = pipeline if pipeline is not None else Pipeline()
         self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
@@ -747,7 +747,7 @@ class MainWindow(QMainWindow):
 
     def _paint_logo(self) -> None:
         """The mascot logo (any red in it in the accent): top-left, window icon, settings popup."""
-        img = theme.accent_logo(ASSETS_DIR / "eyex1-icon.png")
+        img = theme.accent_logo(ASSETS_DIR / "pixe11-icon.png")
         if img.isNull():
             return
         self.setWindowIcon(QIcon(QPixmap.fromImage(img)))
@@ -848,7 +848,7 @@ class MainWindow(QMainWindow):
                 log.info("update check failed: %s", error)
             bridge.update_checked.emit(release, error, manual)
 
-        threading.Thread(target=work, name="eyex1-update", daemon=True).start()
+        threading.Thread(target=work, name="pixe11-update", daemon=True).start()
 
     def _on_update_checked(self, release, error: str, manual: bool) -> None:
         if error:
@@ -1361,7 +1361,7 @@ class MainWindow(QMainWindow):
             except RuntimeError:  # the window closed meanwhile
                 pass
 
-        threading.Thread(target=work, name="eyex1-film", daemon=True).start()
+        threading.Thread(target=work, name="pixe11-film", daemon=True).start()
 
     # -- depth (depth.py: an AI depth map as colours or fog) ------------------------------------------
 
@@ -1432,7 +1432,7 @@ class MainWindow(QMainWindow):
             except RuntimeError:  # the window closed meanwhile
                 pass
 
-        threading.Thread(target=work, name="eyex1-depth-download", daemon=True).start()
+        threading.Thread(target=work, name="pixe11-depth-download", daemon=True).start()
 
     def _on_depth_progress(self, done: int, total: int) -> None:
         if self._depth_cancel is not None:
@@ -1507,7 +1507,7 @@ class MainWindow(QMainWindow):
             except RuntimeError:  # the window closed while baking
                 pass
 
-        threading.Thread(target=work, name="eyex1-colour", daemon=True).start()
+        threading.Thread(target=work, name="pixe11-colour", daemon=True).start()
 
     def _on_colour_ready(self, request: int, tables, failed: bool) -> None:
         self._colour_busy = False

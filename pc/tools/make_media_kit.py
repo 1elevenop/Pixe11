@@ -119,7 +119,7 @@ def mark(logo: QImage) -> None:
 
 def icons() -> None:
     (OUT / "icons").mkdir(parents=True, exist_ok=True)
-    for src, dst in ((ASSETS / "eyex1.ico", "pixe11.ico"), (ASSETS / "eyex1-icon.png", "pixe11-app-icon.png"),
+    for src, dst in ((ASSETS / "pixe11.ico", "pixe11.ico"), (ASSETS / "pixe11-icon.png", "pixe11-app-icon.png"),
                      (ASSETS / "mascot-figure.png", "pixe11-mascot-figure.png")):
         shutil.copyfile(src, OUT / "icons" / dst)
         print((OUT / "icons" / dst).relative_to(ROOT))

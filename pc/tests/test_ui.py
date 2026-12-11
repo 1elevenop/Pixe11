@@ -1175,7 +1175,7 @@ def test_import_rounds_to_step_no_marker(qapp, settings, monkeypatch, tmp_path):
     from phonecam.presets import PresetStore
     win = make_window(settings)[0]
     f = tmp_path / "odd.json"
-    f.write_text('{"eyex1_preset": 1, "name": "Odd", "values": {"contrast": 10.5, "exposure": 0.123}}',
+    f.write_text('{"pixe11_preset": 1, "name": "Odd", "values": {"contrast": 10.5, "exposure": 0.123}}',
                  encoding="utf-8-sig")
     monkeypatch.setattr(win, "_ask_open_path", lambda: str(f))
     win.controls.preset_import.emit()

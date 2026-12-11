@@ -38,7 +38,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="Pixe11",
-    icon="phonecam/assets/eyex1.ico",
+    icon="phonecam/assets/pixe11.ico",
     console=False,
     upx=False,
 )

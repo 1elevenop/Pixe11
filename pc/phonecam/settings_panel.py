@@ -162,7 +162,7 @@ class SettingsPanel(QFrame):
 
     def refresh_art(self) -> None:
         """The small mark with its X1X in the current accent."""
-        img = accent_logo(ASSETS_DIR / "eyex1-mark.png")
+        img = accent_logo(ASSETS_DIR / "pixe11-mark.png")
         if not img.isNull():
             pix = QPixmap.fromImage(img).scaledToHeight(56, Qt.TransformationMode.SmoothTransformation)
             pix.setDevicePixelRatio(2.0)  # 28 px, sharp on HiDPI

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QApplication, QGraphicsDropShadowEffect, QWidget
 log = logging.getLogger(__name__)
 
 FONTS_DIR = Path(__file__).resolve().parent / "fonts"
-ASSETS_DIR = Path(__file__).resolve().parent / "assets"  # logo PNGs (eyex1-icon, eyex1-mark)
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"  # logo PNGs (pixe11-icon, pixe11-mark)
 ICONS_DIR = ASSETS_DIR / "icons"  # the earlier neon section icons (Affinity, art/icons): fallback only
 LUCIDE_DIR = ASSETS_DIR / "lucide"  # Lucide line icons (ISC licence, LICENSE-ISC.txt beside them)
 # icon name -> Lucide file: card sections, status bar and the signal path
@@ -325,7 +325,7 @@ def mono(widget: QWidget) -> QWidget:
 
 # -- stylesheet images: switches and the combo chevron, drawn per theme into a cache folder --------
 
-_IMG_DIR = Path(tempfile.gettempdir()) / "eyex1-ui"
+_IMG_DIR = Path(tempfile.gettempdir()) / "pixe11-ui"
 
 
 def _switch(on: bool, enabled: bool) -> QImage:

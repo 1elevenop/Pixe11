@@ -86,7 +86,7 @@ def apply(preset: Preset | None, current: Adjustments) -> Adjustments:
 
 def to_json(p: Preset) -> str:
     values = {k: float(v) for k, v in p.values.items() if k in SLIDERS_BY_KEY and k not in FRAME_KEYS}
-    data = {"eyex1_preset": _FORMAT_VERSION, "name": p.name, "values": values}
+    data = {"pixe11_preset": _FORMAT_VERSION, "name": p.name, "values": values}
     if p.text:
         data["ascii_text"] = p.text
     return json.dumps(data, indent=2) + "\n"
@@ -99,7 +99,7 @@ def from_json(text: str) -> Preset:
         raise PresetError("Invalid preset JSON") from exc
     if not isinstance(data, dict):
         raise PresetError("Preset JSON must be an object")
-    version = data.get("eyex1_preset")
+    version = data.get("pixe11_preset", data.get("eyex1_preset"))  # files saved before the rename say eyex1
     if isinstance(version, bool) or version != _FORMAT_VERSION:
         raise PresetError(f"Unsupported preset version: {version!r}")
     name = data.get("name")

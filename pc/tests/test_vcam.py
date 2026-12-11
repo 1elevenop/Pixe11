@@ -144,7 +144,7 @@ def test_size_is_cropped_to_a_multiple_of_four():
 @pytest.mark.vcam
 @pytest.mark.skipif(os.environ.get("PHONECAM_VCAM_TEST") != "1",
                     reason="set PHONECAM_VCAM_TEST=1 to open the real Pixe11 camera")
-def test_real_eyex1_camera_shows_frames_upright_in_colour():
+def test_real_pixe11_camera_shows_frames_upright_in_colour():
     import av
 
     from phonecam.lut import rgb_to_nv12
@@ -179,7 +179,7 @@ def test_real_eyex1_camera_shows_frames_upright_in_colour():
         out.close()
 
 
-def test_eyex1_camera_sends_bgr_decoded_as_bt709(monkeypatch):
+def test_pixe11_camera_sends_bgr_decoded_as_bt709(monkeypatch):
     import ctypes
 
     from phonecam import lut, vcam

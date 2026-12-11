@@ -58,8 +58,8 @@ try {
             $to = Join-Path $uninstDir $f
             if ($from -ne $to) { Copy-Item $from $to -Force }
         }
-        $icons = @(Join-Path $root 'phonecam\assets\eyex1.ico')   # a checkout
-        if ($appDir) { $icons = @(Join-Path $appDir '_internal\phonecam\assets\eyex1.ico') + $icons }
+        $icons = @(Join-Path $root 'phonecam\assets\pixe11.ico')   # a checkout
+        if ($appDir) { $icons = @(Join-Path $appDir '_internal\phonecam\assets\pixe11.ico') + $icons }
         $icon = $icons | Where-Object { Test-Path $_ } | Select-Object -First 1
         $iconCopy = Join-Path $uninstDir 'pixe11.ico'   # kept: the app's folder may move or go
         if ($icon) { Copy-Item $icon $iconCopy -Force }

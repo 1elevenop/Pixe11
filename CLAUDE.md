@@ -12,7 +12,7 @@ colour / effects, and feeds the Pixe11 DirectShow camera (video) and VB-Cable (a
 - `pc/`: Python 3.14 + PySide6 Windows app, managed with uv. Package `phonecam`.
 - `pc/native/eyex1-cam/`: the virtual camera driver (fork of softcam, C++).
 - `protocol.md`: the wire protocol (TCP 4747, mDNS `_phonecam._tcp`). `protocol/vectors.json`: shared test vectors checked by both `pc/tests/test_protocol.py` and `android/.../net/ProtocolTest.kt`.
-- The project was called PhoneCam, then EyeX1 (renamed to Pixe11 on 2026-12-05). Code identifiers, the QSettings store (`PhoneCam/PhoneCam`) and the protocol keep PhoneCam on purpose. The install folder `C:\Program Files\EyeX1`, the camera DLL names, shared-memory names and CLSIDs, `pc/native/eyex1-*`, asset file names (`eyex1-icon.png`), `eyex1_preset` in preset files and `EYEX1_*` variables keep EyeX1, so existing installs keep working. Only user-facing text says Pixe11. `phonecam.appdata` moves `%LOCALAPPDATA%\EyeX1` to `Pixe11` once.
+- The project was called PhoneCam, then EyeX1 (renamed to Pixe11 on 2026-12-05). Code identifiers, the QSettings store (`PhoneCam/PhoneCam`) and the protocol keep PhoneCam on purpose. The install folder `C:\Program Files\EyeX1`, the camera DLL names, shared-memory names and CLSIDs, `pc/native/eyex1-*` and `EYEX1_*` variables keep EyeX1 (preset files are written with `pixe11_preset`; files with `eyex1_preset` still load), so existing installs keep working. Only user-facing text says Pixe11. `phonecam.appdata` moves `%LOCALAPPDATA%\EyeX1` to `Pixe11` once.
 
 `ROADMAP.md` is the living plan: ✅ done / ❌ not done. Update its marks (and add new items and measured numbers) in the same change as the work.
 
@@ -125,7 +125,7 @@ stripes.
 - Cards (`widgets.Card`) are numbered and collapsible, and their open state is remembered; a card's key picks its icon (`widgets.CARD_ICONS`).
 - The right-hand panel has a fixed width measured by `MainWindow._fit_controls` (again on first show). A combo that grows to its contents on show clips every row, so panel combos use `AdjustToMinimumContentsLengthWithIcon`.
 - Bottom-right: the usage timer and the gear that opens `settings_panel.SettingsPanel` (accent, Midnight/Light, usage history). "In use" = Pixe11 is delivering video to the virtual camera / phone audio to VB-Cable (`camera_active` / `mic_active` in the stats); softcam's connected flag never resets, so it can't tell whether an app is watching. Logic in `usage.py` (phone: `UsageLog.kt`, card 02).
-- Logo: `art/mascot/bunny-logo.png` (the user's black-and-white angry bunny) is the source of every icon, built by `tools/make_mascot_assets.py`. It has no red, so `theme.accent_logo` leaves it unchanged. The earlier goggles logo (`head-goggles-logo.*`) and `branding/` (pre-mascot) are kept but not used.
+- Logo: `art/mascot/bunny-logo.png` (the user's black-and-white angry bunny) is the source of every icon, built by `tools/make_mascot_assets.py`. It has no red, so `theme.accent_logo` leaves it unchanged. The earlier goggles logo (`head-goggles-logo.*`) is kept but not used.
 
 ## Phone ↔ PC protocol
 

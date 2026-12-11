@@ -90,9 +90,11 @@ def test_from_adjustments_keeps_zeros_and_omits_frame():
 def test_json_round_trip_clamps_and_ignores():
     p = from_adjustments("My Preset", Adjustments(exposure=0.5, contrast=-20, fx_grain=25))
     assert from_json(to_json(p)) == p
+    assert json.loads(to_json(p))["pixe11_preset"] == 1
+    assert from_json(json.dumps({"eyex1_preset": 1, "name": "Old", "values": {}})).name == "Old"  # saved before the rename
 
     raw = json.dumps({
-        "eyex1_preset": 1,
+        "pixe11_preset": 1,
         "name": "Imported",
         "values": {"contrast": 500, "nope": 3, "fx_zoom": 50},
     })
@@ -107,7 +109,7 @@ def test_json_round_trip_clamps_and_ignores():
 @pytest.mark.parametrize("text", [
     "[]",
     "{}",
-    '{"eyex1_preset": 2, "name": "x", "values": {}}',
+    '{"pixe11_preset": 2, "name": "x", "values": {}}',
     "not json",
 ])
 def test_import_rejects_non_preset(text):
@@ -300,4 +302,4 @@ def test_old_preset_files_without_ascii_still_load():
     p = from_json(old)
     assert p.text == "" and apply(p, Adjustments(ascii=1)).ascii == 0
     assert "ascii_text" not in to_json(p)  # nothing new written when there are no custom characters
-    assert from_json(json.dumps({"eyex1_preset": 1, "name": "Bad", "values": {}, "ascii_text": 5})).text == ""
+    assert from_json(json.dumps({"pixe11_preset": 1, "name": "Bad", "values": {}, "ascii_text": 5})).text == ""

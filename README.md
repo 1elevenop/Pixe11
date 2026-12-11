@@ -81,7 +81,7 @@ Logos, app icons, the colour and type sheets, screenshots and the social preview
 - `android/` - Kotlin phone app (Camera2, MediaCodec, foreground service). No third-party libraries.
 - `pc/` - Python/PySide6 Windows app (sources, decode, preview, LUT, looks, virtual camera, audio out).
 - `pc/native/eyex1-cam/` and `pc/native/eyex1-mfcam/` - the virtual camera drivers (built from softcam and VCamSample, both MIT).
-- `art/mascot/` - the bunny logo (source of every icon); `branding/` holds the old pre-mascot logo, unused.
+- `art/mascot/` - the bunny logo (source of every icon).
 - `docs/media-kit/` - press and brand assets. `docs/screenshots/` - the screenshots above.
 - `protocol.md` - the phone-to-PC wire protocol. `docs/superpowers/` - design specs and plans.
 
