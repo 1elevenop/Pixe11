@@ -30,6 +30,16 @@ def test_every_slider_has_a_field_and_units_match_the_recipes():
     assert SLIDERS[0].fmt(0.2) == "+0.20" and SLIDERS[1].fmt(-15) == "-15" and SLIDERS[1].fmt(0) == "0"
 
 
+def test_simple_view_is_a_short_plain_list_and_the_rest_is_advanced():
+    simple = [s for s in SLIDERS if s.level == "simple"]
+    assert {s.key for s in simple} == set(effects.SIMPLE_KEYS) and len(simple) <= 9
+    assert all(s.hint for s in simple) and all(s.level == "advanced" for s in SLIDERS if s.key not in effects.SIMPLE)
+    labels = {k: effects.SLIDERS_BY_KEY[k].label for k in ("exposure", "temperature", "saturation")}
+    assert labels == {"exposure": "Brightness", "temperature": "Warmth", "saturation": "Colour"}  # keys unchanged
+    assert not effects.advanced_in_use(Adjustments(exposure=1, contrast=20, fx_zoom=50, fx_pan_x=10))
+    assert effects.advanced_in_use(Adjustments(fx_grain=1)) and effects.advanced_in_use(Adjustments(grade_balance=-5))
+
+
 @pytest.mark.parametrize("key,value,check", [
     ("exposure", 1.0, lambda a, b: luma(b)[16] > luma(a)[16] + 0.1),
     ("exposure", -1.0, lambda a, b: luma(b)[16] < luma(a)[16] - 0.1),

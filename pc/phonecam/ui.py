@@ -396,7 +396,9 @@ class MainWindow(QMainWindow):
         for sl in SLIDERS:
             saved = saved.with_value(sl.key, self._settings.value(f"effects/{sl.key}", 0.0, type=float))
         self.controls.set_effects(saved)
-        remembered = self._settings.value("effects/preset", "", type=str)
+        self.controls.set_advanced(self._settings.value("effects/advanced", False, type=bool))
+        self.controls.advanced_toggled.connect(lambda on: self._settings.setValue("effects/advanced", on))
+        remembered =self._settings.value("effects/preset", "", type=str)
         self._refresh_presets(remembered if self.presets.get(remembered) is not None else "")
         self._restoring = False
         self._fit_controls()
@@ -427,8 +429,9 @@ class MainWindow(QMainWindow):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(10)
         self.controls.ensurePolished()
-        scroll.setFixedWidth(self.controls.sizeHint().width() + scroll.verticalScrollBar().sizeHint().width()
-                             + 2 * scroll.frameWidth())
+        with self.controls.all_effect_rows_shown():  # as wide as the Advanced effects need, even while hidden
+            width = self.controls.sizeHint().width()
+        scroll.setFixedWidth(width + scroll.verticalScrollBar().sizeHint().width() + 2 * scroll.frameWidth())
 
     def cards(self) -> list[Card]:
         return sorted(self.centralWidget().findChildren(Card), key=lambda card: card.index)
