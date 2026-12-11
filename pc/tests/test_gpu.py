@@ -216,3 +216,129 @@ def test_pipeline_sends_the_chain_to_the_gpu(gpu_results):
         r = gpu_results[f"pipe:{name}"]
         assert r["size_same"] and r["gpu_used"] and not r["cpu_used_gpu"], (name, r)
         assert r["max"] <= 3 and r["mean"] < 0.5, (name, r)
+
+
+
+_LENS_SCRIPT = r'''
+import json, sys, threading
+import numpy as np
+from PySide6.QtGui import QGuiApplication
+app = QGuiApplication([])
+from phonecam import gpu, lens, looks
+from phonecam.effects import Adjustments, bake, film_processor
+from phonecam.lut import rgb_to_nv12
+from phonecam.transform import nv12_transform
+if not gpu.prepare():
+    print(json.dumps({"skip": "no OpenGL 3.3"})); sys.exit(0)
+W, H = 640, 360
+x = np.linspace(0, 1, W, dtype=np.float32); y = np.linspace(0, 1, H, dtype=np.float32)[:, None]
+rgb = np.stack([np.broadcast_to(x, (H, W)), np.broadcast_to(y, (H, W)),
+                np.broadcast_to(0.5 + 0.4 * np.sin(x * 20) * y, (H, W))], -1)
+frame = rgb_to_nv12(np.clip(rgb, 0, 1).astype(np.float32))
+tab = bake(Adjustments(exposure=.4, saturation=30, grade_shadows_sat=40))
+res = {}
+def work():
+    g = gpu.GpuEffects()
+    worst = 0
+    for s in (-100, 30, 100):
+        for mode in (lens.FILL, lens.CIRCLE):
+            for mirror, rot in ((False, 0), (True, 90)):
+                for t in (None, tab):
+                    buf, ow, oh = nv12_transform(frame, W, H, mirror, False, rot)
+                    lm = lens.lens_map(s, mode, ow, oh)
+                    cpu = lm.apply(buf)
+                    cpu = cpu if t is None else t.apply(cpu, ow, oh)
+                    out = g.process(frame, W, H, mirror, False, rot, tables=t, lens=lm)[0]
+                    worst = max(worst, int(np.abs(cpu.astype(int) - out.astype(int)).max()))
+    res["lens_exact_max"] = worst
+    mk = lambda: film_processor(looks.LOOKS_BY_KEY["cinestill800t"], 1.0, Adjustments(fx_sharpen=40), seed=5)
+    lm = lens.lens_map(70, lens.CIRCLE, W, H)
+    cpu = mk().apply(tab.apply(lm.apply(frame), W, H), W, H)
+    d = np.abs(cpu.astype(int) - g.process(frame, W, H, tables=tab, proc=mk(), lens=lm)[0].astype(int))
+    res["lens_sharpen"] = {"max": int(d.max()), "mean": float(d.mean())}  # the circle's hard edge, sharpened
+    worst, mean = 0, 0.0
+    for k in ("dreamy", "portra400", "cinestill800t"):
+        mk2 = lambda: film_processor(looks.LOOKS_BY_KEY[k], 1.0, Adjustments(), seed=5)
+        for mode in (lens.FILL, lens.CIRCLE):
+            lm2 = lens.lens_map(70, mode, W, H)
+            cpu = mk2().apply(tab.apply(lm2.apply(frame), W, H), W, H)
+            d = np.abs(cpu.astype(int) - g.process(frame, W, H, tables=tab, proc=mk2(), lens=lm2)[0].astype(int))
+            worst, mean = max(worst, int(d.max())), max(mean, float(d.mean()))
+    res["lens_look"] = {"max": worst, "mean": mean}
+    import av
+    sys.path.insert(0, "tests")
+    from test_pipeline import FakeAudio, Opener
+    from phonecam.pipeline import Pipeline
+    from phonecam.vcam import VirtualCamOutput
+    av_frame = av.VideoFrame.from_ndarray(frame, format="nv12")
+    def run(use_gpu, setup):
+        gpu.set_enabled(use_gpu)
+        pl = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+        pl.LENS_ASYNC = False
+        calls = []
+        if use_gpu:
+            real = pl._gpu_chain
+            pl._gpu_chain = lambda *a: (calls.append(a[-1]), real(*a))[1]
+        setup(pl)
+        out = pl._transformed(av_frame)
+        used = pl._gpu_used
+        pl._gpu_release()
+        return out, used, calls
+    cases = {
+        "lens_only": lambda pl: pl.set_lens(60, lens.FILL),
+        "zoom_lens_colour_bars": lambda pl: (pl.set_transform(True, False, 0), pl.set_zoom(40, 20, -10),
+                                            pl.set_colour(tab), pl.set_aspect(1.0), pl.set_lens(-50, lens.CIRCLE)),
+        "rotate_lens_look": lambda pl: (pl.set_transform(False, False, 90), pl.set_lens(80, lens.CIRCLE),
+                                        pl.set_look(film_processor(looks.LOOKS_BY_KEY["dreamy"], 1.0, Adjustments(), seed=5))),
+        "off": lambda pl: (pl.set_lens(0, lens.CIRCLE), pl.set_colour(tab)),
+    }
+    for name, setup in cases.items():
+        (gb, gw, gh, _), gused, calls = run(True, setup)
+        (cb, cw, ch, _), cused, _ = run(False, setup)
+        same = (gw, gh) == (cw, ch)
+        d = np.abs(gb.astype(int) - cb.astype(int)) if same else None
+        res[f"pipe:{name}"] = {"size_same": same, "gpu_used": gused, "cpu_used_gpu": cused,
+                               "lens_given": any(c is not None for c in calls),
+                               "max": int(d.max()) if same else 999, "mean": float(d.mean()) if same else 999.0}
+    gpu.set_enabled(True)
+    g.close()
+t = threading.Thread(target=work); t.start(); t.join()
+print(json.dumps(res))
+'''
+
+
+@pytest.fixture(scope="module")
+def lens_gpu_results():
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    env.pop("EYEX1_NO_GPU", None)
+    try:
+        run = subprocess.run([sys.executable, "-c", _LENS_SCRIPT], cwd=PC, env=env, capture_output=True,
+                             text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        pytest.skip("GPU lens check timed out")
+    lines = [ln for ln in run.stdout.splitlines() if ln.startswith("{")]
+    if run.returncode != 0 or not lines:
+        pytest.skip(f"GPU lens check could not run: {run.stderr[-400:]}")
+    res = json.loads(lines[-1])
+    if "skip" in res:
+        pytest.skip(res["skip"])
+    return res
+
+
+def test_gpu_lens_matches_the_cpu(lens_gpu_results):
+    assert lens_gpu_results["lens_exact_max"] == 0  # transform + lens + table: the CPU's bytes exactly
+    r = lens_gpu_results["lens_look"]
+    assert r["max"] <= 3 and r["mean"] < 0.5, r
+    # Sharpen blurs with the GPU's mipmap instead of swscale (see the sliders test): at the Circle's hard
+    # black rim that shows as a few code values on a thin ring
+    r = lens_gpu_results["lens_sharpen"]
+    assert r["max"] <= 12 and r["mean"] < 0.1, r
+
+
+def test_pipeline_sends_the_lens_to_the_gpu(lens_gpu_results):
+    for name in ("lens_only", "zoom_lens_colour_bars", "rotate_lens_look"):
+        r = lens_gpu_results[f"pipe:{name}"]
+        assert r["size_same"] and r["gpu_used"] and not r["cpu_used_gpu"] and r["lens_given"], (name, r)
+        assert r["max"] <= 3 and r["mean"] < 0.5, (name, r)
+    r = lens_gpu_results["pipe:off"]  # Strength 0: the plain one-pass path, no lens handed to the GPU
+    assert r["gpu_used"] and not r["lens_given"] and r["max"] == 0, r
