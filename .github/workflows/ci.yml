@@ -41,8 +41,9 @@ jobs:
       - name: Install Python and dependencies
         run: uv sync --locked
       - name: Run tests
-        # python -m pytest, not the pytest.exe launcher uv makes: that launcher returned 1 after every test
-        # had passed (run 48722467849), and fails to start in a folder with a space in its path
+        # python -m pytest: uv's pytest.exe launcher fails to start in a folder with a space in its path.
+        # The exit code is printed because a crash at interpreter exit once failed runs whose tests all
+        # passed (0xC0000409: Qt widgets outliving the QApplication; tests/conftest.py tears Qt down now)
         run: |
           uv run python -m pytest -q ${{ matrix.tests }}
           Write-Output "pytest exit code: $LASTEXITCODE"

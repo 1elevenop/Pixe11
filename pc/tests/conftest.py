@@ -52,3 +52,23 @@ def fake_phone():
         yield phone
     finally:
         phone.stop()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Tear Qt down before Python does. Widgets a test closed but never deleted (a Card with a running
+    animation, a glow effect) would otherwise be destroyed during interpreter shutdown, after the
+    QApplication, and Qt aborts the process: every test passed, yet the run ended with 0xC0000409."""
+    import gc
+
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        return
+    for w in QApplication.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    gc.collect()
