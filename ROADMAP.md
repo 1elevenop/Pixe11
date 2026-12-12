@@ -44,13 +44,9 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
    neither in the status bar nor in the shade, so the monochrome `ic_notification` itself was not visible there)
 
 **C. Public release (2026-12-05)**
-0. ❌ **Release 0.4.0 (PC + phone), left half done on 2026-12-12.** `VERSION` is 0.4.0 and both files are built in
-   `pc\release` (`Pixe11-windows.zip` 112 MB, `Pixe11-android.apk` versionCode 400; rebuild with
-   `pc\tools\make_release.ps1` if the folder is gone). Left:
-   1. CI green on PR #26 (`gh pr checks 26`); fix anything red first
-   2. Merge PR #26 into master (`gh pr merge 26 --merge`)
-   3. Publish: `gh release create v0.4.0 pc\release\Pixe11-windows.zip pc\release\Pixe11-android.apk --title "Pixe11 0.4.0"
-      --notes-file docs/release-notes/0.4.0.md --target master` (the notes tell PC users to run `Install cameras.cmd` again)
+0. ✅ **Release 0.4.0 (PC + phone), 2026-12-12.** `Pixe11-windows.zip` and `Pixe11-android.apk` (versionCode 400) on
+   GitHub Releases as v0.4.0, built from the merged PR #26 with `pc\tools\make_release.ps1`; notes in
+   `docs/release-notes/0.4.0.md` (PC users run `Install cameras.cmd` again)
 10. ✅ MIT `LICENSE`, `THIRD-PARTY-NOTICES.md` and GNU licence texts in `licenses/`, bundled into the packaged PC app
    with every dependency's dist-info. PyAV's FFmpeg links x264/x265 (GPL-2.0+), so the packaged PC folder ships under the GPL
 11. ✅ Prebuilt downloads on GitHub Releases: `Pixe11.exe` folder, both camera DLLs with an installer that needs no
@@ -60,11 +56,16 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 12. ✅ Say the stream is unencrypted on the LAN (only the pairing code and lockout protect it): `SECURITY.md` and README
 13. ✅ One version number for PC and phone: the root `VERSION` file (0.3.0) is the only source; `phonecam/version.py`
    and the Android build read it (checked 2026-12-11: the S25 Ultra runs versionName 0.3.0)
-14. ❌ CI running the PC and Android unit tests on every PR (2026-12-12): `.github/workflows/ci-pc.yml` (pc/**,
+14. ✅ CI running the PC and Android unit tests on every PR (2026-12-12): `.github/workflows/ci-pc.yml` (pc/**,
    protocol/**: the window tests and the rest as two parallel Windows jobs) and `ci-android.yml` (android/**,
-   protocol/**: `testDebugUnitTest` on ubuntu, JDK 21); each runs only when its files change. A crash at interpreter
-   exit (0xC0000409, Qt widgets outliving the QApplication) failed runs whose tests all passed: `tests/conftest.py`
-   tears Qt down at the end of the session now. ✅ once a run on PR #26 is green
+   protocol/**: `testDebugUnitTest` on ubuntu, JDK 21); each runs only when its files change. Green on PR #26:
+   window tests 56 s, the rest 3 min 43 s, Android 1 min 19 s. Fixed on the way: the window job never finished
+   (90-min timeout) because tests kept ~70 closed MainWindows and every theme change re-polished them all;
+   `test_ui.py` deletes each test's windows now (47 s locally, was 50+ min). Runs whose tests all passed crashed at
+   exit (0xC0000409/0xC0000005 from Qt teardown): `tests/conftest.py` ends the process with pytest's exit code
+   through `TerminateProcess`. GitHub rulesets on the repo: `master` (no deletion or force-push, changes only
+   through a PR; CI not required, since path-filtered checks would leave docs-only PRs waiting) and
+   `release tags` (`v*` can't be deleted or moved)
 15. ❌ Decide whether `docs/superpowers/` and `CLAUDE.md` stay in the public repo; make the repo public. The repo is
    already public (checked 2026-12-11) with both in it, so only the keep/remove decision is left (removing them now
    doesn't take them out of the history)
