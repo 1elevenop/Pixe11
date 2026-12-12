@@ -26,6 +26,23 @@ def qapp():
     yield app
 
 
+@pytest.fixture(autouse=True)
+def _delete_windows():
+    """Delete the windows a test leaves behind. Closed but kept, they piled up (about 70 MainWindows, 1.4 GB)
+    and every theme change re-polished all of them: the later tests took minutes each, and CI timed out."""
+    yield
+    app = QApplication.instance()
+    if app is None:
+        return
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    for w in QApplication.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
 class FakeBrowser:
     def __init__(self, on_change):
         self.on_change = on_change
@@ -739,9 +756,9 @@ def test_look_button_shows_the_ampersand(qapp):
 def test_cards_are_numbered_collapsible_and_remembered(qapp, settings):
     win, _ = make_window(settings)
     cards = win.cards()
-    assert [c.index for c in cards] == list(range(1, 7))
+    assert [c.index for c in cards] == list(range(1, 8))
     assert [c.title for c in cards] == ["Source", "Virtual camera", "Stream", "Camera & output", "Looks & LUT",
-                                        "Effects"]
+                                        "Effects", "Overlays"]
     assert cards[3].tab.text().startswith("04  Camera && output")  # displays as "Camera & output"
     assert all(c.is_expanded() for c in cards)  # default open
     cards[3].tab.click()
@@ -752,7 +769,7 @@ def test_cards_are_numbered_collapsible_and_remembered(qapp, settings):
     win2, _ = make_window(settings)
     states = {c.key: c.is_expanded() for c in win2.cards()}
     assert states["camera_output"] is False and states["looks_lut"] is False
-    assert sum(states.values()) == 4
+    assert sum(states.values()) == 5
     win2.cards()[3].tab.click()
     assert settings.value("cards/camera_output", type=bool) is True
     win2.close()
