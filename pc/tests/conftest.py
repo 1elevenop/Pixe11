@@ -55,20 +55,31 @@ def fake_phone():
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Tear Qt down before Python does. Widgets a test closed but never deleted (a Card with a running
-    animation, a glow effect) would otherwise be destroyed during interpreter shutdown, after the
-    QApplication, and Qt aborts the process: every test passed, yet the run ended with 0xC0000409."""
+    """Close what tests left open and collect it while the QApplication still exists."""
     import gc
 
-    from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtWidgets import QApplication
 
+    session.config._pixe11_exit = int(exitstatus)
     app = QApplication.instance()
     if app is None:
         return
     for w in QApplication.topLevelWidgets():
         w.close()
-        w.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
     gc.collect()
+
+
+def pytest_unconfigure(config):
+    """End the process with pytest's own exit code once everything is printed, skipping Python's teardown.
+    Qt objects destroyed during interpreter shutdown, after the QApplication, crashed the process on Windows
+    (0xC0000409, and 0xC0000005 when widgets were deleted by hand): every test passed, yet the run failed."""
+    import os
+    import sys
+
+    code = getattr(config, "_pixe11_exit", None)
+    if code is None or os.environ.get("PIXE11_NORMAL_EXIT"):
+        return
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
