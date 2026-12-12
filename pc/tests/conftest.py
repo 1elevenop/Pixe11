@@ -82,4 +82,14 @@ def pytest_unconfigure(config):
         return
     sys.stdout.flush()
     sys.stderr.flush()
+    if sys.platform == "win32":
+        # os._exit still runs every DLL's detach handler (ExitProcess), and Qt's crashed there on CI with
+        # 0xC0000005; TerminateProcess skips them.
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        kernel32.TerminateProcess(kernel32.GetCurrentProcess(), code)
     os._exit(code)

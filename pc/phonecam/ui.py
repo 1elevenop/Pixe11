@@ -857,10 +857,11 @@ class MainWindow(QMainWindow):
         if manual:
             self._set_update_status("Checking...")
         bridge = self._bridge
+        fetch = updates.fetch_latest  # looked up now: the thread may start after a test has put the real one back
 
         def work() -> None:
             try:
-                release, error = updates.fetch_latest(), ""
+                release, error = fetch(), ""
             except Exception as e:  # offline, timeout, rate limit, bad JSON: quiet unless asked
                 release, error = None, str(e) or type(e).__name__
                 log.info("update check failed: %s", error)
