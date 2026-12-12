@@ -7,26 +7,34 @@ signals so every widget update happens on the GUI thread.
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
+import subprocess
 import threading
 import time
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QCoreApplication, QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import (QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRectF, QSettings, Qt, QTimer,
+                            QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
+    QColor,
+    QDesktopServices,
     QFont,
     QFontMetricsF,
     QPen,
     QIcon,
     QImage,
+    QKeySequence,
     QMouseEvent,
     QPainter,
     QPaintEvent,
     QPixmap,
     QRegularExpressionValidator,
+    QShortcut,
 )
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -51,17 +59,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .capture import Recorder, RecordingResult, default_photos_dir, default_videos_dir, save_photo
+from .capture_bar import CaptureBar
 from .controls import ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
 from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
-from . import appdata, audio, gpu, updates
+from . import appdata, audio, depth, gpu, overlay, updates
 from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
 from . import theme
+from . import ascii_fx
 from .settings_panel import SettingsPanel
 from .signal_path import SignalPath
 from .update_bar import UpdateBar
@@ -133,6 +144,11 @@ class _Bridge(QObject):
     colour_ready = Signal(int, object, bool)  # (request number, NV12Tables or None, failed?)
     film_ready = Signal(int, object)  # (request number, looks.LookProcessor or None)
     update_checked = Signal(object, str, bool)  # (updates.Release or None, error text, asked by the user?)
+    photo_saved = Signal(str, str)  # (path, error text)
+    recording_done = Signal(object)  # capture.RecordingResult or None
+    depth_progress = Signal(int, int)  # the depth model download: (bytes so far, total)
+    depth_downloaded = Signal(object, str)  # (the download's cancel event, error text: "" = done)
+    depth_error = Signal(str)  # the depth model stopped (from the estimator thread)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -176,6 +192,22 @@ class PreviewWidget(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._mascot = QImage(str(ASSETS_DIR / "mascot-figure.png"))  # shown while there is no video
         self.setCursor(Qt.CursorShape.CrossCursor)
+        self._flash = 0.0  # white over the picture when a photo is taken, fading out
+        self._flash_anim = QVariantAnimation(self)
+        self._flash_anim.setDuration(theme.MOTION["enter"] + 120)
+        self._flash_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._flash_anim.valueChanged.connect(self._set_flash)
+
+    def flash(self) -> None:
+        """The shutter: a quick white flash over the picture."""
+        self._flash_anim.stop()
+        self._flash_anim.setStartValue(0.75)
+        self._flash_anim.setEndValue(0.0)
+        self._flash_anim.start()
+
+    def _set_flash(self, value) -> None:
+        self._flash = float(value)
+        self.update()
 
     def has_frame(self) -> bool:
         return self._img is not None
@@ -218,6 +250,8 @@ class PreviewWidget(QWidget):
         else:
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(rect, self._img)
+            if self._flash > 0:
+                p.fillRect(rect, QColor(255, 255, 255, int(255 * self._flash)))
         self._paint_corners(p)
         p.end()
 
@@ -282,7 +316,7 @@ class MainWindow(QMainWindow):
                  settings: QSettings | None = None, presets_dir: Path | None = None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.setWindowIcon(QIcon(str(ASSETS_DIR / "eyex1-icon.png")))
+        self.setWindowIcon(QIcon(str(ASSETS_DIR / "pixe11-icon.png")))
         self.resize(1500, 820)
         self._pipeline = pipeline if pipeline is not None else Pipeline()
         self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
@@ -309,6 +343,16 @@ class MainWindow(QMainWindow):
         self._bridge.phones.connect(self._on_phones)
         self._bridge.colour_ready.connect(self._on_colour_ready)
         self._bridge.film_ready.connect(self._on_film_ready)
+        self._bridge.depth_progress.connect(self._on_depth_progress)
+        self._bridge.depth_downloaded.connect(self._on_depth_downloaded)
+        self._bridge.depth_error.connect(self._on_depth_error)
+        self._depth_est = None  # the running depth.DepthEstimator while Depth is on
+        self._depth_cancel: threading.Event | None = None  # set to stop the running model download
+        self._depth_can_ask = False  # at start-up a missing model turns Depth off without asking
+        self._depth_was_on = False  # Depth was on at the last _update_depth: only a switch-on asks
+        self._depth_closed = False  # the window has closed: nothing starts again
+        self._depth_estimator = depth.DepthEstimator  # what runs the model (tests use a fake)
+        self._depth_download = depth.download_model
         self._pipeline.on_preview = self._bridge.post_preview
         self._pipeline.on_stats = self._bridge.stats.emit
         self._pipeline.on_message = self._bridge.message.emit
@@ -332,9 +376,41 @@ class MainWindow(QMainWindow):
         self.preview = PreviewWidget()
         self.preview.clicked.connect(self._on_preview_clicked)
         centre.addWidget(self.preview, 1)
+        self.capture_bar = CaptureBar()
+        self.capture_bar.photo_clicked.connect(self.take_photo)
+        self.capture_bar.record_clicked.connect(self.toggle_recording)
+        self.capture_bar.open_folder.connect(self._open_last_capture)
+        centre.addWidget(self.capture_bar)
+        self._recorder = Recorder()
+        self._last_capture: Path | None = None
+        self._saving_video = False
+        self._rec_tick = QTimer(self)
+        self._rec_tick.setInterval(500)
+        self._rec_tick.timeout.connect(self._show_recording)
+        QShortcut(QKeySequence("F9"), self, activated=self.take_photo)
+        QShortcut(QKeySequence("F10"), self, activated=self.toggle_recording)
+        self._bridge.photo_saved.connect(self._on_photo_saved)
+        self._bridge.recording_done.connect(self._on_recording_done)
         layout.addLayout(centre, 1)
         self.controls = ControlPanel()
         self.controls.command.connect(self._send_control)
+        # Phone microphone: off unless the user turned it on before; it needs VB-Cable
+        self.controls.cable_check = lambda: audio.cable_present(AUDIO_DEVICE)
+        self.controls.mic_check.blockSignals(True)
+        self.controls.mic_check.setChecked(self._settings.value("audio/phone_mic", False, type=bool))
+        self.controls.mic_check.blockSignals(False)
+        self.controls.phone_mic_changed.connect(lambda on: self._settings.setValue("audio/phone_mic", on))
+        self.controls.cable_missing.connect(self._show_cable_howto)
+        # Overlays (card 07): blended after every effect; the list is remembered
+        self._overlays = overlay.OverlayStack()
+        self._pipeline.set_overlays(self._overlays)
+        try:
+            stored = json.loads(self._settings.value("overlays/layers", "[]", type=str) or "[]")
+        except ValueError:
+            stored = []
+        self.controls.overlays.set_layers(overlay.layers_from_json(stored))
+        self.controls.overlays.changed.connect(self._on_overlays_changed)
+        self._on_overlays_changed(self.controls.overlays.layers(), save=False)
         self.controls.transform_changed.connect(self._pipeline.set_transform)
         self.controls.transform_changed.connect(self._save_transform)
         self.controls.set_transform(self._settings.value("output/mirror", False, type=bool),
@@ -396,12 +472,17 @@ class MainWindow(QMainWindow):
         for sl in SLIDERS:
             saved = saved.with_value(sl.key, self._settings.value(f"effects/{sl.key}", 0.0, type=float))
         self.controls.set_effects(saved)
-        remembered = self._settings.value("effects/preset", "", type=str)
+        self.controls.ascii_section.set_text(self._settings.value("effects/ascii_text", "", type=str))
+        self.controls.set_advanced(self._settings.value("effects/advanced", False, type=bool))
+        self.controls.advanced_toggled.connect(lambda on: self._settings.setValue("effects/advanced", on))
+        remembered =self._settings.value("effects/preset", "", type=str)
         self._refresh_presets(remembered if self.presets.get(remembered) is not None else "")
         self._restoring = False
         self._fit_controls()
         self._update_colour()  # one bake for the restored LUT, look and effects together
         self._update_film()
+        self._update_ascii()
+        self._depth_can_ask = True  # from now on only the user turns Depth on
         self._refresh_path()
 
         self._browser = browser_factory(self._bridge.phones.emit)
@@ -427,8 +508,9 @@ class MainWindow(QMainWindow):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(10)
         self.controls.ensurePolished()
-        scroll.setFixedWidth(self.controls.sizeHint().width() + scroll.verticalScrollBar().sizeHint().width()
-                             + 2 * scroll.frameWidth())
+        with self.controls.all_effect_rows_shown():  # as wide as the Advanced effects need, even while hidden
+            width = self.controls.sizeHint().width()
+        scroll.setFixedWidth(width + scroll.verticalScrollBar().sizeHint().width() + 2 * scroll.frameWidth())
 
     def cards(self) -> list[Card]:
         return sorted(self.centralWidget().findChildren(Card), key=lambda card: card.index)
@@ -666,6 +748,8 @@ class MainWindow(QMainWindow):
         self.settings_panel.check_updates_now.connect(lambda: self.check_updates(manual=True))
         self.settings_panel.auto_updates_changed.connect(self._set_auto_updates)
         self.settings_panel.close_to_tray_changed.connect(self._set_close_to_tray)
+        self.settings_panel.choose_capture_dir.connect(self._choose_capture_dir)
+        self.settings_panel.open_capture_dir.connect(lambda kind: self._open_folder(self.capture_dir(kind)))
         self._quitting = False
         self._tray: QSystemTrayIcon | None = None
         self._tray_hinted = False
@@ -681,7 +765,7 @@ class MainWindow(QMainWindow):
 
     def _paint_logo(self) -> None:
         """The mascot logo (any red in it in the accent): top-left, window icon, settings popup."""
-        img = theme.accent_logo(ASSETS_DIR / "eyex1-icon.png")
+        img = theme.accent_logo(ASSETS_DIR / "pixe11-icon.png")
         if img.isNull():
             return
         self.setWindowIcon(QIcon(QPixmap.fromImage(img)))
@@ -700,6 +784,8 @@ class MainWindow(QMainWindow):
             self.settings_button.setIcon(QIcon(theme.tinted_icon("gear", theme.COLORS["text_2"], size=16)))
             self.usage_icon.setPixmap(theme.tinted_icon("timer", theme.COLORS["text_2"], size=14))
             self.settings_panel.refresh_art()
+        if hasattr(self, "capture_bar"):
+            self.capture_bar.refresh_art()
 
     def show_settings(self) -> None:
         self.settings_panel.set_state(theme.current_mode(), theme.COLORS["accent"])
@@ -707,6 +793,7 @@ class MainWindow(QMainWindow):
         self.settings_panel.set_usage(self.usage_label.text(), self.usage.history)
         self.settings_panel.set_updates(self._settings.value("updates/auto", True, type=bool), self._update_status)
         self.settings_panel.set_close_to_tray(self.close_to_tray())
+        self.settings_panel.set_capture_dirs(str(self.capture_dir("photos")), str(self.capture_dir("videos")))
         corner = self.settings_button.mapToGlobal(QPoint(self.settings_button.width(), 0))
         self.settings_panel.popup_at(corner)
 
@@ -719,6 +806,7 @@ class MainWindow(QMainWindow):
         self._settings.setValue("ui/accent", accent)
         self.settings_panel.set_state(theme.current_mode(), accent)
         self._paint_accent_art()
+        self._update_ascii()  # its "accent colour" text follows the accent
         self.preview.update()
         self.signal_path.update()
         self.centralWidget().update()
@@ -769,16 +857,17 @@ class MainWindow(QMainWindow):
         if manual:
             self._set_update_status("Checking...")
         bridge = self._bridge
+        fetch = updates.fetch_latest  # looked up now: the thread may start after a test has put the real one back
 
         def work() -> None:
             try:
-                release, error = updates.fetch_latest(), ""
+                release, error = fetch(), ""
             except Exception as e:  # offline, timeout, rate limit, bad JSON: quiet unless asked
                 release, error = None, str(e) or type(e).__name__
                 log.info("update check failed: %s", error)
             bridge.update_checked.emit(release, error, manual)
 
-        threading.Thread(target=work, name="eyex1-update", daemon=True).start()
+        threading.Thread(target=work, name="pixe11-update", daemon=True).start()
 
     def _on_update_checked(self, release, error: str, manual: bool) -> None:
         if error:
@@ -937,9 +1026,132 @@ class MainWindow(QMainWindow):
 
     def _disconnect(self) -> None:
         self._connected = False
+        if self._recorder.recording:
+            self._stop_recording()  # the video ends with the stream
         self._pipeline.disconnect()
         self._update_buttons()
         self._stop_usage()
+        self.preview.clear()
+        self._update_capture()
+
+    # -- photo and video capture (capture.py) ---------------------------------------------------
+
+    CAPTURE_DEFAULTS = {"photos": default_photos_dir, "videos": default_videos_dir}
+    ENCODER_NAMES = {"h264_nvenc": "NVIDIA GPU encoder", "h264_amf": "AMD GPU encoder",
+                     "h264_qsv": "Intel GPU encoder", "libx264": "CPU encoder"}
+
+    def capture_dir(self, kind: str) -> Path:
+        """Where photos / videos are saved: the user's choice (settings), else Pictures\\Pixe11 / Videos\\Pixe11."""
+        saved = self._settings.value(f"capture/{kind}_dir", "", type=str)
+        return Path(saved) if saved else self.CAPTURE_DEFAULTS[kind]()
+
+    def _choose_capture_dir(self, kind: str) -> None:
+        self.settings_panel.hide()  # the folder dialog would close the popup anyway
+        current = self.capture_dir(kind)
+        start = str(current if current.exists() else current.parent)
+        folder = QFileDialog.getExistingDirectory(self, f"Save {kind} to", start)
+        if folder:
+            self._settings.setValue(f"capture/{kind}_dir", folder)
+            log.info("%s are saved to %s", kind, folder)
+        self.show_settings()
+
+    def _update_capture(self) -> None:
+        self.capture_bar.set_available(self._connected and self.preview.has_frame())
+
+    def take_photo(self) -> None:
+        """Save the next output frame (what apps get, after every effect) as a PNG."""
+        if not self.capture_bar.photo_button.isEnabled():
+            return
+        self.preview.flash()
+        folder, bridge = self.capture_dir("photos"), self._bridge
+
+        def save(buf, w, h):  # worker thread: hand the encoding to a thread of its own, the video goes on
+            def run():
+                try:
+                    bridge.photo_saved.emit(str(save_photo(buf, w, h, folder)), "")
+                except Exception as e:
+                    log.exception("photo not saved")
+                    bridge.photo_saved.emit("", str(e) or type(e).__name__)
+            threading.Thread(target=run, name="phonecam-photo", daemon=True).start()
+
+        self._pipeline.take_photo(save)
+
+    def _on_photo_saved(self, path: str, error: str) -> None:
+        if error:
+            self.capture_bar.show_saved(f"Photo not saved: {error}", error=True)
+            return
+        self._last_capture = Path(path)
+        self.capture_bar.show_saved(f"Saved {self._last_capture.name}", openable=True)
+        log.info("photo saved: %s", path)
+
+    def toggle_recording(self) -> None:
+        if self._recorder.recording:
+            self._stop_recording()
+        elif self.capture_bar.photo_button.isEnabled() and not self._saving_video:
+            self._start_recording()
+
+    def _start_recording(self) -> None:
+        size = self._pipeline.output_size
+        if size is None:
+            return
+        fps = int(self._stream_cfg.get("fps") or round(float(self._stats.get("fps", 0) or 0)) or 30)
+        phone = bool(self._stream_cfg)  # the phone is the source: its mic goes into the video
+        try:
+            self._recorder.start(self.capture_dir("videos"), size[0], size[1], fps, audio=phone)
+        except Exception as e:
+            log.exception("recording did not start")
+            self.capture_bar.show_saved(f"Recording didn't start: {e}", error=True)
+            return
+        self._pipeline.set_recorder(self._recorder)
+        self.capture_bar.set_recording(True)
+        self.capture_bar.show_saved(f"Recording · {self.ENCODER_NAMES.get(self._recorder.encoder, self._recorder.encoder)}")
+        self._rec_tick.start()
+
+    def _show_recording(self) -> None:
+        if self._recorder.recording:
+            self.capture_bar.set_recording(True, self._recorder.elapsed())
+
+    def _stop_recording(self) -> None:
+        """Stop taking frames now; the file is finished on a thread (the encoder empties its queue)."""
+        self._pipeline.set_recorder(None)
+        self._rec_tick.stop()
+        self.capture_bar.set_recording(False)
+        self.capture_bar.show_saved("Saving the video...")
+        self._saving_video = True
+        recorder, bridge = self._recorder, self._bridge
+        threading.Thread(target=lambda: bridge.recording_done.emit(recorder.stop()), name="phonecam-rec-stop",
+                         daemon=True).start()
+
+    def _on_recording_done(self, result: RecordingResult | None) -> None:
+        self._saving_video = False
+        self._update_capture()
+        if result is None:
+            return
+        if result.error:
+            self.capture_bar.show_saved(f"Video not saved properly: {result.error}", error=True)
+            return
+        self._last_capture = result.path
+        dropped = f" · {result.dropped} frames dropped" if result.dropped else ""
+        self.capture_bar.show_saved(f"Saved {result.path.name} · {format_duration(result.seconds)}{dropped}",
+                                    openable=True)
+
+    def _open_last_capture(self) -> None:
+        """Explorer with the last photo or video selected."""
+        path = self._last_capture
+        if path is None:
+            return
+        if os.name == "nt" and path.exists():
+            subprocess.Popen(["explorer", "/select,", str(path)])
+        else:
+            self._open_folder(path.parent)
+
+    def _open_folder(self, folder: Path) -> None:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            self.capture_bar.show_saved(f"Can't open {folder}: {e}", error=True)
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _update_buttons(self) -> None:
         self.connect_button.setEnabled(not self._connected)
@@ -986,6 +1198,8 @@ class MainWindow(QMainWindow):
                   + ("GPU" if s.get("gpu") else "GPU ready" if not s and self.gpu_check.isChecked() else "CPU")]
         if self._cube_name:
             engine.append(f"lut {self._cube_name}")
+        if s.get("depth"):
+            engine.append(f"Depth: {s['depth']}")
         path.set_node(1, look.name if look else "No look", engine, "live" if flowing else "idle")
         path.set_link(1, "nv12")
 
@@ -1011,6 +1225,7 @@ class MainWindow(QMainWindow):
         img = self._bridge.take_preview()
         if img is not None and self._connected:
             self.preview.set_frame(img)
+            self._update_capture()
 
     def _on_stats(self, s: dict) -> None:
         if not self._connected:
@@ -1029,9 +1244,15 @@ class MainWindow(QMainWindow):
             self.temp_label.setText(f"{float(s['temp_c']):.1f} C")
         if "phone_audio" in s:
             self.controls.set_phone_audio(bool(s["phone_audio"]))
+        if "focus_diopters" in s:
+            self.controls.show_phone_focus(s["focus_diopters"])
         if s.get("phone_video") is False:
             self.preview.clear()  # mic only: no stale last frame
+            self._update_capture()
         self.vcam_label.setText(f"Virtual camera: {s.get('vcam', '--')}")
+        if self._depth_est is not None:
+            self.controls.depth_section.set_status(f"Depth: {s['depth']}" if "depth" in s else
+                                                   "Starting the depth model..." if not self._depth_est.ready else "")
         self.audio_label.setText(f"Mic: {s.get('audio', '--')}")
         self._update_usage(bool(s.get("camera_active")), bool(s.get("mic_active")))
         self._stats = s
@@ -1054,6 +1275,8 @@ class MainWindow(QMainWindow):
         if not self._connected:
             return  # queued before Disconnect; would show stale data
         self.controls.set_hello(hello)
+        # the phone starts each session with its mic on: tell it the choice made here
+        self._send_control({"cmd": "mic", "on": self.controls.mic_check.isChecked()})
 
     def _on_config(self, cfg: dict) -> None:
         if not self._connected:
@@ -1073,6 +1296,7 @@ class MainWindow(QMainWindow):
         if state in ("stopped", *_GAVE_UP):
             self.controls.set_hello(None)
             self.preview.clear()
+            self._update_capture()
             self._reset_stats()
             self._stop_usage()
 
@@ -1091,8 +1315,11 @@ class MainWindow(QMainWindow):
             return
         # The preview shows the output, so invert what was really applied (incl. the phone's rotation).
         size = self._pipeline.output_size
-        if size is not None:  # undo Zoom & Pan first, then the rotation and mirroring
-            x, y = unzoom(x, y, self._pipeline.zoom_crop(*size), *size)
+        if size is not None:  # undo the lens, then Zoom & Pan, then the rotation and mirroring
+            point = self._pipeline.unlens(x, y)
+            if point is None:  # outside the lens circle: nothing there to focus on
+                return
+            x, y = unzoom(*point, self._pipeline.zoom_crop(*size), *size)
         sx, sy = preview_to_stream(x, y, *self._pipeline.effective_transform())
         self._send_control({"cmd": "focus_point", "x": round(sx, 4), "y": round(sy, 4)})
 
@@ -1127,9 +1354,11 @@ class MainWindow(QMainWindow):
         video. One at a time; changes meanwhile are folded into one follow-up."""
         if self._restoring:
             return
-        adj = self.controls.effects()
+        adj = ascii_fx.without(self.controls.effects())  # ASCII is _update_ascii's: no new look processor for it
         z = (adj.fx_zoom, adj.fx_pan_x, adj.fx_pan_y)
         self._pipeline.set_zoom(*z)  # instant: no preparation needed
+        self._pipeline.set_lens(adj.fx_lens, int(adj.fx_lens_mode))  # its map is built off the video thread
+        self._update_depth(adj)
         look = LOOKS_BY_KEY.get(self.controls.look_key())
         strength = self.controls.look_strength_pct() / 100
         target = (look.key if look else None, strength, adj)
@@ -1155,7 +1384,100 @@ class MainWindow(QMainWindow):
             except RuntimeError:  # the window closed meanwhile
                 pass
 
-        threading.Thread(target=work, name="eyex1-film", daemon=True).start()
+        threading.Thread(target=work, name="pixe11-film", daemon=True).start()
+
+    # -- depth (depth.py: an AI depth map as colours or fog) ------------------------------------------
+
+    def _update_depth(self, adj: Adjustments) -> None:
+        """Depth on: the model's estimator running and the effect's tables in the pipeline. A missing model
+        is downloaded only after the user says yes, when they switch Depth on; at start-up, or when anything
+        else gets here (a look change, a finished effects build), Depth just goes off."""
+        switched_on, self._depth_was_on = bool(adj.depth) and not self._depth_was_on, bool(adj.depth)
+        if not adj.depth or self._depth_closed:
+            self._stop_depth()
+            return
+        if not depth.model_ready():
+            self._pipeline.set_depth(None, None)
+            if self._depth_cancel is not None:  # downloading: Depth starts when it is done
+                return
+            question = (f"Depth needs a one-time 50 MB download ({depth.MODEL_NAME}, {depth.MODEL_LICENCE}).\n\n"
+                        "It is saved on this PC and runs here; no video leaves the PC. Download it now?")
+            if self._depth_can_ask and switched_on and self._ask_yes("Depth", question):
+                self._start_depth_download()
+            else:
+                self._depth_off()
+            return
+        est = self._depth_est
+        if est is None:
+            est = self._depth_est = self._depth_estimator()
+            est.on_error = self._bridge.depth_error.emit
+            est.start()
+            self.controls.depth_section.set_status("Starting the depth model...")
+        accent = QColor(theme.COLORS["accent"])
+        self._pipeline.set_depth(est, depth.effect_tables(adj, (accent.redF(), accent.greenF(), accent.blueF())))
+
+    def _stop_depth(self) -> None:
+        self._pipeline.set_depth(None, None)
+        cancel, self._depth_cancel = self._depth_cancel, None
+        if cancel is not None:
+            cancel.set()
+        est, self._depth_est = self._depth_est, None
+        if est is not None:
+            est.stop(timeout=1.0)
+        self.controls.depth_section.set_status("")
+
+    def _depth_off(self) -> None:
+        """Turn the Depth switch off (saved, as if the user had), keeping its other settings."""
+        adj = self.controls.effects().with_value("depth", 0.0)
+        self.controls.set_effects(adj)
+        self.apply_effects(adj)
+
+    def _start_depth_download(self) -> None:
+        cancel = self._depth_cancel = threading.Event()
+        self.controls.depth_section.set_status("Downloading the depth model...")
+        step = [-1]
+
+        def progress(done: int, total: int) -> None:
+            if done >> 20 != step[0]:  # about once a megabyte
+                step[0] = done >> 20
+                self._bridge.depth_progress.emit(done, total)
+
+        def work() -> None:
+            error = ""
+            try:
+                self._depth_download(progress=progress, cancel=cancel)
+            except depth.DownloadCancelled:
+                error = "cancelled"
+            except Exception as e:
+                error = str(e) or type(e).__name__
+            try:
+                self._bridge.depth_downloaded.emit(cancel, error)
+            except RuntimeError:  # the window closed meanwhile
+                pass
+
+        threading.Thread(target=work, name="pixe11-depth-download", daemon=True).start()
+
+    def _on_depth_progress(self, done: int, total: int) -> None:
+        if self._depth_cancel is not None:
+            self.controls.depth_section.set_status(
+                f"Downloading the depth model: {done / 1e6:.0f} of {total / 1e6:.0f} MB")
+
+    def _on_depth_downloaded(self, cancel, error: str) -> None:
+        if cancel is not self._depth_cancel:
+            return  # switched off (cancelled) meanwhile
+        self._depth_cancel = None
+        self.controls.depth_section.set_status("")
+        if error:
+            QMessageBox.warning(self, "Depth", f"The depth model could not be downloaded: {error}")
+            self._depth_off()
+            return
+        self._update_depth(self.controls.effects())
+
+    def _on_depth_error(self, text: str) -> None:
+        if self._depth_est is None:
+            return  # already off
+        self._on_message(text)
+        self._depth_off()
 
     def _on_film_ready(self, request: int, proc) -> None:
         self._film_busy = False
@@ -1208,7 +1530,7 @@ class MainWindow(QMainWindow):
             except RuntimeError:  # the window closed while baking
                 pass
 
-        threading.Thread(target=work, name="eyex1-colour", daemon=True).start()
+        threading.Thread(target=work, name="pixe11-colour", daemon=True).start()
 
     def _on_colour_ready(self, request: int, tables, failed: bool) -> None:
         self._colour_busy = False
@@ -1233,12 +1555,50 @@ class MainWindow(QMainWindow):
         self._update_preset_marker()
         self._update_colour()
         self._update_film()
+        self._update_ascii()
+
+    def _update_ascii(self) -> None:
+        """The ASCII effect for the current settings (ascii_fx: its glyph atlas is drawn here, a few ms),
+        or none while it is off. The custom characters are remembered as effects/ascii_text."""
+        text = self.controls.ascii_section.text()
+        self._settings.setValue("effects/ascii_text", text)
+        params = ascii_fx.params(self.controls.effects(), text, theme.COLORS["accent"])
+        if params == getattr(self, "_ascii_params", None):
+            return
+        self._ascii_params = params
+        try:
+            self._pipeline.set_ascii(ascii_fx.AsciiRenderer(params) if params is not None else None)
+        except Exception:
+            log.exception("ASCII effect failed")
+            self._pipeline.set_ascii(None)
 
     # -- presets ----------------------------------------------------------
 
     def _ask_text(self, title: str, label: str, text: str = "") -> str | None:
         value, ok = QInputDialog.getText(self, title, label, text=text)
         return value if ok else None
+
+    def _on_overlays_changed(self, layers: list, save: bool = True) -> None:
+        self._overlays.set_layers(layers)
+        self.controls.overlays.set_errors(self._overlays.errors)
+        if save:
+            self._settings.setValue("overlays/layers", json.dumps(overlay.layers_to_json(layers)))
+
+    def _show_cable_howto(self) -> None:
+        """The phone mic plays into VB-Cable, which isn't installed: how to get it."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Phone microphone")
+        box.setText("The phone microphone needs VB-CABLE, a free virtual audio cable.")
+        box.setInformativeText(
+            "1. Download VB-CABLE from vb-audio.com/Cable and run its installer as administrator.\n"
+            "2. Restart the PC if it asks, then restart Pixe11 and tick Phone microphone again.\n"
+            "3. Optional: run pc\\tools\\rename_mic.ps1 so Zoom, Teams and Discord list it as "
+            "\"Pixe11 Microphone\".")
+        download = box.addButton("Open download page", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is download:
+            QDesktopServices.openUrl(QUrl("https://vb-audio.com/Cable/"))
 
     def _ask_yes(self, title: str, text: str) -> bool:
         return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
@@ -1263,10 +1623,15 @@ class MainWindow(QMainWindow):
         eff = self.controls.effects()
         self.controls.set_preset_modified(preset is not None and eff != apply_preset(preset, eff))
 
+    def _preset_text(self, preset: Preset | None) -> None:
+        if preset is not None and preset.text:
+            self.controls.ascii_section.set_text(preset.text)
+
     def _activate_preset(self, name: str) -> None:
         """Put a preset's values on the sliders (zoom and pan stay) and make it the current one."""
         self._refresh_presets(name)
         self.controls.set_effects(apply_preset(self.presets.get(name), self.controls.effects()))
+        self._preset_text(self.presets.get(name))
         self.apply_effects(self.controls.effects())
 
     def _on_preset_selected(self, name: str) -> None:
@@ -1277,6 +1642,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Preset", f'The preset "{name}" no longer exists.')
             return
         self.controls.set_effects(apply_preset(preset, self.controls.effects()))
+        self._preset_text(preset)
         self.apply_effects(self.controls.effects())
 
     def _ask_preset_name(self, title: str, text: str = "", *, same_ok: str | None = None) -> str | None:
@@ -1313,7 +1679,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, title, err)
             text = name
         try:
-            self.presets.save(from_adjustments(name, self.controls.effects()))
+            self.presets.save(from_adjustments(name, self.controls.effects(), self.controls.ascii_section.text()))
         except (PresetError, OSError) as e:
             QMessageBox.warning(self, title, str(e))
             return
@@ -1328,7 +1694,7 @@ class MainWindow(QMainWindow):
         if p is None:
             return
         try:
-            self.presets.save(from_adjustments(p.name, self.controls.effects()))
+            self.presets.save(from_adjustments(p.name, self.controls.effects(), self.controls.ascii_section.text()))
         except (PresetError, OSError) as e:
             QMessageBox.warning(self, "Save preset", str(e))
             return
@@ -1496,6 +1862,12 @@ class MainWindow(QMainWindow):
         if self._tray is not None:
             self._tray.hide()
         self._browser.stop()
+        self._depth_closed = True
+        self._stop_depth()
+        if self._recorder.recording:  # finish the file before the app ends
+            self._pipeline.set_recorder(None)
+            self._recorder.stop()
         self._disconnect()
+        self._overlays.close()
         self._settings.sync()
         super().closeEvent(event)

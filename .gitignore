@@ -21,21 +21,22 @@ keystore.properties
 
 # Agent workspace
 .superpowers/
+.claude/
 
-# EyeX1 camera driver build output
-pc/native/eyex1-cam/x64/
-pc/native/eyex1-cam/src/**/x64/
-pc/native/eyex1-cam/dist/
+# Pixe11 camera driver build output
+pc/native/pixe11-cam/x64/
+pc/native/pixe11-cam/src/**/x64/
+pc/native/pixe11-cam/dist/
 pc/vcam/
 
 # Rendered looks gallery (tools/looks_gallery.py)
 looks-gallery/
 
-# EyeX1 Media Foundation camera build output and NuGet packages
-pc/native/eyex1-mfcam/x64/
-pc/native/eyex1-mfcam/src/x64/
-pc/native/eyex1-mfcam/packages/
-pc/native/eyex1-mfcam/src/eyex1mfcam/
+# Pixe11 Media Foundation camera build output and NuGet packages
+pc/native/pixe11-mfcam/x64/
+pc/native/pixe11-mfcam/src/x64/
+pc/native/pixe11-mfcam/packages/
+pc/native/pixe11-mfcam/src/pixe11mfcam/
 
 # Logs, local secrets and OS files
 *.log

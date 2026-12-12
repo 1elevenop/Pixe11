@@ -1,0 +1,45 @@
+name: Android tests
+
+# Runs only when files it tests change (and on master pushes, and by hand).
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "protocol/**"
+      - "VERSION"
+      - ".github/workflows/ci-android.yml"
+  push:
+    branches: [master]
+    paths:
+      - "android/**"
+      - "protocol/**"
+      - "VERSION"
+      - ".github/workflows/ci-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon

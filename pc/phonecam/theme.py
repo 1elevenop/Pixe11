@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QApplication, QGraphicsDropShadowEffect, QWidget
 log = logging.getLogger(__name__)
 
 FONTS_DIR = Path(__file__).resolve().parent / "fonts"
-ASSETS_DIR = Path(__file__).resolve().parent / "assets"  # logo PNGs (eyex1-icon, eyex1-mark)
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"  # logo PNGs (pixe11-icon, pixe11-mark)
 ICONS_DIR = ASSETS_DIR / "icons"  # the earlier neon section icons (Affinity, art/icons): fallback only
 LUCIDE_DIR = ASSETS_DIR / "lucide"  # Lucide line icons (ISC licence, LICENSE-ISC.txt beside them)
 # icon name -> Lucide file: card sections, status bar and the signal path
@@ -33,7 +33,7 @@ LUCIDE = {
     "source": "smartphone", "phone": "smartphone", "webcam": "webcam", "image": "image",
     "vcam": "video", "camera": "video", "stream": "radio", "output": "aperture", "looks": "film",
     "effects": "sliders-horizontal", "timer": "timer", "gear": "settings", "engine": "cpu",
-    "mic": "mic", "chevron": "chevron-down",
+    "mic": "mic", "chevron": "chevron-down", "photo": "camera", "folder": "folder", "overlays": "layers",
 }
 
 DEFAULT_ACCENT = "#2057d4"  # cobalt
@@ -325,7 +325,7 @@ def mono(widget: QWidget) -> QWidget:
 
 # -- stylesheet images: switches and the combo chevron, drawn per theme into a cache folder --------
 
-_IMG_DIR = Path(tempfile.gettempdir()) / "eyex1-ui"
+_IMG_DIR = Path(tempfile.gettempdir()) / "pixe11-ui"
 
 
 def _switch(on: bool, enabled: bool) -> QImage:
@@ -475,6 +475,20 @@ QPushButton:hover {{ background: {c["raised_hover"]}; border-color: {c["border_s
 QPushButton:pressed {{ background: {c["raised_selected"]}; }}
 QPushButton:focus {{ border-color: {c["accent"]}; }}
 QPushButton:disabled {{ color: {c["text_3"]}; background: transparent; border-color: {c["border"]}; }}
+QToolButton {{
+    color: {c["text"]};
+    background: {c["raised"]};
+    border: 1px solid {c["border"]};
+    border-radius: {r["control"]}px;
+    padding: {s["s"]}px {s["l"]}px;
+    min-height: 20px;
+    font-weight: 500;
+}}
+QToolButton:hover {{ background: {c["raised_hover"]}; border-color: {c["border_strong"]}; }}
+QToolButton:pressed {{ background: {c["raised_selected"]}; }}
+QToolButton:focus {{ border-color: {c["accent"]}; }}
+QToolButton:disabled {{ color: {c["text_3"]}; background: transparent; border-color: {c["border"]}; }}
+QToolButton::menu-indicator {{ image: none; width: 0; }}
 QPushButton[role="primary"] {{
     background: {c["accent"]};
     color: {c["on_accent"]};

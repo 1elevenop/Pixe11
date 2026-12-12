@@ -7,8 +7,8 @@
 namespace softcam {
 
 
-const char NamedMutexName[] = "EyeX1 Camera/NamedMutex";
-const char SharedMemoryName[] = "EyeX1 Camera/SharedMemory";
+const char NamedMutexName[] = "Pixe11 Camera/NamedMutex";
+const char SharedMemoryName[] = "Pixe11 Camera/SharedMemory";
 const uint8_t ProtocolVersion = 2;
 
 

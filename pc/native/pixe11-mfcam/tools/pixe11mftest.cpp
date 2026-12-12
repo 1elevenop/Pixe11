@@ -1,11 +1,11 @@
-// eyex1mftest: loads eyex1mfcam.dll in-process (no Frame Server, no admin) and plays the Pixe11 app's part
-// through a Local\ frame mapping (EYEX1_MF_MAPPING), then checks what the source serves:
+// pixe11mftest: loads pixe11mfcam.dll in-process (no Frame Server, no admin) and plays the Pixe11 app's part
+// through a Local\ frame mapping (PIXE11_MF_MAPPING), then checks what the source serves:
 //   - every format: no-signal before the app writes; the app's frames at the negotiated rate, no gaps;
 //     no-signal again 1 s after the app stops
 //   - untrusted input: a bad slot index, a slot being written (odd seq), and a frame of the wrong size are
 //     never served
-//   eyex1mftest <path\to\eyex1mfcam.dll> [frames=90]
-// Exit code 0 when everything passes. Layout: pc/native/eyex1-mfcam/src/SharedFrames.h.
+//   pixe11mftest <path\to\pixe11mfcam.dll> [frames=90]
+// Exit code 0 when everything passes. Layout: pc/native/pixe11-mfcam/src/SharedFrames.h.
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -22,7 +22,7 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "winmm.lib")
 
-static const CLSID CLSID_EYEX1_MF = { 0x31ce3e79,0xfa45,0x4445,{0xac,0x75,0xa9,0xc3,0xbe,0x13,0xbc,0x5b} };
+static const CLSID CLSID_PIXE11_MF = { 0x31ce3e79,0xfa45,0x4445,{0xac,0x75,0xa9,0xc3,0xbe,0x13,0xbc,0x5b} };
 typedef HRESULT(STDAPICALLTYPE* GetClassObjectFn)(REFCLSID, REFIID, LPVOID*);
 
 // SharedFrames.h layout (version 1)
@@ -95,15 +95,15 @@ static void Check(bool ok, const wchar_t* what)
 
 int wmain(int argc, wchar_t** argv)
 {
-    if (argc < 2) { wprintf(L"usage: eyex1mftest <eyex1mfcam.dll> [frames]\n"); return 2; }
+    if (argc < 2) { wprintf(L"usage: pixe11mftest <pixe11mfcam.dll> [frames]\n"); return 2; }
     const int frames = argc > 2 ? _wtoi(argv[2]) : 90;
     setvbuf(stdout, nullptr, _IONBF, 0);
     timeBeginPeriod(1); // the writer thread sleeps 1 ms at a time
 
     // the app's side of the buffer: a Local\ name this test owns
     wchar_t name[64];
-    swprintf_s(name, L"Local\\EyeX1MF_Test_%u", GetCurrentProcessId());
-    SetEnvironmentVariableW(L"EYEX1_MF_MAPPING", name);
+    swprintf_s(name, L"Local\\Pixe11MF_Test_%u", GetCurrentProcessId());
+    SetEnvironmentVariableW(L"PIXE11_MF_MAPPING", name);
     HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, TOTAL_SIZE, name);
     g_view = map ? (BYTE*)MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, 0) : nullptr;
     if (!g_view) { wprintf(L"test mapping failed %u\n", GetLastError()); return 1; }
@@ -116,7 +116,7 @@ int wmain(int argc, wchar_t** argv)
     IClassFactory* factory = nullptr;
     IMFActivate* activate = nullptr;
     IMFMediaSource* source = nullptr;
-    HRESULT hr = getClassObject(CLSID_EYEX1_MF, IID_PPV_ARGS(&factory));
+    HRESULT hr = getClassObject(CLSID_PIXE11_MF, IID_PPV_ARGS(&factory));
     if (SUCCEEDED(hr)) hr = factory->CreateInstance(nullptr, IID_PPV_ARGS(&activate));
     if (SUCCEEDED(hr)) hr = activate->ActivateObject(IID_PPV_ARGS(&source));
     if (FAILED(hr)) { wprintf(L"creating the source failed 0x%08X\n", hr); return 1; }

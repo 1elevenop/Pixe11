@@ -1,9 +1,9 @@
 """Output of NV12 frames to the Pixe11 virtual cameras.
 
-- DirectShow camera (pc/native/eyex1-cam, a softcam build), registered once by pc/tools/install_vcam.ps1.
+- DirectShow camera (pc/native/pixe11-cam, a softcam build), registered once by pc/tools/install_vcam.ps1.
   Frames reach it through shared memory written by the DLL's sender API (scCreateCamera / scSendFrame),
   which takes top-down BGR24 at a size that is a multiple of 4.
-- Windows (Media Foundation) camera (pc/native/eyex1-mfcam, Windows 11), installed by
+- Windows (Media Foundation) camera (pc/native/pixe11-mfcam, Windows 11), installed by
   pc/tools/install_mfcam.ps1: what WhatsApp and the Camera app list. Frames go as NV12 into a buffer its
   media source creates (`MFOutput`).
 
@@ -26,7 +26,16 @@ import numpy as np
 log = logging.getLogger("phonecam.vcam")
 
 CAMERA_NAME = "Pixe11"
-INSTALLED_DLL = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "EyeX1" / "eyex1cam.dll"
+_PROGRAM_FILES = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+
+
+def _installed(new: Path, old: Path) -> Path:
+    """The camera DLL in C:\\Program Files\\Pixe11, or one still in the folder of its old name (EyeX1) until
+    install_vcam.ps1 moves it."""
+    return old if old.exists() and not new.exists() else new
+
+
+INSTALLED_DLL = _installed(_PROGRAM_FILES / "Pixe11" / "pixe11cam.dll", _PROGRAM_FILES / "EyeX1" / "eyex1cam.dll")
 NOT_INSTALLED = "Pixe11 camera is not installed (run pc\\tools\\install_vcam.ps1)"
 
 
@@ -140,13 +149,15 @@ class VirtualCamOutput:
                 pass
 
 
-# --- Media Foundation camera (Windows 11, pc/native/eyex1-mfcam) ------------------------------------
+# --- Media Foundation camera (Windows 11, pc/native/pixe11-mfcam) ------------------------------------
 # The media source runs inside the Windows Frame Server and creates the shared frame buffer itself (an
 # unelevated app cannot create Global\ objects); this side only opens it. Layout: SharedFrames.h and
 # docs/superpowers/plans/2026-11-30-mf-virtual-camera.md ("Shared buffer design").
 
-MF_INSTALLED_DLL = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "EyeX1" / "mf" / "eyex1mfcam.dll"
-MF_MAPPING = "Global\\EyeX1MF_Frames_v2"
+MF_INSTALLED_DLL = _installed(_PROGRAM_FILES / "Pixe11" / "mf" / "pixe11mfcam.dll",
+                              _PROGRAM_FILES / "EyeX1" / "mf" / "eyex1mfcam.dll")
+# the buffer's name is the installed DLL's: an install from before the rename still uses the EyeX1 name
+MF_MAPPING = "Global\\EyeX1MF_Frames_v2" if MF_INSTALLED_DLL.name.startswith("eyex1") else "Global\\Pixe11MF_Frames_v2"
 MF_DEVICE = "Pixe11 (Windows camera)"
 MF_IDLE = "Pixe11 (no app using it)"
 _MF_MAGIC = 0x45595832  # 'EYX2'

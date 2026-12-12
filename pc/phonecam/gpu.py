@@ -167,6 +167,95 @@ void main() {
 }
 """
 
+# The fisheye lens (lens.py) as a variant of pass A: each output sample is the integer bilinear blend of
+# four transformed source samples at the remap from lens.LensMap.texture (X*16, Y*16, alpha), exactly as
+# LensMap.apply, then the colour table: the same bytes as the CPU's transform -> lens -> table.
+_LENS_COMMON = """
+uniform sampler2D lensY, lensUV;
+uniform ivec2 outSize;  // the output luma size
+int lensLuma(ivec2 p) {
+    vec3 m = texelFetch(lensY, p, 0).rgb;
+    int a = int(m.z);
+    if (a == 0) return 16;
+    int X = int(m.x), Y = int(m.y);
+    int x0 = min(X >> 4, outSize.x - 2), y0 = min(Y >> 4, outSize.y - 2);
+    int fx = X - x0 * 16, fy = Y - y0 * 16;
+    int v = lumaAt(ivec2(x0, y0)) * (16 - fx) * (16 - fy) + lumaAt(ivec2(x0 + 1, y0)) * fx * (16 - fy)
+          + lumaAt(ivec2(x0, y0 + 1)) * (16 - fx) * fy + lumaAt(ivec2(x0 + 1, y0 + 1)) * fx * fy;
+    v = (v + 128) >> 8;
+    if (a < 256) v = (v * a + 16 * (256 - a) + 128) >> 8;
+    return v;
+}
+ivec2 lensPair(ivec2 q) {
+    vec3 m = texelFetch(lensUV, q, 0).rgb;
+    int a = int(m.z);
+    if (a == 0) return ivec2(128);
+    int X = int(m.x), Y = int(m.y);
+    ivec2 cs = outSize / 2;
+    int x0 = min(X >> 4, cs.x - 2), y0 = min(Y >> 4, cs.y - 2);
+    int fx = X - x0 * 16, fy = Y - y0 * 16;
+    ivec2 v = pairAt(ivec2(x0, y0)) * (16 - fx) * (16 - fy) + pairAt(ivec2(x0 + 1, y0)) * fx * (16 - fy)
+            + pairAt(ivec2(x0, y0 + 1)) * (16 - fx) * fy + pairAt(ivec2(x0 + 1, y0 + 1)) * fx * fy;
+    v = (v + 128) >> 8;
+    if (a < 256) v = (v * a + 128 * (256 - a) + 128) >> 8;
+    return v;
+}
+"""
+_LENS_LUMA = "#version 330 core\n" + _PASS_A_COMMON + _LENS_COMMON + """
+out vec4 o;
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    int y = lensLuma(p);
+    float v = useTable == 1 ? texelFetch(lumaTab, tabAt(lensPair(p / 2), y), 0).r : float(y) / 255.0;
+    o = vec4(v, 0.0, 0.0, 1.0);
+}
+"""
+_LENS_CHROMA = "#version 330 core\n" + _PASS_A_COMMON + _LENS_COMMON + """
+out vec4 o;
+void main() {
+    ivec2 q = ivec2(gl_FragCoord.xy);
+    ivec2 uv = lensPair(q);
+    if (useTable == 1) {
+        int y = (lensLuma(ivec2(2 * q.x, 2 * q.y)) + lensLuma(ivec2(2 * q.x, 2 * q.y + 1))) >> 1;
+        o = vec4(texelFetch(chromaTab, tabAt(uv, y), 0).rg, 0.0, 1.0);
+    } else {
+        o = vec4(vec2(uv) / 255.0, 0.0, 1.0);
+    }
+}
+"""
+GL_RGB, GL_RGB32F = 0x1907, 0x8815
+
+# Depth (depth.py), its own pass after the whole chain: each sample's depth code is the small map sampled
+# bilinearly at the sample's centre; the tables give a colour (Y, U, V) and a weight a (0..256) per code,
+# blended as depth.apply: (v * (256 - a) + colour * a + 128) >> 8.
+_DEPTH_COMMON = """#version 330 core
+uniform sampler2D srcTex, depthTex, depthTab;
+uniform ivec2 size;
+out vec4 o;
+float px(float v) { return floor(v * 255.0 + 0.5); }
+vec4 tabAt(ivec2 p) {
+    int d = int(px(texture(depthTex, (vec2(p) + 0.5) / vec2(size)).r));
+    return texelFetch(depthTab, ivec2(d, 0), 0);
+}
+float mixed(float v, float c, float a) { return floor((v * (256.0 - a) + c * a + 128.0) / 256.0); }
+"""
+_DEPTH_LUMA = _DEPTH_COMMON + """
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec4 t = tabAt(p);
+    o = vec4(mixed(px(texelFetch(srcTex, p, 0).r), t.r, t.a) / 255.0, 0.0, 0.0, 1.0);
+}
+"""
+_DEPTH_CHROMA = _DEPTH_COMMON + """
+void main() {
+    ivec2 q = ivec2(gl_FragCoord.xy);
+    vec4 t = tabAt(q);
+    vec2 c = texelFetch(srcTex, q, 0).rg;
+    o = vec4(mixed(px(c.x), t.g, t.a) / 255.0, mixed(px(c.y), t.b, t.a) / 255.0, 0.0, 1.0);
+}
+"""
+GL_RGBA, GL_RGBA32F = 0x1908, 0x8814
+
 _surface = None
 _GL = None  # PySide6.QtOpenGL, imported by prepare() so a build without it fails there, quietly
 
@@ -177,10 +266,10 @@ class GpuError(RuntimeError):
 
 def prepare() -> bool:
     """On the GUI thread, once: make the offscreen surface the worker threads draw on.
-    False (and the CPU is used) when EYEX1_NO_GPU is set or OpenGL 3.3 is not available."""
+    False (and the CPU is used) when PIXE11_NO_GPU is set or OpenGL 3.3 is not available."""
     global _surface, _GL
-    if os.environ.get("EYEX1_NO_GPU"):
-        log.info("GPU off (EYEX1_NO_GPU)")
+    if os.environ.get("PIXE11_NO_GPU"):
+        log.info("GPU off (PIXE11_NO_GPU)")
         return False
     try:
         from PySide6 import QtOpenGL
@@ -259,7 +348,8 @@ class GpuEffects:
         from .lut import _CB, _CSHIFT  # the table's chroma quantisation, shared with the CPU path
         consts = {"shift": _CSHIFT, "bits": _CB}
         for name, src in (("luma", _LUMA), ("chroma", _CHROMA),
-                          ("a_luma", _PASS_A_LUMA % consts), ("a_chroma", _PASS_A_CHROMA % consts)):
+                          ("a_luma", _PASS_A_LUMA % consts), ("a_chroma", _PASS_A_CHROMA % consts),
+                          ("l_luma", _LENS_LUMA % consts), ("l_chroma", _LENS_CHROMA % consts)):
             prog = QOpenGLShaderProgram()
             if not (prog.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Vertex, _VERTEX)
                     and prog.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Fragment, src) and prog.link()):
@@ -270,6 +360,7 @@ class GpuEffects:
         self._tex: dict[str, tuple[int, tuple]] = {}  # name -> (id, (w, h, internal format))
         self._uploaded: dict[str, int] = {}  # name -> id() of the static array last uploaded
         self._tables = None  # the NV12Tables now in the lumaTab/chromaTab textures (compared with `is`)
+        self._lens = None  # the lens.LensMap now in the lensY/lensUV textures (compared with `is`)
         self._fbo = self._gen(self.f.glGenFramebuffers)
         self.f.glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
         self.f.glPixelStorei(GL_PACK_ALIGNMENT, 1)
@@ -352,6 +443,22 @@ class GpuEffects:
         f.glReadPixels(0, 0, w, h, fmt, GL_UNSIGNED_BYTE, out)
         f.glBindFramebuffer(GL_FRAMEBUFFER, 0)
 
+    def make_current(self) -> None:
+        if not self._ctx.makeCurrent(_surface):
+            raise GpuError("could not make the OpenGL context current")
+
+    def program(self, name: str, fragment: str):
+        """A fragment shader (on the full-target triangle) compiled on first use, e.g. ascii_fx's."""
+        prog = self._programs.get(name)
+        if prog is None:
+            prog = _GL.QOpenGLShaderProgram()
+            if not (prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Vertex, _VERTEX)
+                    and prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Fragment, fragment)
+                    and prog.link()):
+                raise GpuError(f"shader {name}: {prog.log()}")
+            self._programs[name] = prog
+        return prog
+
     # -- the effects ----------------------------------------------------------------------
 
     def apply(self, proc, frame: np.ndarray, w: int, h: int) -> np.ndarray:
@@ -359,10 +466,11 @@ class GpuEffects:
         return self.process(frame, w, h, proc=proc)[0]
 
     def process(self, frame: np.ndarray, w: int, h: int, mirror: bool = False, flip: bool = False,
-                rotate: int = 0, tables=None, proc=None) -> tuple[np.ndarray, int, int]:
+                rotate: int = 0, tables=None, proc=None, lens=None) -> tuple[np.ndarray, int, int]:
         """The output chain on the GPU, one upload and one readback: mirror/flip/rotate (as
         transform.nv12_transform), the colour table `tables` (lut.NV12Tables, as its apply) and
-        `proc`'s optical effects (looks.LookProcessor). Returns (new NV12 buffer, width, height)."""
+        `proc`'s optical effects (looks.LookProcessor); `lens` (lens.LensMap for the output size) remaps
+        between the transform and the table. Returns (new NV12 buffer, width, height)."""
         if w % 2 or h % 2 or frame.shape != (h * 3 // 2, w) or frame.dtype != np.uint8:
             raise ValueError(f"expected a uint8 NV12 buffer of shape {(h * 3 // 2, w)}, got {frame.shape}")
         if rotate not in (0, 90, 180, 270):
@@ -371,13 +479,15 @@ class GpuEffects:
             raise GpuError("could not make the OpenGL context current")
         frame = np.ascontiguousarray(frame)
         ow, oh = (h, w) if rotate % 180 else (w, h)
+        if lens is not None and (lens.w, lens.h) != (ow, oh):
+            raise ValueError(f"lens map is {lens.w}x{lens.h}, the output {ow}x{oh}")
         out = np.empty((oh * 3 // 2, ow), np.uint8)
         effects = proc is not None and proc.has_effects
         self._texture("y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, frame[:h], linear=True)
         self._texture("uv", w // 2, h // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, frame[h:])
         in_y, in_uv = "y", "uv"
-        if mirror or flip or rotate or tables is not None:
-            self._pass_a(w, h, ow, oh, bool(mirror), bool(flip), rotate, tables)
+        if mirror or flip or rotate or tables is not None or lens is not None:
+            self._pass_a(w, h, ow, oh, bool(mirror), bool(flip), rotate, tables, lens)
             in_y, in_uv = "a_y", "a_uv"
             if not effects:
                 self._read("a_y", ow, oh, GL_RED, out[:oh])
@@ -399,8 +509,9 @@ class GpuEffects:
         self._check("process")
         return out, ow, oh
 
-    def _pass_a(self, w: int, h: int, ow: int, oh: int, mirror: bool, flip: bool, rotate: int, tables) -> None:
-        """Transform + colour table into the textures a_y / a_uv (no readback)."""
+    def _pass_a(self, w: int, h: int, ow: int, oh: int, mirror: bool, flip: bool, rotate: int, tables,
+                lens=None) -> None:
+        """Transform (+ lens) + colour table into the textures a_y / a_uv (no readback)."""
         f = self.f
         if tables is not None and tables is not self._tables:  # a new bake: upload once
             self._texture("lumaTab", 1024, 1024, GL_R8, GL_RED, GL_UNSIGNED_BYTE,
@@ -408,9 +519,14 @@ class GpuEffects:
             self._texture("chromaTab", 1024, 1024, GL_RG8, GL_RG, GL_UNSIGNED_BYTE,
                           np.ascontiguousarray(tables.chroma).view(np.uint8).reshape(1024, 1024, 2))
             self._tables = tables  # held, so a new table can't reuse its id() unnoticed
+        if lens is not None and lens is not self._lens:  # a new lens map: upload once
+            self._texture("lensY", ow, oh, GL_RGB32F, GL_RGB, GL_FLOAT, lens.texture("luma"))
+            self._texture("lensUV", ow // 2, oh // 2, GL_RGB32F, GL_RGB, GL_FLOAT, lens.texture("chroma"))
+            self._lens = lens
         self._texture("a_y", ow, oh, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None, linear=True)
         self._texture("a_uv", ow // 2, oh // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
-        for name, target, tw, th in (("a_luma", "a_y", ow, oh), ("a_chroma", "a_uv", ow // 2, oh // 2)):
+        pre = "a" if lens is None else "l"
+        for name, target, tw, th in ((pre + "_luma", "a_y", ow, oh), (pre + "_chroma", "a_uv", ow // 2, oh // 2)):
             prog = self._programs[name]
             prog.bind()
             self._bind(prog, 0, "yTex", "y")
@@ -423,6 +539,10 @@ class GpuEffects:
             f.glUniform1i(prog.uniformLocation("flip"), int(flip))
             f.glUniform1i(prog.uniformLocation("rot"), rotate)
             f.glUniform1i(prog.uniformLocation("useTable"), int(tables is not None))
+            if lens is not None:
+                self._bind(prog, 4, "lensY", "lensY")
+                self._bind(prog, 5, "lensUV", "lensUV")
+                f.glUniform2i(prog.uniformLocation("outSize"), ow, oh)
             self._draw(prog, target, tw, th, 0, None)
             prog.release()
 
@@ -484,6 +604,49 @@ class GpuEffects:
         self._draw(prog, "out_uv", cw, ch, GL_RG, out[h:])
         prog.release()
 
+    def depth(self, frame: np.ndarray, w: int, h: int, dmap: np.ndarray, tables) -> np.ndarray:
+        """The depth effect (depth.apply) on an NV12 frame with the u8 map `dmap` and depth.DepthTables
+        `tables`: one upload, two passes, one readback. Returns a new buffer."""
+        if w % 2 or h % 2 or frame.shape != (h * 3 // 2, w) or frame.dtype != np.uint8:
+            raise ValueError(f"expected a uint8 NV12 buffer of shape {(h * 3 // 2, w)}, got {frame.shape}")
+        if not self._ctx.makeCurrent(_surface):
+            raise GpuError("could not make the OpenGL context current")
+        progs = self.__dict__.setdefault("_depth_progs", {})
+        if not progs:  # compiled on first use
+            for name, src in (("luma", _DEPTH_LUMA), ("chroma", _DEPTH_CHROMA)):
+                prog = _GL.QOpenGLShaderProgram()
+                if not (prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Vertex, _VERTEX)
+                        and prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Fragment, src)
+                        and prog.link()):
+                    raise GpuError(f"shader depth_{name}: {prog.log()}")
+                progs[name] = prog
+        frame = np.ascontiguousarray(frame)
+        self._texture("y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, frame[:h], linear=True)
+        self._texture("uv", w // 2, h // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, frame[h:])
+        seen = self.__dict__.get("_depth_seen", (None, None))  # (map, tables) now in the textures (`is`)
+        if dmap is not seen[0]:
+            mh, mw = dmap.shape
+            self._texture("depth", mw, mh, GL_R8, GL_RED, GL_UNSIGNED_BYTE, np.ascontiguousarray(dmap, np.uint8),
+                          linear=True)
+        if tables is not seen[1]:
+            self._texture("depthTab", 256, 1, GL_RGBA32F, GL_RGBA, GL_FLOAT, tables.texture())
+        self._depth_seen = (dmap, tables)
+        self._texture("out_y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None)
+        self._texture("out_uv", w // 2, h // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
+        out = np.empty((h * 3 // 2, w), np.uint8)
+        for name, src, target, tw, th, fmt, dst in (("luma", "y", "out_y", w, h, GL_RED, out[:h]),
+                                                    ("chroma", "uv", "out_uv", w // 2, h // 2, GL_RG, out[h:])):
+            prog = progs[name]
+            prog.bind()
+            self._bind(prog, 0, "srcTex", src)
+            self._bind(prog, 1, "depthTex", "depth")
+            self._bind(prog, 2, "depthTab", "depthTab")
+            self.f.glUniform2i(prog.uniformLocation("size"), tw, th)
+            self._draw(prog, target, tw, th, fmt, dst)
+            prog.release()
+        self._check("depth")
+        return out
+
     def close(self) -> None:
         """Free the GL objects with the context current, then release it (from the owning thread)."""
         try:
@@ -495,6 +658,7 @@ class GpuEffects:
                 self._tex.clear()
                 self._vao.destroy()
                 self._programs.clear()
+                self.__dict__.pop("_depth_progs", None)
                 self._ctx.doneCurrent()
         except Exception:
             log.debug("GPU close", exc_info=True)

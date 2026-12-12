@@ -1,16 +1,17 @@
 # Installs (or with -Uninstall removes) the Pixe11 cameras, asking for admin rights once (UAC).
-#   - The DirectShow camera "Pixe11" (eyex1cam.dll in C:\Program Files\EyeX1): Zoom, Meet, Teams, Discord, OBS.
+#   - The DirectShow camera "Pixe11" (pixe11cam.dll in C:\Program Files\Pixe11): Zoom, Meet, Teams, Discord, OBS.
 #     Several apps can use it at once.
 #   - Windows 11 (build 22000+) also: the Windows (Media Foundation) camera (install_mfcam.ps1,
-#     C:\Program Files\EyeX1\mf), for WhatsApp and the Camera app. It is listed as "Pixe11 (Windows Virtual
+#     C:\Program Files\Pixe11\mf), for WhatsApp and the Camera app. It is listed as "Pixe11 (Windows Virtual
 #     Camera)" (just "Pixe11" in the Camera app), also in DirectShow apps, so those show Pixe11 twice. Windows
 #     lets only one app at a time use a virtual camera (Phone Link's too), which is why the DirectShow camera
 #     stays. -WindowsCameraOnly installs the Windows camera alone: one Pixe11 everywhere, one app at a time.
 #     Installing or removing stops the Windows Frame Server service, which interrupts any camera in use,
 #     including a webcam in a call.
 # Installing also lists Pixe11 in Windows' installed apps (Settings > Apps, Control Panel > Programs);
-# its Uninstall runs this script with -Uninstall from a copy in C:\Program Files\EyeX1\uninstall, which
-# removes the cameras and the listing. The app itself is portable: delete its folder to remove it.
+# its Uninstall runs this script with -Uninstall from a copy in C:\Program Files\Pixe11\uninstall, which
+# removes the cameras and the listing. An install from before the rename (C:\Program Files\EyeX1, eyex1cam.dll,
+# the same camera IDs) is removed first, so apps keep the camera they had picked. The app itself is portable: delete its folder to remove it.
 # Build first with build_vcam.ps1. Restart the Pixe11 app afterwards, and re-pick the camera in apps that
 # remembered another one.
 #
@@ -21,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     # The elevated copy runs in its own window, which closes when it ends: it writes to a log we print here.
-    $Log = Join-Path $env:TEMP "eyex1-install-$PID.log"
+    $Log = Join-Path $env:TEMP "pixe11-install-$PID.log"
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Log', "`"$Log`"")
     if ($Uninstall) { $argList += '-Uninstall' }
     if ($WindowsCameraOnly) { $argList += '-WindowsCameraOnly' }
@@ -33,8 +34,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 if ($Log) { Start-Transcript -Path $Log -Force | Out-Null }
 $code = 0
 try {
-    $dir = Join-Path $env:ProgramFiles 'EyeX1'
-    $dll = Join-Path $dir 'eyex1cam.dll'
+    $dir = Join-Path $env:ProgramFiles 'Pixe11'
+    $oldDir = Join-Path $env:ProgramFiles 'EyeX1'   # the folder before the rename
+    $dll = Join-Path $dir 'pixe11cam.dll'
     $mfDir = Join-Path $dir 'mf'
     $mfScript = Join-Path $PSScriptRoot 'install_mfcam.ps1'
     $win11 = [Environment]::OSVersion.Version.Build -ge 22000
@@ -58,8 +60,8 @@ try {
             $to = Join-Path $uninstDir $f
             if ($from -ne $to) { Copy-Item $from $to -Force }
         }
-        $icons = @(Join-Path $root 'phonecam\assets\eyex1.ico')   # a checkout
-        if ($appDir) { $icons = @(Join-Path $appDir '_internal\phonecam\assets\eyex1.ico') + $icons }
+        $icons = @(Join-Path $root 'phonecam\assets\pixe11.ico')   # a checkout
+        if ($appDir) { $icons = @(Join-Path $appDir '_internal\phonecam\assets\pixe11.ico') + $icons }
         $icon = $icons | Where-Object { Test-Path $_ } | Select-Object -First 1
         $iconCopy = Join-Path $uninstDir 'pixe11.ico'   # kept: the app's folder may move or go
         if ($icon) { Copy-Item $icon $iconCopy -Force }
@@ -112,13 +114,35 @@ public static extern bool MoveFileEx(string from, string to, int flags);
         [void](Start-Process regsvr32.exe -ArgumentList '/s', '/u', "`"$path`"" -Wait -PassThru)
     }
 
+    # The DirectShow camera from before the rename: unregistered before the new one is registered (both use
+    # the same CLSID, so the order matters), then its folder goes.
+    function Remove-OldInstall {
+        if (-not (Test-Path $oldDir)) { return }
+        $oldDll = Join-Path $oldDir 'eyex1cam.dll'
+        if (Test-Path $oldDll) {
+            Unregister-Dll $oldDll
+            Remove-LockedFile $oldDll
+        }
+        $oldUninst = Join-Path $oldDir 'uninstall'
+        if (Test-Path $oldUninst) { Remove-Item $oldUninst -Recurse -Force }
+        Get-ChildItem $oldDir -Filter '*.old' -ErrorAction SilentlyContinue | ForEach-Object {
+            $old = $_.FullName
+            try { [IO.File]::Delete($old) } catch { Remove-AtReboot $old }
+        }
+        if (Get-ChildItem $oldDir -Force -Exclude '*.old') { Write-Output "left in place (not ours?): $oldDir" }
+        elseif (Get-ChildItem $oldDir -Force) { Remove-AtReboot $oldDir }
+        else { Remove-Item $oldDir -Force }
+        Write-Output "removed the install from before the rename: $oldDir"
+    }
+
     function Invoke-MF([switch]$Remove) {
         if ($Remove) { & $mfScript -Uninstall } else { & $mfScript }
         if ($LASTEXITCODE -ne 0) { throw "install_mfcam.ps1 failed ($LASTEXITCODE)" }
     }
 
     if ($Uninstall) {
-        if (Test-Path $mfDir) { Invoke-MF -Remove }
+        if ((Test-Path $mfDir) -or (Test-Path (Join-Path $oldDir 'mf'))) { Invoke-MF -Remove }   # also takes an old EyeX1\mf camera away
+        Remove-OldInstall
         if (Test-Path $dll) {
             Unregister-Dll $dll
             Remove-LockedFile $dll
@@ -138,8 +162,9 @@ public static extern bool MoveFileEx(string from, string to, int flags);
     }
     else {
         if ($win11) { Invoke-MF }   # first: if it fails, a DirectShow camera already here stays
+        Remove-OldInstall
         if (-not ($win11 -and $WindowsCameraOnly)) {
-            $src = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\vcam\eyex1cam.dll'))
+            $src = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\vcam\pixe11cam.dll'))
             if (-not (Test-Path $src)) { throw "Build it first: pc\tools\build_vcam.ps1 ($src missing)" }
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
             if (Test-Path $dll) {

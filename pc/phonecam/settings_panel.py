@@ -1,5 +1,5 @@
 """The settings popup behind the gear at the bottom-right: accent colour, Midnight/Light, usage history,
-updates."""
+where photos and videos are saved, updates."""
 from __future__ import annotations
 
 import time
@@ -54,6 +54,8 @@ class SettingsPanel(QFrame):
     check_updates_now = Signal()
     auto_updates_changed = Signal(bool)
     close_to_tray_changed = Signal(bool)
+    choose_capture_dir = Signal(str)  # "photos" / "videos": the window asks for a folder
+    open_capture_dir = Signal(str)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent, Qt.WindowType.Popup)
@@ -116,6 +118,26 @@ class SettingsPanel(QFrame):
         foot.addWidget(clear)
         lay.addLayout(foot)
 
+        lay.addWidget(set_props(QLabel("Photos & videos · saved to"), role="section"))
+        self.capture_rows: dict[str, QLabel] = {}
+        for kind, label in (("photos", "Photos"), ("videos", "Videos")):
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(QLabel(label), 1)
+            path = set_props(mono(QLabel()), role="hint")
+            path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            change = QPushButton("Change...")
+            change.setToolTip(f"Pick the folder {label.lower()} are saved to")
+            change.clicked.connect(lambda _c=False, kind=kind: self.choose_capture_dir.emit(kind))
+            row.addWidget(change)
+            show = QPushButton("Open")
+            show.setToolTip("Open this folder")
+            show.clicked.connect(lambda _c=False, kind=kind: self.open_capture_dir.emit(kind))
+            row.addWidget(show)
+            lay.addLayout(row)
+            lay.addWidget(path)
+            self.capture_rows[kind] = path
+
         lay.addWidget(set_props(QLabel("Window"), role="section"))
         self.close_to_tray = QCheckBox("Closing hides Pixe11 in the system tray")
         self.close_to_tray.setToolTip("The camera and mic keep running. Quit from the tray icon's menu.")
@@ -140,7 +162,7 @@ class SettingsPanel(QFrame):
 
     def refresh_art(self) -> None:
         """The small mark with its X1X in the current accent."""
-        img = accent_logo(ASSETS_DIR / "eyex1-mark.png")
+        img = accent_logo(ASSETS_DIR / "pixe11-mark.png")
         if not img.isNull():
             pix = QPixmap.fromImage(img).scaledToHeight(56, Qt.TransformationMode.SmoothTransformation)
             pix.setDevicePixelRatio(2.0)  # 28 px, sharp on HiDPI
@@ -178,6 +200,13 @@ class SettingsPanel(QFrame):
         self.auto_updates.setChecked(auto)
         self.auto_updates.blockSignals(False)
         self.update_status.setText(status or "Not checked yet")
+
+    def set_capture_dirs(self, photos: str, videos: str) -> None:
+        """Show the two folders, the start of a long path elided (the end says the most)."""
+        for kind, folder in (("photos", photos), ("videos", videos)):
+            label = self.capture_rows[kind]
+            label.setToolTip(folder)
+            label.setText(label.fontMetrics().elidedText(folder, Qt.TextElideMode.ElideLeft, 300))
 
     def set_close_to_tray(self, on: bool) -> None:
         self.close_to_tray.blockSignals(True)

@@ -1,14 +1,22 @@
 package dev.phonecam
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SendingTest {
-    @Test fun bothOnByDefault() = assertEquals(Sending(video = true, audio = true), Sending())
+    @Test fun cameraOnMicOffByDefault() = assertEquals(Sending(video = true, audio = false), Sending())
+
+    @Test fun micDefaultsOffOnlyOnANewInstall() {
+        assertFalse(defaultAudio(freshInstall = true))
+        assertTrue(defaultAudio(freshInstall = false))  // updated from a version that always sent the mic
+    }
 
     @Test fun eitherCanBeSwitchedOff() {
-        assertEquals(Sending(video = false, audio = true), Sending().with(video = false))
-        assertEquals(Sending(video = true, audio = false), Sending().with(audio = false))
+        val both = Sending(video = true, audio = true)
+        assertEquals(Sending(video = false, audio = true), both.with(video = false))
+        assertEquals(Sending(video = true, audio = false), both.with(audio = false))
     }
 
     @Test fun theLastOneOnStaysOn() {
@@ -20,6 +28,7 @@ class SendingTest {
     }
 
     @Test fun switchingBackOn() {
-        assertEquals(Sending(), Sending(video = false, audio = true).with(video = true))
+        assertEquals(Sending(video = true, audio = true), Sending(video = false, audio = true).with(video = true))
+        assertEquals(Sending(video = true, audio = true), Sending().with(audio = true))
     }
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-// The frame buffer the EyeX1 app writes and this media source reads (layout: docs/superpowers/plans/
+// The frame buffer the Pixe11 app writes and this media source reads (layout: docs/superpowers/plans/
 // 2026-11-30-mf-virtual-camera.md, "Shared buffer design"). The source creates it (it runs as LOCAL SERVICE
 // in Frame Server; an unelevated app cannot create Global\ objects) and treats everything the app writes as
 // untrusted. The layout version is part of the name.
@@ -14,7 +14,7 @@ namespace SharedFramesLayout
 	constexpr UINT32 SLOT_SIZE = MAX_WIDTH * MAX_HEIGHT * 3 / 2;
 	constexpr UINT32 SLOTS = 4; // a ring: absorbs bursts of up to 3 frames from the app
 	constexpr UINT32 TOTAL_SIZE = HEADER_SIZE + SLOTS * SLOT_SIZE;
-	constexpr const wchar_t* DEFAULT_NAME = L"Global\\EyeX1MF_Frames_v2";
+	constexpr const wchar_t* DEFAULT_NAME = L"Global\\Pixe11MF_Frames_v2";
 
 	// byte offsets of the u32 fields
 	enum : UINT32

@@ -12,7 +12,7 @@ Sources (the user's mascot, 2026-12-04):
 - head-goggles-light.webp, figure-plush.png: the 3D plush render, the live picture of the README screenshots (pc/tools/screenshots.py)
 
 Writes:
-- pc/phonecam/assets: eyex1-icon.png (window and top-left logo), eyex1-mark.png (small mark), eyex1.ico (exe and shortcuts,
+- pc/phonecam/assets: pixe11-icon.png (window and top-left logo), pixe11-mark.png (small mark), pixe11.ico (exe and shortcuts,
   16-256 px), mascot-figure.png (transparent, for empty states)
 - android res: launcher foreground/monochrome per density, the in-app mark, the notification icon and
   the mascot figure
@@ -182,13 +182,13 @@ def main() -> None:
     face = crop(eyes_grin, 689 / 1254, 838 / 1254, 360 / 1254)
 
     print("PC")
-    save(rounded(scaled(head, 256, 256)), PC_ASSETS / "eyex1-icon.png")
-    save(rounded(scaled(face, 112, 112), 0.2), PC_ASSETS / "eyex1-mark.png")  # small (28 px): the face only
+    save(rounded(scaled(head, 256, 256)), PC_ASSETS / "pixe11-icon.png")
+    save(rounded(scaled(face, 112, 112), 0.2), PC_ASSETS / "pixe11-mark.png")  # small (28 px): the face only
     fig = to_qimage(figure).scaledToHeight(480, Qt.TransformationMode.SmoothTransformation)
     save(fig, PC_ASSETS / "mascot-figure.png")
     ico = [rounded(scaled(face, s, s), 0.18) for s in (16, 24, 32)]
     ico += [rounded(scaled(head, s, s)) for s in (48, 64, 128, 256)]
-    write_ico(ico, PC_ASSETS / "eyex1.ico")
+    write_ico(ico, PC_ASSETS / "pixe11.ico")
 
     print("Android")
     # adaptive icon: 108 dp canvas; background is black (colour)
@@ -201,7 +201,7 @@ def main() -> None:
         save(scaled(mono, s, s), RES / f"mipmap-{d}" / "ic_launcher_monochrome.png")
         n = round(24 * k)  # status bar icon: white on transparent, 24 dp, face only
         save(scaled(light_mask(face), n, n), RES / f"drawable-{d}" / "ic_notification.png")
-    save(rounded(scaled(head, 192, 192)), RES / "drawable-nodpi" / "ic_eyex1_logo.png")
+    save(rounded(scaled(head, 192, 192)), RES / "drawable-nodpi" / "ic_pixe11_logo.png")
     save(fig.scaledToHeight(360, Qt.TransformationMode.SmoothTransformation),
          RES / "drawable-nodpi" / "mascot_figure.png")
 

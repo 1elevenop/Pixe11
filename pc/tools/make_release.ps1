@@ -26,12 +26,12 @@ if (-not (Test-Path (Join-Path $android 'keystore.properties'))) { throw 'androi
 Remove-Item (Join-Path $pc 'vcam') -Recurse -Force -ErrorAction SilentlyContinue
 & (Join-Path $PSScriptRoot 'build_vcam.ps1')
 & (Join-Path $PSScriptRoot 'build_mfcam.ps1')
-foreach ($f in 'vcam\eyex1cam.dll', 'vcam\mf\eyex1mfcam.dll', 'vcam\mf\eyex1mfreg.exe') {
+foreach ($f in 'vcam\pixe11cam.dll', 'vcam\mf\pixe11mfcam.dll', 'vcam\mf\pixe11mfreg.exe') {
     if (-not (Test-Path (Join-Path $pc $f))) { throw "missing $f" }
 }
 
 Push-Location $pc
-try { uv run pyinstaller --noconfirm phonecam.spec; if ($LASTEXITCODE) { throw 'pyinstaller failed' } } finally { Pop-Location }
+try { uv run python -m PyInstaller --noconfirm phonecam.spec; if ($LASTEXITCODE) { throw 'pyinstaller failed' } } finally { Pop-Location }
 Push-Location $android
 try {
     .\gradlew.bat assembleRelease --offline -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease
@@ -45,8 +45,8 @@ $dir = Join-Path $out 'Pixe11'
 New-Item -ItemType Directory -Force (Join-Path $dir 'tools'), (Join-Path $dir 'vcam\mf') | Out-Null
 Copy-Item (Join-Path $pc 'dist\Pixe11\*') $dir -Recurse
 Copy-Item (Join-Path $PSScriptRoot 'install_vcam.ps1'), (Join-Path $PSScriptRoot 'install_mfcam.ps1'), (Join-Path $PSScriptRoot 'rename_mic.ps1') (Join-Path $dir 'tools')
-Copy-Item (Join-Path $pc 'vcam\eyex1cam.dll') (Join-Path $dir 'vcam')
-Copy-Item (Join-Path $pc 'vcam\mf\eyex1mfcam.dll'), (Join-Path $pc 'vcam\mf\eyex1mfreg.exe') (Join-Path $dir 'vcam\mf')
+Copy-Item (Join-Path $pc 'vcam\pixe11cam.dll') (Join-Path $dir 'vcam')
+Copy-Item (Join-Path $pc 'vcam\mf\pixe11mfcam.dll'), (Join-Path $pc 'vcam\mf\pixe11mfreg.exe') (Join-Path $dir 'vcam\mf')
 $run = 'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\install_vcam.ps1"'
 Set-Content (Join-Path $dir 'Install cameras.cmd') "@echo off`r`n$run`r`npause" -Encoding ascii
 Set-Content (Join-Path $dir 'Uninstall cameras.cmd') "@echo off`r`n$run -Uninstall`r`npause" -Encoding ascii

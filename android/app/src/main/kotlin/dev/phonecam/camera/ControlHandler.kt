@@ -26,10 +26,12 @@ class ControlHandler(
     private val config: () -> StreamConfig = { StreamConfig() },
     private val lookup: (String) -> CameraCaps? = { null },
     private val log: (String) -> Unit = {},
+    /** A camera's settings when it is opened, reset or switched to (the service restores its focus). */
+    private val defaults: (CameraCaps) -> CameraSettings = { CameraSettings.defaultsFor(it) },
 ) {
     var caps: CameraCaps = caps
         private set
-    var settings: CameraSettings = CameraSettings.defaultsFor(caps)
+    var settings: CameraSettings = defaults(caps)
         private set
 
     /**
@@ -39,7 +41,7 @@ class ControlHandler(
      */
     fun reset(to: CameraCaps) {
         caps = to
-        settings = CameraSettings.defaultsFor(to)
+        settings = defaults(to)
         onSettings(settings)
     }
 
@@ -107,7 +109,7 @@ class ControlHandler(
         val oldCaps = caps
         val oldSettings = settings
         caps = target
-        settings = CameraSettings.defaultsFor(target)
+        settings = defaults(target)
         onSettings(settings)
         val ok = try {
             restart(config(), id)

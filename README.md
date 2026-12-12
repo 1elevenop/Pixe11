@@ -80,14 +80,14 @@ Logos, app icons, the colour and type sheets, screenshots and the social preview
 
 - `android/` - Kotlin phone app (Camera2, MediaCodec, foreground service). No third-party libraries.
 - `pc/` - Python/PySide6 Windows app (sources, decode, preview, LUT, looks, virtual camera, audio out).
-- `pc/native/eyex1-cam/` and `pc/native/eyex1-mfcam/` - the virtual camera drivers (built from softcam and VCamSample, both MIT).
-- `art/mascot/` - the bunny logo (source of every icon); `branding/` holds the old pre-mascot logo, unused.
+- `pc/native/pixe11-cam/` and `pc/native/pixe11-mfcam/` - the virtual camera drivers (built from softcam and VCamSample, both MIT).
+- `art/mascot/` - the bunny logo (source of every icon).
 - `docs/media-kit/` - press and brand assets. `docs/screenshots/` - the screenshots above.
 - `protocol.md` - the phone-to-PC wire protocol. `docs/superpowers/` - design specs and plans.
 
-The project was called PhoneCam, then EyeX1. Code identifiers, the settings store, the install folder
-(`C:\Program Files\EyeX1`) and the wire protocol keep those names on purpose, so existing installs keep
-working.
+The project was called PhoneCam, then EyeX1. Code identifiers, the settings store and the wire protocol keep
+PhoneCam on purpose. Installing the cameras again moves an old `C:\Program Files\EyeX1` install to
+`C:\Program Files\Pixe11`; apps keep Pixe11 as their camera.
 
 Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? See [SECURITY.md](SECURITY.md).
 
@@ -109,7 +109,7 @@ powershell -ExecutionPolicy Bypass -File pc\tools\build_vcam.ps1
 powershell -ExecutionPolicy Bypass -File pc\tools\install_vcam.ps1
 ```
 
-The second asks for admin rights once (UAC) and installs two cameras into `C:\Program Files\EyeX1` (the old name; kept so existing installs update in place):
+The second asks for admin rights once (UAC) and installs two cameras into `C:\Program Files\Pixe11` (an install from before the rename, in `C:\Program Files\EyeX1`, is moved over):
 
 - a DirectShow camera, "Pixe11": Zoom, Meet/Chrome, Teams, Discord and OBS list it, and several of them can
   use it at once;
@@ -139,7 +139,7 @@ pairing code and starts listening on port 4747 (it also advertises itself over m
 
 ## Run the PC app
 
-Packaged build (from `pc/`: `uv run pyinstaller --noconfirm phonecam.spec`): run `pc\dist\Pixe11\Pixe11.exe`.
+Packaged build (from `pc/`: `uv run python -m PyInstaller --noconfirm phonecam.spec`): run `pc\dist\Pixe11\Pixe11.exe`.
 It is a one-folder build, so keep the whole `dist\Pixe11` folder together. `dist/` and `build/` are git-ignored.
 
 Desktop and Start-menu shortcuts: after building, run
@@ -155,7 +155,7 @@ uv run python -m phonecam
 ```
 
 Optional arguments: `--connect HOST[:PORT] --code 1234` to connect to the phone on start, `--settings FILE.ini`,
-`--log FILE` (the windowed exe logs to `%LOCALAPPDATA%\Pixe11\eyex1.log` when it has no console).
+`--log FILE` (the windowed exe logs to `%LOCALAPPDATA%\Pixe11\pixe11.log` when it has no console).
 
 ## Sources
 
@@ -284,7 +284,7 @@ reflects what the selected camera and codec can do.
 - **Pixe11 camera missing:** run `pc\tools\install_vcam.ps1` (see Install the Pixe11 camera), then restart the app that should see it. "Pixe11 camera is in use by another program" means a second Pixe11 app is already sending to it.
 - **Choppy or growing delay at high settings:** lower bitrate or frame rate; 2160p needs a strong 5 GHz link. Watch the fps/Mbit/s readout and phone temperature/battery in the stats bar.
 - **Privacy:** the phone-to-PC stream is not encrypted. Use Pixe11 on a network you trust, or over USB (`adb forward`). See `SECURITY.md`.
-- **Packaged exe problems:** read `%LOCALAPPDATA%\Pixe11\eyex1.log`.
+- **Packaged exe problems:** read `%LOCALAPPDATA%\Pixe11\pixe11.log`.
 
 ## License
 

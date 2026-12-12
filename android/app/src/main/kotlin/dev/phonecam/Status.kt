@@ -28,12 +28,14 @@ fun batteryInfo(level: Int, scale: Int, status: Int, tempTenthsC: Int): BatteryI
 /**
  * STATUS payload; `hot` appears only when the battery is at or above [HOT_C], `rotation` (see
  * [streamRotation]) once the phone's orientation is known. `video` / `audio` appear (as false) only
- * while the phone sends no video / no mic audio (card 02, or no mic permission). The PC ignores
+ * while the phone sends no video / no mic audio (card 02, or no mic permission). `focus_diopters`
+ * appears for a lens with manual focus: the manual distance, or null for autofocus. The PC ignores
  * unknown keys.
  */
 fun statusJson(
     b: BatteryInfo, fps: Float, kbps: Int, rotation: Int? = null,
     video: Boolean = true, audio: Boolean = true,
+    focusSupported: Boolean = false, focusDiopters: Double? = null,
 ): JSONObject = JSONObject()
     .put("battery", b.percent)
     .put("charging", b.charging)
@@ -44,3 +46,4 @@ fun statusJson(
     .also { if (rotation != null) it.put("rotation", rotation) }
     .also { if (!video) it.put("video", false) }
     .also { if (!audio) it.put("audio", false) }
+    .also { if (focusSupported) it.put("focus_diopters", focusDiopters ?: JSONObject.NULL) }

@@ -26,6 +26,23 @@ def qapp():
     yield app
 
 
+@pytest.fixture(autouse=True)
+def _delete_windows():
+    """Delete the windows a test leaves behind. Closed but kept, they piled up (about 70 MainWindows, 1.4 GB)
+    and every theme change re-polished all of them: the later tests took minutes each, and CI timed out."""
+    yield
+    app = QApplication.instance()
+    if app is None:
+        return
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    for w in QApplication.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
 class FakeBrowser:
     def __init__(self, on_change):
         self.on_change = on_change
@@ -99,6 +116,33 @@ def test_mic_hint_names_the_device_to_pick(qapp, settings, monkeypatch):
     win.close()
 
 
+def test_phone_mic_is_off_by_default_remembered_and_needs_vb_cable(qapp, settings, monkeypatch):
+    win, _ = make_window(settings)
+    c = win.controls
+    assert not c.mic_check.isChecked()
+    howto = []
+    monkeypatch.setattr(win, "_show_cable_howto", lambda: howto.append(1))
+    c.cable_missing.disconnect()
+    c.cable_missing.connect(win._show_cable_howto)
+    c.cable_check = lambda: False  # no VB-Cable: the box goes back off and the how-to opens
+    c.mic_check.setChecked(True)
+    assert not c.mic_check.isChecked() and howto == [1]
+    assert not settings.value("audio/phone_mic", False, type=bool)
+    sent = []
+    c.command.connect(sent.append)
+    c._hello = {"cameras": []}  # as if connected: the choice is sent to the phone
+    c.cable_check = lambda: True
+    c.mic_check.setChecked(True)
+    assert settings.value("audio/phone_mic", False, type=bool) and sent[-1] == {"cmd": "mic", "on": True}
+    c.set_phone_audio(False)
+    assert "Waiting for the phone" in c.mic_check.toolTip()
+    win.close()
+
+    win2, _ = make_window(settings)  # remembered
+    assert win2.controls.mic_check.isChecked()
+    win2.close()
+
+
 def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
     opener = Opener()
     win, browser = make_window(settings, opener)
@@ -121,8 +165,9 @@ def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
         # fake phone's HELLO: one camera, no capabilities beyond that
         assert c.camera_combo.isEnabled() and c.camera_combo.count() == 1
         assert c.res_combo.isEnabled() and c.codec_combo.isEnabled() and c.mic_check.isEnabled()
-        c.set_phone_audio(False)  # the phone's card 02 Microphone switch is off
-        assert not c.mic_check.isEnabled() and c.mic_check.toolTip()
+        assert not c.mic_check.isChecked()  # the phone mic is off until the user ticks it
+        c.set_phone_audio(False)  # the phone's card 02 Microphone switch is off: ticking asks it to switch on
+        assert c.mic_check.isEnabled() and "tick this" in c.mic_check.toolTip()
         c.set_phone_audio(True)
         assert c.mic_check.isEnabled() and not c.mic_check.toolTip()
         for w in (c.zoom, c.torch_check, c.af_lock_check, c.ae_lock_check, c.exposure, c.wb_combo,
@@ -206,6 +251,73 @@ FULL_HELLO = {
     ],
     "codecs": ["h264", "hevc"],
 }
+
+
+def test_overlays_card_adds_orders_hides_and_remembers_layers(qapp, settings, tmp_path):
+    from phonecam.overlay import Layer
+    from test_overlay import write_png
+
+    a = write_png(tmp_path / "a.png", np.full((20, 40, 4), 255, np.uint8))
+    b = write_png(tmp_path / "b.png", np.full((20, 40, 4), 255, np.uint8))
+    bad = tmp_path / "bad.png"
+    bad.write_bytes(b"x")
+    win, _ = make_window(settings)
+    o = win.controls.overlays
+    assert o.layers() == [] and not o.remove_button.isEnabled()
+    o.add_files([a, b])
+    assert [l.path for l in o.layers()] == [a, b] and o.list.item(0).text() == "b.png"  # the top layer first
+    assert len(win._overlays._entries) == 2 and win._pipeline._overlays is win._overlays
+    o.size.set_silently(40)
+    o.size.changed.emit(40)  # as a user drag does, debounced
+    o.anchor.setCurrentIndex(0)
+    assert o.layers()[1] == Layer(b, anchor=0, size=40)
+    o.down_button.click()  # b goes below a
+    assert [l.path for l in o.layers()] == [b, a]
+    o.list.item(1).setCheckState(Qt.CheckState.Unchecked)  # hide b (now listed second)
+    assert not o.layers()[0].visible and [e.layer.path for e in win._overlays._entries] == [a]
+    o.add_files([str(bad)])
+    assert o.error.text() and "bad.png" in o.error.text()
+    win.close()
+
+    win2, _ = make_window(settings)  # remembered
+    o2 = win2.controls.overlays
+    assert [l.path for l in o2.layers()] == [b, a, str(bad)] and not o2.layers()[0].visible
+    assert o2.layers()[0].size == 40 and o2.list.currentRow() == 0
+    o2.remove_button.click()  # the selected (top) layer: bad.png
+    assert [l.path for l in o2.layers()] == [b, a] and not o2.error.text()
+    win2.close()
+
+
+def test_focus_distance_in_words():
+    from phonecam.controls import focus_label
+
+    assert [focus_label(d) for d in (None, 0, 10, 2, 1, 1 / 1.5, 0.05)] == \
+        ["Auto", "∞", "10 cm", "50 cm", "1 m", "1.5 m", "20 m"]  # as on the phone (FocusTest.kt)
+
+
+def test_control_panel_mirrors_the_phones_focus_without_sending(qapp, monkeypatch):
+    from phonecam import controls as controls_mod
+
+    panel = ControlPanel()
+    sent = []
+    panel.command.connect(sent.append)
+    panel.set_hello(FULL_HELLO)  # camera 0: focus down to 10 diopters (10 cm)
+    panel.show_phone_focus(5.0)  # the phone's own Focus card set 20 cm
+    assert not panel.focus_auto.isChecked() and panel.focus.isEnabled()
+    assert panel.focus.value() == 5.0 and panel.focus.label.text() == "20 cm" and sent == []
+    panel.show_phone_focus(None)  # back to autofocus on the phone
+    assert panel.focus_auto.isChecked() and sent == []
+    # a change made here wins for 2 s: the phone has not echoed it yet
+    panel.focus_auto.setChecked(False)
+    assert sent[-1]["cmd"] == "focus_distance"
+    panel.show_phone_focus(None)
+    assert not panel.focus_auto.isChecked()
+    monkeypatch.setattr(controls_mod.time, "monotonic", lambda: 1e12)
+    panel.show_phone_focus(None)
+    assert panel.focus_auto.isChecked()
+    panel.set_hello({"cameras": [dict(FULL_HELLO["cameras"][1])], "codecs": ["h264"]})  # fixed focus: ignored
+    panel.show_phone_focus(3.0)
+    assert panel.focus_auto.isChecked()
 
 
 def test_control_panel_gates_and_sends_commands(qapp):
@@ -644,9 +756,9 @@ def test_look_button_shows_the_ampersand(qapp):
 def test_cards_are_numbered_collapsible_and_remembered(qapp, settings):
     win, _ = make_window(settings)
     cards = win.cards()
-    assert [c.index for c in cards] == list(range(1, 7))
+    assert [c.index for c in cards] == list(range(1, 8))
     assert [c.title for c in cards] == ["Source", "Virtual camera", "Stream", "Camera & output", "Looks & LUT",
-                                        "Effects"]
+                                        "Effects", "Overlays"]
     assert cards[3].tab.text().startswith("04  Camera && output")  # displays as "Camera & output"
     assert all(c.is_expanded() for c in cards)  # default open
     cards[3].tab.click()
@@ -657,7 +769,7 @@ def test_cards_are_numbered_collapsible_and_remembered(qapp, settings):
     win2, _ = make_window(settings)
     states = {c.key: c.is_expanded() for c in win2.cards()}
     assert states["camera_output"] is False and states["looks_lut"] is False
-    assert sum(states.values()) == 4
+    assert sum(states.values()) == 5
     win2.cards()[3].tab.click()
     assert settings.value("cards/camera_output", type=bool) is True
     win2.close()
@@ -740,6 +852,41 @@ def test_effects_double_click_resets_one_slider(qapp, settings):
     QTest.mouseDClick(row.slider, Qt.MouseButton.LeftButton)
     assert row.value() == 0 and seen and seen[-1].contrast == 0
     win.close()
+
+
+def test_effects_heat_section_shows_settings_only_while_on(qapp, settings):
+    from phonecam.effects import Adjustments
+
+    win, _ = make_window(settings)
+    c = win.controls
+    hs = c.heat_section
+    assert not c.advanced_check.isChecked() and hs.check.isVisibleTo(win)  # a style: in the Simple view
+    seen = []
+    c.effects_changed.connect(seen.append)
+    assert not hs.check.isChecked() and not hs.settings_visible()
+    assert "not a real temperature" in hs.hint.text()
+    hs.check.setChecked(True)
+    assert hs.settings_visible() and seen[-1].heat == 1
+    assert _wait(qapp, lambda: win._pipeline._colour is not None)
+    hs.palette.setCurrentIndex(2)
+    c.effect_sliders["heat_width"].slider.setValue(-40)
+    assert _wait(qapp, lambda: settings.value("effects/heat_width", type=float) == -40)
+    assert settings.value("effects/heat_palette", type=float) == 2 and settings.value("effects/heat", type=float) == 1
+    hs.check.setChecked(False)  # off: settings hidden but kept, and no colour table
+    assert not hs.settings_visible() and c.effects().heat_palette == 2
+    assert _wait(qapp, lambda: not win._colour_busy and win._pipeline._colour is None)
+    hs.check.setChecked(True)
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.controls.effects() == Adjustments(heat=1, heat_palette=2, heat_width=-40)
+    assert win2.controls.heat_section.settings_visible() and win2.controls.heat_section.palette.currentIndex() == 2
+    win2.controls.advanced_check.setChecked(True)  # Advanced open or closed: Heat's settings stay
+    win2.controls.advanced_check.setChecked(False)
+    assert win2.controls.heat_section.settings_visible() and not win2.controls.advanced_note.isVisibleTo(win2)
+    win2.controls.effects_reset_button.click()
+    assert not win2.controls.heat_section.settings_visible() and win2.controls.effects().is_identity
+    win2.close()
 
 
 def test_colour_mix_bands_keep_their_own_values(qapp, settings):
@@ -825,6 +972,71 @@ def test_look_at_zero_strength_keeps_the_sliders(qapp, settings):
     win.close()
 
 
+def _shown(c, widget) -> bool:
+    return widget.isVisibleTo(c)  # the test windows are never shown, so isVisible() is always False
+
+
+def test_effects_card_simple_view_by_default_advanced_remembered(qapp, settings):
+    from phonecam.effects import SIMPLE_KEYS, SLIDERS_BY_KEY
+
+    win, _ = make_window(settings)
+    c = win.controls
+    form = c._effects_form
+    assert not c.advanced() and not _shown(c, c.advanced_note)
+    for key in SIMPLE_KEYS:
+        assert _shown(c, c.effect_sliders[key])
+        assert form.labelForField(c.effect_sliders[key]).text() == SLIDERS_BY_KEY[key].label
+    assert form.labelForField(c.effect_sliders["exposure"]).text() == "Brightness"
+    for key in ("highlights", "tint", "vibrance", "fx_grain", "fx_clarity", "grade_balance"):
+        assert not _shown(c, c.effect_sliders[key])
+    assert not _shown(c, c.mix_rows["hue"]) and not _shown(c, c.band_buttons["red"])
+    assert not c.effect_sliders["fx_pan_x"].isEnabled()  # nothing to pan at Zoom 0
+    c.effect_sliders["fx_zoom"].slider.setValue(20)
+    assert c.effect_sliders["fx_pan_x"].isEnabled()
+
+    c.advanced_check.click()  # user toggles: remembered
+    assert c.advanced() and _shown(c, c.effect_sliders["fx_grain"]) and _shown(c, c.effect_sliders["tint"])
+    assert not _shown(c, c.mix_rows["hue"]) and not _shown(c, c.effect_sliders["grade_balance"])  # closed sections
+    header, _rows = c._effect_groups["Colour mix"]
+    header.click()
+    assert _shown(c, c.mix_rows["hue"]) and _shown(c, c.band_buttons["red"])
+    assert not _shown(c, c.grade_rows["hue"])
+    assert settings.value("effects/advanced", type=bool)
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.controls.advanced() and _shown(win2.controls, win2.controls.effect_sliders["fx_grain"])
+    win2.controls.advanced_check.click()
+    assert not settings.value("effects/advanced", type=bool)
+    win2.close()
+
+
+def test_effects_advanced_in_use_note_and_reset_all(qapp, settings):
+    win, _ = make_window(settings)
+    c = win.controls
+    c.set_effects(Adjustments(exposure=0.5))  # Simple only: nothing hidden is changed
+    assert not _shown(c, c.advanced_note)
+    c.set_effects(Adjustments(exposure=0.5, mix_red_hue=20))  # e.g. a preset with Advanced values
+    assert _shown(c, c.advanced_note)
+    header, _rows = c._effect_groups["Colour mix"]
+    assert "•" in header.text()  # a closed section says it holds a change
+    c.advanced_show_button.click()
+    assert c.advanced() and not _shown(c, c.advanced_note) and settings.value("effects/advanced", type=bool)
+    c.set_advanced(False)
+    assert _shown(c, c.advanced_note)
+    c.effects_reset_button.click()  # resets every slider, hidden ones too
+    assert c.effects().is_identity and not _shown(c, c.advanced_note) and "•" not in header.text()
+    win.close()
+
+
+def test_effects_advanced_note_follows_restored_settings(qapp, settings):
+    settings.setValue("effects/fx_grain", 30.0)
+    win, _ = make_window(settings)
+    assert win.controls.effects().fx_grain == 30 and not win.controls.advanced()
+    assert _shown(win.controls, win.controls.advanced_note)
+    win.close()
+
+
 def test_phone_battery_shows_in_the_source_card(qapp, settings):
     win, _ = make_window(settings)
     win.show()
@@ -873,7 +1085,7 @@ def _choose(c, text):
 
 def test_preset_row_lists_and_enables(qapp, settings):
     c = _preset_panel(settings)
-    assert c.preset_combo.count() == 13
+    assert c.preset_combo.count() == 16  # None, 11 film recipes, 3 ASCII styles, Warm
     assert c.preset_combo.itemText(0) == "None"
     _choose(c, "Kodak Gold 200 (built-in)")
     assert not c.preset_save_button.isEnabled()
@@ -1075,7 +1287,7 @@ def test_import_rounds_to_step_no_marker(qapp, settings, monkeypatch, tmp_path):
     from phonecam.presets import PresetStore
     win = make_window(settings)[0]
     f = tmp_path / "odd.json"
-    f.write_text('{"eyex1_preset": 1, "name": "Odd", "values": {"contrast": 10.5, "exposure": 0.123}}',
+    f.write_text('{"pixe11_preset": 1, "name": "Odd", "values": {"contrast": 10.5, "exposure": 0.123}}',
                  encoding="utf-8-sig")
     monkeypatch.setattr(win, "_ask_open_path", lambda: str(f))
     win.controls.preset_import.emit()
@@ -1185,4 +1397,334 @@ def test_usage_timer_follows_stats_and_is_logged(qapp, settings):
     assert len(win2.usage.history) == 1 and win2.usage.history[0].seconds == 75
     win2.settings_panel.clear_history.emit()
     assert win2.usage.history == [] and settings.value("usage/history") == "[]"
+    win2.close()
+
+
+def test_photo_and_recording_from_the_capture_bar(qapp, settings, fake_phone, tmp_path):
+    import av
+
+    settings.setValue("capture/photos_dir", str(tmp_path / "photos"))
+    settings.setValue("capture/videos_dir", str(tmp_path / "videos"))
+    win, _ = make_window(settings)
+    bar = win.capture_bar
+    try:
+        assert not bar.photo_button.isEnabled() and not bar.record_button.isEnabled()  # no video yet
+        win.connect_to(f"127.0.0.1:{fake_phone.port}", fake_phone.code)
+        assert pump(qapp, bar.photo_button.isEnabled, 5.0)
+
+        win.take_photo()
+        assert pump(qapp, lambda: list((tmp_path / "photos").glob("*.png")), 3.0)
+        assert pump(qapp, lambda: bar.saved_label.text().startswith("Saved Pixe11 photo"), 1.0)
+        assert bar.open_button.isVisibleTo(win)
+
+        win.toggle_recording()
+        assert win._recorder.recording and bar.record_button.recording
+        pump(qapp, lambda: False, 1.2)
+        assert bar.time_label.text() != ""
+        win.toggle_recording()
+        assert not bar.record_button.recording
+        assert pump(qapp, lambda: bar.saved_label.text().startswith("Saved Pixe11 video"), 10.0), bar.saved_label.text()
+        [video] = list((tmp_path / "videos").glob("*.mp4"))
+        with av.open(str(video)) as c:
+            assert c.streams.video and c.streams.audio  # the phone's mic is in the video
+            assert sum(1 for _ in c.decode(video=0)) > 5
+
+        win.toggle_recording()  # a recording still running at Disconnect is finished, not lost
+        assert win._recorder.recording
+        pump(qapp, lambda: False, 0.5)
+        win.disconnect_button.click()
+        assert not bar.photo_button.isEnabled() and not bar.record_button.isEnabled()
+        ok = pump(qapp, lambda: len(list((tmp_path / "videos").glob("*.mp4"))) == 2 and not win._saving_video, 10.0)
+        assert ok, (list((tmp_path / "videos").iterdir()), win._saving_video, bar.saved_label.text())
+    finally:
+        win.close()
+
+
+def test_capture_folders_default_to_pictures_and_videos(qapp, settings, tmp_path):
+    from phonecam import capture
+
+    win, _ = make_window(settings)
+    try:
+        assert win.capture_dir("photos") == capture.default_photos_dir()
+        assert win.capture_dir("videos") == capture.default_videos_dir()
+        settings.setValue("capture/videos_dir", str(tmp_path))
+        assert win.capture_dir("videos") == tmp_path
+        win.show_settings()
+        assert win.settings_panel.capture_rows["videos"].toolTip() == str(tmp_path)
+        win.settings_panel.hide()
+    finally:
+        win.close()
+
+
+def test_effects_lens_strength_and_mode_are_remembered_and_reset(qapp, settings):
+    from phonecam import lens
+
+    win, _ = make_window(settings)
+    c = win.controls
+    assert [c.lens_mode.itemText(i) for i in range(c.lens_mode.count())] == ["Fill", "Circle"]
+    seen = []
+    c.effects_changed.connect(seen.append)
+    c.effect_sliders["fx_lens"].slider.setValue(-40)
+    c.lens_mode.setCurrentIndex(1)
+    assert seen and seen[-1].fx_lens == -40 and seen[-1].fx_lens_mode == lens.CIRCLE
+    assert _wait(qapp, lambda: win._pipeline._lens_target == (-40.0, lens.CIRCLE))
+    assert win._pipeline._colour is None  # the lens never touches the colour table
+    assert settings.value("effects/fx_lens_mode", type=float) == 1
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.controls.effects() == Adjustments(fx_lens=-40, fx_lens_mode=1)
+    assert win2.controls.lens_mode.currentText() == "Circle"
+    win2.controls.effects_reset_button.click()
+    assert win2.controls.effects().is_identity and win2.controls.lens_mode.currentText() == "Fill"
+    win2.close()
+
+
+def test_preview_click_focus_maps_through_the_lens(qapp, settings):
+    import av
+
+    from phonecam import lens
+
+    win, _ = make_window(settings)
+    sent = []
+    win._pipeline.send_control = lambda cmd: sent.append(cmd) or True
+    try:
+        win.resize(1200, 700)
+        win.show()
+        win.controls.set_hello(FULL_HELLO)
+        win._connected = True
+        pl = win._pipeline
+        pl.LENS_ASYNC = False
+        pl.set_lens(60, lens.CIRCLE)
+        frame = np.full((540 * 3 // 2, 960), 128, np.uint8)
+        pl._transformed(av.VideoFrame.from_ndarray(frame, format="nv12"))
+        win.preview.set_frame(np.zeros((540, 960, 3), np.uint8))
+        qapp.processEvents()
+        rect = win.preview._image_rect()
+
+        def click(fx, fy):
+            pos = QPointF(rect.x() + rect.width() * fx, rect.y() + rect.height() * fy).toPoint()
+            QTest.mouseClick(win.preview, Qt.MouseButton.LeftButton, pos=pos)
+
+        click(0.04, 0.06)  # outside the circle: nothing to focus on
+        assert sent == []
+        click(0.6, 0.5)  # inside: sent where that point came from (barrel: nearer the centre)
+        assert len(sent) == 1 and sent[0]["cmd"] == "focus_point"
+        x, y = lens.source_point(0.6, 0.5, 60, lens.CIRCLE, 960, 540)
+        assert sent[0]["x"] == pytest.approx(x, abs=0.01) and sent[0]["y"] == pytest.approx(y, abs=0.01)
+        assert 0.5 < sent[0]["x"] < 0.595
+    finally:
+        win.close()
+
+
+def test_effects_ascii_section_in_the_simple_view_with_settings_only_while_on(qapp, settings):
+    from phonecam import ascii_fx
+    from phonecam.effects import Adjustments
+
+    win, _ = make_window(settings)
+    c = win.controls
+    a = c.ascii_section
+    assert not c.advanced_check.isChecked()  # the switch is in the Simple view
+    assert a.check.isVisibleTo(win) and not a.settings_visible() and win._pipeline._ascii is None
+    seen = []
+    c.effects_changed.connect(seen.append)
+    a.check.setChecked(True)
+    assert a.settings_visible() and seen[-1].ascii == 1 and not c.advanced_note.isVisibleTo(win)
+    assert _wait(qapp, lambda: win._pipeline._ascii is not None)
+    assert not c._effects_form.isRowVisible(a.text_edit) and not c._effects_form.isRowVisible(a.fg_button)
+    a.chars.setCurrentIndex(ascii_fx.CUSTOM)  # the text box shows only for Custom
+    assert c._effects_form.isRowVisible(a.text_edit)
+    a.text_edit.setText(" xX")
+    a.text_edit.textEdited.emit(" xX")
+    assert _wait(qapp, lambda: win._pipeline._ascii.p.chars == " xX")
+    a.colour.setCurrentIndex(ascii_fx.ONE)
+    assert c._effects_form.isRowVisible(a.fg_button)
+    a.set_colour("ascii_fg", 0x123456)
+    assert a.fg_button.text() == "#123456" and win._pipeline._ascii.p.fg == 0x123456
+    a.size.slider.setValue(4)  # 8 px
+    assert _wait(qapp, lambda: settings.value("effects/ascii_size", type=float) == 8)
+    assert a.size.label.text() == "16 px" and win._pipeline._ascii.cw == 16
+    win.close()
+
+    win2, _ = make_window(settings)  # remembered, the custom characters too
+    c2 = win2.controls
+    assert c2.effects() == Adjustments(ascii=1, ascii_chars=3, ascii_colour=1, ascii_fg=ascii_fx.fg_value(0x123456),
+                                       ascii_size=8)
+    assert c2.ascii_section.text() == " xX" and c2.ascii_section.settings_visible()
+    assert win2._pipeline._ascii is not None and win2._pipeline._ascii.p.chars == " xX"
+    c2.ascii_section.check.setChecked(False)  # off: settings hidden but kept, the effect gone
+    assert not c2.ascii_section.settings_visible() and c2.effects().ascii_size == 8
+    assert win2._pipeline._ascii is None
+    c2.effects_reset_button.click()
+    assert c2.effects().is_identity
+    win2.close()
+
+
+def test_ascii_style_presets_and_user_presets_keep_the_characters(qapp, settings):
+    from phonecam import ascii_fx, theme
+    from phonecam.presets import from_adjustments
+
+    win, _ = make_window(settings)
+    c = win.controls
+    _choose(c, "Matrix (built-in)")
+    assert c.ascii_section.check.isChecked() and win._pipeline._ascii.p.fg == ascii_fx.GREEN_RGB
+    _choose(c, "Colour ASCII (built-in)")
+    win.controls.ascii_section.colour.setCurrentIndex(ascii_fx.ACCENT)  # the accent colour follows the theme
+    assert win._pipeline._ascii.p.fg == ascii_fx.parse_hex(theme.COLORS["accent"])
+    win.set_theme(None, "#FF8800")
+    assert win._pipeline._ascii.p.fg == 0xFF8800
+    c.ascii_section.chars.setCurrentIndex(ascii_fx.CUSTOM)
+    c.ascii_section.set_text("01")
+    c.ascii_section.text_edit.textEdited.emit("01")
+    win.presets.save(from_adjustments("Bits", c.effects(), "01"))
+    win._refresh_presets("")
+    c.ascii_section.set_text("zz")
+    _choose(c, "Kodak Gold 200 (built-in)")  # a film recipe: ASCII off, the text box left alone
+    assert win._pipeline._ascii is None and c.ascii_section.text() == "zz"
+    _choose(c, "Bits")
+    assert c.ascii_section.text() == "01" and win._pipeline._ascii.p.chars == "01"
+    win.close()
+
+
+def _fake_depth(monkeypatch):
+    """A fake depth model for the window: the estimator runs a stand-in backend, never ONNX Runtime."""
+    from phonecam import depth
+    from test_depth import FakeBackend
+
+    made = []
+    real = depth.DepthEstimator
+
+    def estimator():
+        made.append(real(FakeBackend))
+        return made[-1]
+
+    monkeypatch.setattr(depth, "DepthEstimator", estimator)
+    return made
+
+
+def _put_model():
+    from phonecam import depth
+
+    depth.models_dir().mkdir(parents=True, exist_ok=True)
+    with open(depth.model_path(), "wb") as f:
+        f.truncate(depth.MODEL_BYTES)  # the right size is what model_ready checks
+
+
+def test_effects_depth_asks_before_downloading_and_goes_back_off(qapp, settings, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    made = _fake_depth(monkeypatch)
+    win, _ = make_window(settings)
+    c = win.controls
+    ds = c.depth_section
+    assert not c.advanced_check.isChecked() and ds.check.isVisibleTo(win)  # a style: in the Simple view
+    assert not ds.check.isChecked() and not ds.settings_visible()
+    asked = []
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: asked.append(a) or False)
+    ds.check.setChecked(True)  # no model on this "PC": ask first; No = nothing downloaded, the switch off
+    assert len(asked) == 1 and "50 MB" in asked[0][1] and "Apache-2.0" in asked[0][1]
+    assert not ds.check.isChecked() and not c.effects().depth and win._depth_cancel is None and not made
+    assert settings.value("effects/depth", type=float) == 0
+    # Yes, but the download fails: a message, and the switch goes back off
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a))
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: True)
+    ds.check.setChecked(True)
+    assert _wait(qapp, lambda: warned)
+    assert "could not be downloaded" in warned[0][2] and not ds.check.isChecked() and not made
+    win.close()
+
+
+def test_effects_depth_downloads_then_runs_and_switches_modes(qapp, settings, monkeypatch):
+    from phonecam import depth
+    from phonecam.effects import Adjustments
+
+    made = _fake_depth(monkeypatch)
+    win, _ = make_window(settings)
+    c = win.controls
+    ds = c.depth_section
+    c.advanced_check.setChecked(True)
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: True)
+    gate = threading.Event()
+    calls = []
+
+    def download(progress=None, cancel=None):
+        calls.append(cancel)
+        progress(12_000_000, depth.MODEL_BYTES)
+        gate.wait(5)
+        _put_model()
+
+    win._depth_download = download
+    ds.check.setChecked(True)
+    assert _wait(qapp, lambda: "12 of 50 MB" in ds.status.text())
+    assert ds.check.isChecked() and win._pipeline._depth == (None, None)  # nothing runs until it's there
+    gate.set()
+    assert _wait(qapp, lambda: made and win._pipeline._depth[0] is made[0])
+    assert ds.settings_visible() and ds.palette.isVisibleTo(c) and not ds.fog_colour.isVisibleTo(c)
+    est, tables = win._pipeline._depth
+    assert (tables.alpha == 256).all()
+    ds.mode.setCurrentIndex(1)  # Depth fog: its own settings
+    assert _wait(qapp, lambda: win._pipeline._depth[1] is not tables)
+    assert ds.fog_colour.isVisibleTo(c) and not ds.palette.isVisibleTo(c)
+    assert c.effect_sliders["depth_fog"].isVisibleTo(c) and not c.effect_sliders["depth_blend"].isVisibleTo(c)
+    assert win._pipeline._depth[1].alpha[255] == 0 and win._pipeline._depth[0] is est  # the same model
+    win._on_stats({"fps": 30.0, "depth": "CPU"})  # not connected: the stats are ignored
+    assert settings.value("effects/depth_mode", type=float) == 1
+    ds.check.setChecked(False)
+    assert win._pipeline._depth == (None, None) and win._depth_est is None and not est.running
+    assert c.effects() == Adjustments(depth_mode=1)
+    win.close()
+
+    win2, _ = make_window(settings)  # model there, Depth was off: stays off
+    assert not win2.controls.depth_section.check.isChecked() and win2._depth_est is None
+    win2.controls.advanced_check.setChecked(True)
+    win2.controls.depth_section.check.setChecked(True)  # on again: no question, the model is there
+    assert win2._pipeline._depth[0] is made[-1] and len(made) == 2
+    win2.close()
+    assert made[-1]._thread is None  # closing the window stops the model
+
+
+def test_effects_depth_off_while_downloading_cancels(qapp, settings, monkeypatch):
+    made = _fake_depth(monkeypatch)
+    win, _ = make_window(settings)
+    ds = win.controls.depth_section
+    win.controls.advanced_check.setChecked(True)
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: True)
+    cancels = []
+
+    def download(progress=None, cancel=None):
+        cancels.append(cancel)
+        cancel.wait(5)
+        from phonecam import depth
+        raise depth.DownloadCancelled("cancelled")
+
+    win._depth_download = download
+    ds.check.setChecked(True)
+    assert _wait(qapp, lambda: cancels)
+    ds.check.setChecked(False)
+    assert cancels[0].is_set() and win._depth_cancel is None
+    qapp.processEvents()
+    assert not made and not ds.check.isChecked() and ds.status.text() == ""
+    win.close()
+
+
+def test_effects_depth_saved_on_without_the_model_starts_off_without_asking(qapp, settings, monkeypatch):
+    from phonecam.effects import Adjustments
+
+    made = _fake_depth(monkeypatch)
+    settings.setValue("effects/depth", 1.0)
+    settings.setValue("effects/depth_mode", 1.0)
+    asked = []
+    from phonecam.ui import MainWindow
+
+    monkeypatch.setattr(MainWindow, "_ask_yes", lambda *a: asked.append(a) or True)
+    win, _ = make_window(settings)
+    assert not asked and not made and win.controls.effects() == Adjustments(depth_mode=1)
+    assert settings.value("effects/depth", type=float) == 0
+    win.close()
+    _put_model()  # with the model, a saved Depth starts again
+    settings.setValue("effects/depth", 1.0)
+    win2, _ = make_window(settings)
+    assert made and win2._pipeline._depth[0] is made[0] and not asked
+    assert _wait(qapp, lambda: made[0].ready)
     win2.close()

@@ -13,7 +13,7 @@ from dataclasses import dataclass, fields, replace
 
 import numpy as np
 
-from . import looks
+from . import depth, heat, looks
 from .lut import Nv12Lut, NV12Tables
 
 
@@ -30,6 +30,8 @@ class Slider:
     suffix: str = ""  # e.g. "°" for an angle (shown without a sign)
     spatial: bool = False  # works on pixels by position (grain, glow, zoom, ...), not baked into the colour table
     zero_label: str = ""  # shown instead of 0 (e.g. "Auto")
+    level: str = "advanced"  # "simple" = shown in the Effects card's short view (set from SIMPLE below)
+    hint: str = ""  # one plain line shown under a Simple slider
 
     def fmt(self, value: float) -> str:
         if not value and self.zero_label:
@@ -89,9 +91,59 @@ SLIDERS += [Slider(key, label, lo, hi, 1, section, spatial=True) for key, label,
     ('fx_pan_x', 'Pan X', -100, 100, 'Frame'),
     ('fx_pan_y', 'Pan Y', -100, 100, 'Frame'),
 ]]
+# Fisheye lens (lens.py): Strength (negative = pincushion) and the mode, 0 = Fill / 1 = Circle (shown as a
+# Fill/Circle choice in the card, not a slider). A remap of the frame, so never in the colour table.
+LENS_MODE_KEY = "fx_lens_mode"
+SLIDERS += [Slider("fx_lens", "Strength", -100, 100, 1, "Lens", spatial=True, level="simple"),
+            Slider(LENS_MODE_KEY, "Mode", 0, 1, 1, "Lens", spatial=True, level="simple")]
 SLIDERS = [replace(sl, zero_label="Auto") if sl.key == "fx_grain_size" else sl for sl in SLIDERS]
+# Heat (heat.py): a thermal-camera look baked last into the colour table. On/off and the palette
+# are a switch and a list in the card; they are stored like sliders (0 = off / the first palette).
+SLIDERS += [Slider("heat", "Heat", 0, 1, 1, heat.SECTION, level="simple"),
+            Slider("heat_palette", "Palette", 0, len(heat.PALETTES) - 1, 1, heat.SECTION, level="simple"),
+            Slider("heat_centre", "Centre", -100, 100, 1, heat.SECTION, level="simple"),
+            Slider("heat_width", "Width", -100, 100, 1, heat.SECTION, level="simple"),
+            Slider("heat_blend", "Blend", 0, 100, 1, heat.SECTION, level="simple")]
+# ASCII (ascii_fx.py): the picture as text characters, a per-frame pass after the look's effects. A
+# switch with its settings in the Simple view (ascii_panel.py); the lists and colours are stored like
+# sliders (indices, packed 0xRRGGBB), the custom characters separately (effects/ascii_text).
+SLIDERS += [Slider(key, label, lo, hi, 1 if key != "ascii_size" else 2, "ASCII", spatial=True, level="simple")
+            for key, label, lo, hi in [
+                ("ascii", "ASCII", 0, 1), ("ascii_size", "Size", -4, 24), ("ascii_chars", "Characters", 0, 3),
+                ("ascii_colour", "Colour", 0, 3), ("ascii_fg", "Text colour", 0, 0xFFFFFF),
+                ("ascii_background", "Background", 0, 2), ("ascii_bg", "Background colour", 0, 0xFFFFFF),
+                ("ascii_invert", "Invert", 0, 1), ("ascii_contrast", "Contrast boost", 0, 100)]]
+# Depth (depth.py): an AI depth map shown as colours or fog, after the look's effects. On/off, the mode, the
+# palette and the fog colour are a switch and lists in the card; stored like sliders. Never in the colour table.
+SLIDERS += [Slider(key, label, lo, hi, 1, depth.SECTION, spatial=True, level="simple") for key, label, lo, hi in [
+    ("depth", "Depth", 0, 1), ("depth_mode", "Mode", 0, len(depth.MODES) - 1),
+    ("depth_palette", "Palette", 0, len(depth.PALETTES) - 1), ("depth_blend", "Blend", 0, 100),
+    ("depth_fog", "Fog", -100, 100), ("depth_distance", "Distance", -100, 100),
+    ("depth_fog_colour", "Fog colour", 0, len(depth.FOG_COLOURS) - 1)]]
+# The Effects card's Simple view: these sliders, in this order, with a plain name and a one-line hint.
+# Every other slider is "advanced" (behind the card's Advanced switch): a new effect stays Advanced
+# until it gets a line here. Only the shown label changes; keys, settings and presets stay the same.
+SIMPLE = {
+    "exposure": ("Brightness", "Makes the picture lighter or darker"),
+    "contrast": ("Contrast", "More or less punch between light and dark"),
+    "temperature": ("Warmth", "Makes the picture warmer or cooler"),
+    "saturation": ("Colour", "Stronger colours, or fade to black and white"),
+    "fx_sharpen": ("Sharpen", "Crisper edges and fine detail"),
+    "fx_vignette": ("Vignette", "Darker corners, or lighter ones"),
+    "fx_zoom": ("Zoom", "Crops in toward the middle"),
+    "fx_pan_x": ("Pan X", "Moves a zoomed-in picture left or right"),
+    "fx_pan_y": ("Pan Y", "Moves a zoomed-in picture up or down"),
+}
+SLIDERS = [replace(sl, level="simple", label=SIMPLE[sl.key][0], hint=SIMPLE[sl.key][1]) if sl.key in SIMPLE else sl
+           for sl in SLIDERS]
+SIMPLE_KEYS = tuple(SIMPLE)
 SLIDERS_BY_KEY = {s.key: s for s in SLIDERS}
 SPATIAL_KEYS = frozenset(s.key for s in SLIDERS if s.spatial)
+
+
+def advanced_in_use(adj: "Adjustments") -> bool:
+    """True when a slider outside the Simple view is not 0 (the card says so while Advanced is hidden)."""
+    return any(getattr(adj, sl.key) for sl in SLIDERS if sl.level != "simple")
 
 
 @dataclass(frozen=True)
@@ -156,14 +208,39 @@ class Adjustments:
     fx_zoom: float = 0.0
     fx_pan_x: float = 0.0
     fx_pan_y: float = 0.0
+    fx_lens: float = 0.0
+    fx_lens_mode: float = 0.0
+    heat: float = 0.0
+    heat_palette: float = 0.0
+    heat_centre: float = 0.0
+    heat_width: float = 0.0
+    heat_blend: float = 0.0
+    ascii: float = 0.0
+    ascii_size: float = 0.0
+    ascii_chars: float = 0.0
+    ascii_colour: float = 0.0
+    ascii_fg: float = 0.0
+    ascii_background: float = 0.0
+    ascii_bg: float = 0.0
+    ascii_invert: float = 0.0
+    ascii_contrast: float = 0.0
+    depth: float = 0.0
+    depth_mode: float = 0.0
+    depth_palette: float = 0.0
+    depth_blend: float = 0.0
+    depth_fog: float = 0.0
+    depth_distance: float = 0.0
+    depth_fog_colour: float = 0.0
 
     @property
     def is_identity(self) -> bool:
         return not any(getattr(self, f.name) for f in fields(self))
 
     def colour_part(self) -> Adjustments:
-        """Only the colour sliders (what goes into the colour table); the spatial ones at 0."""
-        return replace(self, **{k: 0.0 for k in SPATIAL_KEYS})
+        """Only the colour sliders (what goes into the colour table); the spatial ones at 0, and
+        the Heat settings too while Heat is off (they are kept for when it is switched on)."""
+        off = {k: 0.0 for k in heat.KEYS} if not self.heat else {}
+        return replace(self, **{k: 0.0 for k in SPATIAL_KEYS}, **off)
 
     @property
     def has_spatial(self) -> bool:

@@ -96,7 +96,7 @@
                         android:layout_height="40dp"
                         android:adjustViewBounds="true"
                         android:contentDescription="Pixe11"
-                        android:src="@drawable/ic_eyex1_logo" />
+                        android:src="@drawable/ic_pixe11_logo" />
 
                     <LinearLayout
                         android:layout_width="wrap_content"
@@ -310,6 +310,69 @@
                         android:layout_height="@dimen/touch_target"
                         android:layout_marginTop="@dimen/space_12"
                         android:text="Usage history" />
+                </LinearLayout>
+
+                <!-- 03 Focus -->
+                <LinearLayout
+                    style="@style/Px.SectionHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_20">
+
+                    <ImageView
+                        style="@style/Px.SectionIcon"
+                        android:src="@drawable/ic_lucide_focus" />
+
+                    <TextView
+                        style="@style/Px.Text.Eyebrow.Section"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="03   Focus" />
+                </LinearLayout>
+
+                <LinearLayout
+                    style="@style/Px.Card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <Switch
+                        android:id="@+id/focusAuto"
+                        style="@style/Px.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/touch_target"
+                        android:checked="true"
+                        android:text="Autofocus" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/touch_target"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <SeekBar
+                            android:id="@+id/focusSlider"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:max="100" />
+
+                        <TextView
+                            android:id="@+id/focusValue"
+                            style="@style/Px.Text.Mono.State"
+                            android:layout_width="72dp"
+                            android:layout_height="wrap_content"
+                            android:gravity="end"
+                            android:text="Auto" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/focusHint"
+                        style="@style/Px.Text.Secondary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_4"
+                        android:text="Left: far away. Right: as close as this lens focuses. The PC shows the same." />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>

@@ -21,7 +21,8 @@ QWIDGETSIZE_MAX = 16777215
 
 # card key -> section icon (a Lucide line icon, theme.LUCIDE, tinted with the accent)
 CARD_ICONS = {"source": "source", "virtual_camera": "vcam", "stream": "stream",
-              "camera_output": "output", "looks_lut": "looks", "effects": "effects"}
+              "camera_output": "output", "looks_lut": "looks", "effects": "effects",
+              "overlays": "overlays"}
 
 
 class Card(QWidget):

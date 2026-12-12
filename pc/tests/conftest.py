@@ -30,6 +30,20 @@ def _no_update_check(monkeypatch):
     monkeypatch.setattr(updates, "ENABLED", False)
 
 
+@pytest.fixture(autouse=True)
+def _no_depth_model(monkeypatch, tmp_path):
+    """The depth model's folder is an empty temporary one (this PC may have the real 50 MB model) and nothing
+    is downloaded; test_depth.py's one real-model test opts back in."""
+    from phonecam import depth
+
+    monkeypatch.setattr(depth, "models_dir", lambda: tmp_path / "models")
+
+    def no_download(*_a, **_k):
+        raise depth.DownloadError("no downloads in tests")
+
+    monkeypatch.setattr(depth, "download_model", no_download)
+
+
 @pytest.fixture
 def fake_phone():
     phone = FakePhone()
@@ -38,3 +52,34 @@ def fake_phone():
         yield phone
     finally:
         phone.stop()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Only note the exit code: pytest_unconfigure ends the process without tearing Qt down. Closing and
+    collecting leftover widgets here aborted the run on CI too, after every test had passed."""
+    session.config._pixe11_exit = int(exitstatus)
+
+
+def pytest_unconfigure(config):
+    """End the process with pytest's own exit code once everything is printed, skipping Python's teardown.
+    Qt objects destroyed during interpreter shutdown, after the QApplication, crashed the process on Windows
+    (0xC0000409, and 0xC0000005 when widgets were deleted by hand): every test passed, yet the run failed."""
+    import os
+    import sys
+
+    code = getattr(config, "_pixe11_exit", None)
+    if code is None or os.environ.get("PIXE11_NORMAL_EXIT"):
+        return
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if sys.platform == "win32":
+        # os._exit still runs every DLL's detach handler (ExitProcess), and Qt's crashed there on CI with
+        # 0xC0000005; TerminateProcess skips them.
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        kernel32.TerminateProcess(kernel32.GetCurrentProcess(), code)
+    os._exit(code)

@@ -9,10 +9,12 @@ so they always show what is really streaming and the next change starts from it.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -31,10 +33,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .effects import GRADE_REGIONS, MIX_BANDS, SLIDERS, SLIDERS_BY_KEY, Adjustments
+from . import depth, heat
+from .effects import (GRADE_REGIONS, LENS_MODE_KEY, MIX_BANDS, SIMPLE_KEYS, SLIDERS, SLIDERS_BY_KEY, Adjustments,
+                      advanced_in_use)
+from .lens import MODES as LENS_MODES
 from .looks import LOOKS
 from .presets import Preset
-from .theme import mono, set_props
+from .theme import SPACE, mono, set_props
 from .widgets import Card, Segmented
 
 DEBOUNCE_MS = 150
@@ -107,10 +112,34 @@ class SliderRow(QWidget):
     def value(self) -> object:
         return self._to_value(self.slider.value())
 
+    def set_silently(self, pos: int) -> None:
+        """Move the slider without emitting `changed` (mirroring the phone)."""
+        self._silent = True
+        try:
+            self.slider.setValue(pos)
+        finally:
+            self._silent = False
+
+    def busy(self) -> bool:
+        """The user is dragging it, or a change of theirs is still waiting to be sent."""
+        return self.slider.isSliderDown() or self._debounce.pending
+
     def _on_moved(self, _pos: int) -> None:
         self.label.setText(self._fmt(self.value()))
         if not self._silent:
             self._debounce.trigger()
+
+
+def focus_label(diopters: float | None) -> str:
+    """The focus distance in words, as on the phone: "Auto", "∞", "35 cm", "1.5 m"."""
+    if diopters is None:
+        return "Auto"
+    if diopters <= 0.01:
+        return "∞"
+    if diopters > 1:
+        return f"{round(100 / diopters)} cm"
+    m = round(10 / diopters) / 10
+    return f"{m:g} m"
 
 
 def _range(cam: dict, key: str) -> tuple[float, float] | None:
@@ -155,6 +184,8 @@ def _set_items_enabled(combo: QComboBox | Segmented, enabled: Callable[[int], bo
 
 class ControlPanel(QWidget):
     command = Signal(dict)
+    phone_mic_changed = Signal(bool)  # the user's "Phone microphone" choice (ui.py remembers it)
+    cable_missing = Signal()  # "Phone microphone" turned on without VB-Cable: it went back off
     transform_changed = Signal(bool, bool, int)
     auto_rotate_changed = Signal(bool)
     look_selected = Signal(str)  # a looks.LOOKS key, or "" for none
@@ -163,6 +194,7 @@ class ControlPanel(QWidget):
     lut_clear_requested = Signal()
     lut_strength_changed = Signal(int)  # percent 0..100
     effects_changed = Signal(object)  # effects.Adjustments
+    advanced_toggled = Signal(bool)  # the Effects card's Advanced switch, user changes only
     preset_selected = Signal(str)  # a preset name, or "" for None
     preset_save_as = Signal()
     preset_save = Signal()
@@ -184,6 +216,7 @@ class ControlPanel(QWidget):
         layout.addWidget(self._build_camera_output())
         layout.addWidget(self._build_looks_lut())
         layout.addWidget(self._build_effects())
+        layout.addWidget(self._build_overlays())
         layout.addStretch(1)
         self.set_hello(None)
 
@@ -217,8 +250,9 @@ class ControlPanel(QWidget):
         form.addRow("Frame rate", self.fps_combo)
         form.addRow("Bitrate", self.bitrate_spin)
         form.addRow("Codec", self.codec_combo)
-        self.mic_check = QCheckBox("Phone microphone")
-        self.mic_check.toggled.connect(lambda on: self._send({"cmd": "mic", "on": on}))
+        self.mic_check = QCheckBox("Phone microphone")  # off by default; ui.py restores the user's choice
+        self.cable_check = lambda: True  # ui.py: is VB-Cable installed (the phone mic plays into it)
+        self.mic_check.toggled.connect(self._on_mic_toggled)
         form.addRow(self.mic_check)
         return box
 
@@ -268,6 +302,7 @@ class ControlPanel(QWidget):
         form.addRow("Shutter", self._with_auto(self.shutter_auto, self.shutter))
 
         self.focus_auto, self.focus = QCheckBox("Auto"), SliderRow()
+        self._focus_local_until = 0.0  # until then the phone's STATUS focus is not mirrored (see show_phone_focus)
         self.focus_auto.toggled.connect(lambda _on: self._send_focus())
         self.focus.changed.connect(lambda _v: self._send_focus())
         form.addRow("Focus", self._with_auto(self.focus_auto, self.focus))
@@ -398,18 +433,70 @@ class ControlPanel(QWidget):
         self.effect_sliders: dict[str, SliderRow] = {}  # the plain sliders, by Adjustments field
         self.pickers: dict[str, BandPicker] = {}  # sections whose sliders come per band / region
         form = _form(box)  # one form, so every slider lines up
-        sections = list(dict.fromkeys(sl.section for sl in SLIDERS))
+        self._effects_form = form
+        # Simple view (effects.SIMPLE): a few sliders with plain names and a hint under each, always shown
+        for key in SIMPLE_KEYS:
+            sl = SLIDERS_BY_KEY[key]
+            self._add_effect_slider(form, sl)
+            note = set_props(QLabel(sl.hint), role="hint")
+            note.setWordWrap(True)
+            note.setContentsMargins(0, -SPACE["xs"] // 2, 0, 0)  # closer to its own slider than to the next one
+            form.addRow(note)
+        zoom = self.effect_sliders["fx_zoom"]  # Pan moves a zoomed-in picture: nothing to move at Zoom 0
+        zoom.slider.valueChanged.connect(lambda pos: self._gate_pan(pos != 0))
+        # Styles: a switch each (Lens: its strength), with their settings only while on, in the Simple view
+        form.addRow(set_props(QLabel(heat.SECTION), role="section"))
+        self.heat_section = self.pickers[heat.SECTION] = HeatSection(self, form)
+        form.addRow(set_props(QLabel("ASCII"), role="section"))
+        from .ascii_panel import AsciiSection  # it builds on this module's SliderRow
+        self.ascii_section = self.pickers["ASCII"] = AsciiSection(self, form)
+        form.addRow(set_props(QLabel("Lens"), role="section"))
+        for sl in SLIDERS:
+            if sl.section != "Lens":
+                continue
+            if sl.key == LENS_MODE_KEY:  # a Fill / Circle choice, not a slider
+                form.addRow(sl.label, self._build_lens_mode())
+            else:
+                self._add_effect_slider(form, sl)
+        form.addRow(set_props(QLabel(depth.SECTION), role="section"))
+        self.depth_section = self.pickers[depth.SECTION] = DepthSection(self, form)
+        # Advanced: every other slider, behind a remembered switch (ui.py keeps it in effects/advanced)
+        self.advanced_check = QCheckBox("Advanced")
+        self.advanced_check.setToolTip("Show every effect: tone, colour mix, colour grading, film and detail")
+        self.advanced_check.toggled.connect(self._on_advanced_toggled)
+        form.addRow(self.advanced_check)
+        self.advanced_note = QWidget()  # shown while Advanced is hidden but one of its sliders is not 0
+        note_row = QHBoxLayout(self.advanced_note)
+        note_row.setContentsMargins(0, 0, 0, 0)
+        note_row.addWidget(set_props(QLabel("Advanced settings in use"), role="hint"), 1)
+        self.advanced_show_button = QPushButton("Show")
+        self.advanced_show_button.clicked.connect(lambda: self.advanced_check.setChecked(True))
+        note_row.addWidget(self.advanced_show_button)
+        form.addRow(self.advanced_note)
+        self._advanced_note_row = form.rowCount() - 1
+        first_advanced = form.rowCount()
+        self._effect_groups: dict[str, tuple[QPushButton, range]] = {}  # sections with a header that opens them
+        self._open_groups: set[str] = set()  # closed at first
+        sections = list(dict.fromkeys(sl.section for sl in SLIDERS if sl.level != "simple"))
         for section in sections:
-            form.addRow(set_props(QLabel(section), role="section"))
-            banded = [sl for sl in SLIDERS if sl.section == section and sl.band]
-            if banded:
+            sliders = [sl for sl in SLIDERS if sl.section == section and sl.level != "simple"]
+            banded = [sl for sl in sliders if sl.band]
+            if banded:  # colour mix, colour grading: many sliders, so a header opens them
+                header = set_props(QPushButton(), role="tab")
+                header.setCursor(Qt.CursorShape.PointingHandCursor)
+                header.clicked.connect(lambda _checked=False, s=section: self._toggle_group(s))
+                form.addRow(header)
+                start = form.rowCount()
                 self.pickers[section] = BandPicker(self, banded, form)
-            for sl in SLIDERS:
-                if sl.section == section and not sl.band:
-                    row = self._effect_row()
-                    row.slider.setProperty("effect", sl.key)
-                    self.effect_sliders[sl.key] = row
-                    form.addRow(sl.label, row)
+            else:
+                form.addRow(set_props(QLabel(section), role="section"))
+            for sl in sliders:
+                if not sl.band:
+                    self._add_effect_slider(form, sl)
+            if banded:
+                self._effect_groups[section] = (header, range(start, form.rowCount()))
+        self._advanced_rows = range(first_advanced, form.rowCount())
+        self.effects_changed.connect(lambda _adj: self._refresh_advanced())
         mix = self.pickers["Colour mix"]
         self.mix_rows, self.band_buttons, self.select_band = mix.rows, mix.buttons, mix.select
         grading = self.pickers["Colour grading"]
@@ -418,7 +505,104 @@ class ControlPanel(QWidget):
         self.effects_reset_button.clicked.connect(self._reset_effects)
         box.add(self.effects_reset_button)
         self.set_effects(Adjustments())
+        self._gate_pan(False)
+        self._show_effect_rows()
         return box
+
+    def _build_overlays(self) -> Card:
+        box = Card(7, "Overlays")
+        from .overlay_panel import OverlayPanel  # it builds on this module's SliderRow
+        self.overlays = OverlayPanel(_form(box), parent=self)
+        return box
+
+    def _add_effect_slider(self, form: QFormLayout, sl) -> None:
+        row = self._effect_row()
+        row.slider.setProperty("effect", sl.key)
+        if sl.hint:
+            row.setToolTip(sl.hint)
+        self.effect_sliders[sl.key] = row
+        form.addRow(sl.label, row)
+
+    def _gate_pan(self, on: bool) -> None:
+        for key in ("fx_pan_x", "fx_pan_y"):
+            row = self.effect_sliders[key]
+            row.setEnabled(on)
+            self._effects_form.labelForField(row).setEnabled(on)
+
+    def advanced(self) -> bool:
+        return self.advanced_check.isChecked()
+
+    def set_advanced(self, on: bool) -> None:
+        """Show or hide the Advanced effects without emitting advanced_toggled."""
+        self.advanced_check.blockSignals(True)
+        self.advanced_check.setChecked(bool(on))
+        self.advanced_check.blockSignals(False)
+        self._show_effect_rows()
+
+    def _on_advanced_toggled(self, on: bool) -> None:
+        self._show_effect_rows()
+        self.advanced_toggled.emit(on)
+
+    def _toggle_group(self, section: str) -> None:
+        self._open_groups ^= {section}
+        self._show_effect_rows()
+
+    def _show_effect_rows(self, everything: bool = False) -> None:
+        """Hide what the switch and the closed sections hide (`everything`: show every row, to measure)."""
+        form, on = self._effects_form, everything or self.advanced_check.isChecked()
+        for i in self._advanced_rows:
+            form.setRowVisible(i, on)
+        for section, (_header, rows) in self._effect_groups.items():
+            if on and not everything and section not in self._open_groups:
+                for i in rows:
+                    form.setRowVisible(i, False)
+        # the styles' settings show only while each is on (`everything`: all of them, to measure)
+        for name in ("heat_section", "depth_section"):
+            section = getattr(self, name, None)
+            if section is not None:
+                section._show(everything)
+        ascii_section = getattr(self, "ascii_section", None)
+        if ascii_section is not None:
+            ascii_section.show(everything)
+        self._refresh_advanced()
+
+    def _refresh_advanced(self) -> None:
+        """The "Advanced settings in use" line and the headers of closed sections that hold a change."""
+        adj = self.effects()
+        hidden = not self.advanced_check.isChecked()
+        self._effects_form.setRowVisible(self._advanced_note_row, hidden and advanced_in_use(adj))
+        for section, (header, _rows) in self._effect_groups.items():
+            is_open = section in self._open_groups
+            keys = [sl.key for sl in SLIDERS if sl.section == section]
+            used = not is_open and any(getattr(adj, k) for k in keys)
+            header.setText(f"{section}{' •' if used else ''}  {'−' if is_open else '+'}")
+            header.setToolTip("Hide" if is_open else "Show")
+
+    @contextmanager
+    def all_effect_rows_shown(self) -> Iterator[None]:
+        """Every Effects row shown for the duration, so the panel can be measured as wide as Advanced
+        needs (turning it on later then clips nothing); the labels keep that width afterwards."""
+        self._show_effect_rows(everything=True)
+        form = self._effects_form
+        labels = [form.itemAt(i, QFormLayout.ItemRole.LabelRole) for i in range(form.rowCount())]
+        labels = [item.widget() for item in labels if item is not None and item.widget() is not None]
+        for label in labels:
+            label.setMinimumWidth(0)
+        width = max(label.sizeHint().width() for label in labels)
+        for label in labels:
+            label.setMinimumWidth(width)  # the label column doesn't move when Advanced opens
+        try:
+            yield
+        finally:
+            self._show_effect_rows()
+
+    def _build_lens_mode(self) -> Segmented:
+        self.lens_mode = Segmented()
+        for label, mode in LENS_MODES:
+            self.lens_mode.addItem(label, mode)
+        self.lens_mode.setToolTip("Fill: zoomed so no black shows. Circle: a round picture, black outside.")
+        self.lens_mode.currentIndexChanged.connect(lambda _i: self.effects_changed.emit(self.effects()))
+        return self.lens_mode
 
     def _build_preset_row(self) -> QWidget:
         """Preset: [list], and under it Save as / Save / more (one row was wider than the panel)."""
@@ -533,7 +717,7 @@ class ControlPanel(QWidget):
         for picker in self.pickers.values():
             for key, value in picker.values.items():
                 adj = adj.with_value(key, value)
-        return adj
+        return adj.with_value(LENS_MODE_KEY, float(self.lens_mode.currentData() or 0))
 
     def set_effects(self, adj: Adjustments) -> None:
         """Show `adj` on the sliders without emitting effects_changed."""
@@ -541,6 +725,10 @@ class ControlPanel(QWidget):
             self._configure_effect(row, SLIDERS_BY_KEY[key], getattr(adj, key))
         for picker in self.pickers.values():
             picker.load(adj)
+        self.lens_mode.blockSignals(True)
+        self.lens_mode.setCurrentIndex(max(0, self.lens_mode.findData(int(getattr(adj, LENS_MODE_KEY)))))
+        self.lens_mode.blockSignals(False)
+        self._refresh_advanced()
 
     def _reset_effects(self) -> None:
         self.set_effects(Adjustments())
@@ -618,10 +806,23 @@ class ControlPanel(QWidget):
         self._apply_camera(self._selected_camera())
 
     def set_phone_audio(self, on: bool) -> None:
-        """The phone's STATUS says whether it sends mic audio at all (its card 02 Microphone switch,
-        or no mic permission). Off: the "Phone microphone" checkbox is disabled, with the reason."""
-        self.mic_check.setEnabled(on and self._hello is not None)
-        self.mic_check.setToolTip("" if on else "The phone is not sending its microphone (switched off there, or no mic permission)")
+        """The phone's STATUS says whether it sends mic audio at all (its card 02 Microphone switch, or no
+        mic permission). The checkbox stays usable: ticking it asks the phone to switch its mic on."""
+        waiting = self.mic_check.isChecked() and not on
+        self.mic_check.setToolTip(
+            "Waiting for the phone: allow the microphone there" if waiting
+            else "" if on else "The phone's microphone is off: tick this to switch it on")
+
+    def _on_mic_toggled(self, on: bool) -> None:
+        if on and not self.cable_check():
+            self.mic_check.blockSignals(True)
+            self.mic_check.setChecked(False)
+            self.mic_check.blockSignals(False)
+            self.cable_missing.emit()
+            return
+        if not self._loading:
+            self.phone_mic_changed.emit(on)
+        self._send({"cmd": "mic", "on": on})
 
     def set_config(self, cfg: dict) -> None:
         """Mirror a CONFIG (what the phone is really streaming) in the stream widgets, without
@@ -716,8 +917,7 @@ class ControlPanel(QWidget):
 
             fmin = float(cam.get("focus_min_diopters") or 0)
             if fmin > 0:
-                self.focus.configure(0, FOCUS_STEPS, 0, lambda i: round(fmin * i / FOCUS_STEPS, 3),
-                                     lambda d: "infinity" if d == 0 else f"{100 / d:.0f} cm")
+                self.focus.configure(0, FOCUS_STEPS, 0, lambda i: round(fmin * i / FOCUS_STEPS, 3), focus_label)
             self._gate_auto(self.focus_auto, self.focus, fmin > 0)
 
             self.stab_check.setChecked(False)
@@ -767,7 +967,6 @@ class ControlPanel(QWidget):
         self.fps_combo.setCurrentIndex(self.fps_combo.findData(DEFAULT_STREAM["fps"]))
         self.bitrate_spin.setValue(DEFAULT_STREAM["mbps"])
         self.codec_combo.setCurrentIndex(self.codec_combo.findData(DEFAULT_STREAM["codec"]))
-        self.mic_check.setChecked(True)
 
     # -- user changes -> commands -------------------------------------------
 
@@ -821,7 +1020,23 @@ class ControlPanel(QWidget):
     def _send_shutter(self) -> None:
         self._send({"cmd": "shutter", "ns": None if self.shutter_auto.isChecked() else self.shutter.value()})
 
+    def show_phone_focus(self, diopters: float | None) -> None:
+        """The phone's STATUS `focus_diopters` (None = autofocus): mirror it without sending anything back,
+        unless the user is changing the focus here (or did in the last 2 s, which the phone has yet to echo)."""
+        fmin = float(self._cam.get("focus_min_diopters") or 0)
+        if fmin <= 0 or self.focus.busy() or time.monotonic() < self._focus_local_until:
+            return
+        self._loading = True
+        try:
+            self.focus_auto.setChecked(diopters is None)
+            if diopters is not None:
+                self.focus.set_silently(max(0, min(FOCUS_STEPS, round(float(diopters) / fmin * FOCUS_STEPS))))
+        finally:
+            self._loading = False
+
     def _send_focus(self) -> None:
+        if not self._loading:
+            self._focus_local_until = time.monotonic() + 2.0
         self._send({"cmd": "focus_distance",
                     "diopters": None if self.focus_auto.isChecked() else self.focus.value()})
 
@@ -902,4 +1117,173 @@ class BandPicker:
     def load(self, adj: Adjustments) -> None:
         for key in self.values:
             self.values[key] = getattr(adj, key)
+        self._show()
+
+
+class HeatSection:
+    """The Heat section of the Effects card (heat.py): an on/off switch, then (only while on) the
+    palette list and the Centre, Width and Blend sliders. Duck-types BandPicker (`values`, `load`)
+    for the switch and the palette; the sliders are ordinary effect sliders."""
+
+    def __init__(self, panel: "ControlPanel", form: QFormLayout):
+        self._panel = panel
+        self._form = form
+        self.values = {"heat": 0.0, "heat_palette": 0.0}
+        self.check = QCheckBox("Thermal camera look")
+        self.check.setToolTip(heat.HINT)
+        self.check.toggled.connect(self._on_toggled)
+        form.addRow(self.check)
+        self.hint = set_props(QLabel(heat.HINT), role="hint")
+        self.hint.setWordWrap(True)
+        form.addRow(self.hint)
+        self.palette = QComboBox()
+        self.palette.setIconSize(QSize(32, 12))
+        for i, name in enumerate(heat.NAMES):
+            self.palette.addItem(_palette_icon(i), name, i)
+        self.palette.currentIndexChanged.connect(self._on_palette)
+        form.addRow("Palette", self.palette)
+        self.rows: dict[str, SliderRow] = {}
+        for key in ("heat_centre", "heat_width", "heat_blend"):
+            sl = SLIDERS_BY_KEY[key]
+            row = panel._effect_row()
+            row.slider.setProperty("effect", key)
+            panel.effect_sliders[key] = row
+            self.rows[key] = row
+            form.addRow(sl.label, row)
+        self._show()
+
+    def settings_visible(self) -> bool:
+        return self._form.isRowVisible(self.palette)
+
+    def _show(self, everything: bool = False) -> None:
+        on = everything or bool(self.values["heat"])
+        for w in (self.palette, *self.rows.values()):
+            self._form.setRowVisible(w, on)
+
+    def _on_toggled(self, on: bool) -> None:
+        self.values["heat"] = 1.0 if on else 0.0
+        self._show()
+        self._panel.effects_changed.emit(self._panel.effects())
+
+    def _on_palette(self, index: int) -> None:
+        self.values["heat_palette"] = float(max(0, index))
+        self._panel.effects_changed.emit(self._panel.effects())
+
+    def load(self, adj: Adjustments) -> None:
+        self.values = {"heat": 1.0 if adj.heat else 0.0, "heat_palette": float(adj.heat_palette)}
+        for w in (self.check, self.palette):
+            w.blockSignals(True)
+        self.check.setChecked(bool(adj.heat))
+        self.palette.setCurrentIndex(int(adj.heat_palette))
+        for w in (self.check, self.palette):
+            w.blockSignals(False)
+        self._show()
+
+
+def _palette_icon(index: int, w: int = 32, h: int = 12) -> QIcon:
+    """A strip of the palette, dark to bright."""
+    pix = QPixmap(w, h)
+    table = heat.palette_table(index, w)
+    p = QPainter(pix)
+    for x, (r, g, b) in enumerate(table):
+        p.setPen(QColor.fromRgbF(float(r), float(g), float(b)))
+        p.drawLine(x, 0, x, h - 1)
+    p.end()
+    return QIcon(pix)
+
+
+class DepthSection:
+    """The Depth section of the Effects card (depth.py): an on/off switch and a status line, then (only
+    while on) Depth view / Depth fog and that mode's settings. Duck-types BandPicker (`values`, `load`)
+    for the switch and the lists; the sliders are ordinary effect sliders."""
+
+    LIST_KEYS = ("depth", "depth_mode", "depth_palette", "depth_fog_colour")
+    VIEW_KEYS = ("depth_blend",)
+    FOG_KEYS = ("depth_fog", "depth_distance")
+
+    def __init__(self, panel: "ControlPanel", form: QFormLayout):
+        self._panel = panel
+        self._form = form
+        self.values = {k: 0.0 for k in self.LIST_KEYS}
+        self.check = QCheckBox("Depth effect (AI)")
+        self.check.setToolTip(depth.HINT)
+        self.check.toggled.connect(self._on_toggled)
+        form.addRow(self.check)
+        self.hint = set_props(QLabel(depth.HINT), role="hint")
+        self.hint.setWordWrap(True)
+        form.addRow(self.hint)
+        self.status = set_props(QLabel(""), role="hint")  # the model: downloading, starting, GPU / CPU
+        self.status.setWordWrap(True)
+        form.addRow(self.status)
+        self.mode = Segmented()
+        for label, mode in depth.MODES:
+            self.mode.addItem(label, mode)
+        self.mode.setToolTip("Depth view: near is warm, far is cool. Depth fog: far parts fade into a colour.")
+        self.mode.currentIndexChanged.connect(lambda i: self._on_list("depth_mode", i))
+        form.addRow(self.mode)
+        self.palette = QComboBox()
+        self.palette.setIconSize(QSize(32, 12))
+        for i, (name, heat_index) in enumerate(depth.PALETTES):
+            self.palette.addItem(_palette_icon(heat_index), name, i)
+        self.palette.currentIndexChanged.connect(lambda i: self._on_list("depth_palette", i))
+        form.addRow("Palette", self.palette)
+        self.fog_colour = QComboBox()
+        self.fog_colour.setIconSize(QSize(16, 12))
+        for i, (name, rgb) in enumerate(depth.FOG_COLOURS):
+            self.fog_colour.addItem(name, i)
+            if rgb is not None:
+                pix = QPixmap(16, 12)
+                pix.fill(QColor.fromRgbF(*rgb))
+                self.fog_colour.setItemIcon(i, QIcon(pix))
+        self.fog_colour.currentIndexChanged.connect(lambda i: self._on_list("depth_fog_colour", i))
+        self.rows: dict[str, SliderRow] = {}
+        for key in self.VIEW_KEYS + self.FOG_KEYS:
+            sl = SLIDERS_BY_KEY[key]
+            row = panel._effect_row()
+            row.slider.setProperty("effect", key)
+            panel.effect_sliders[key] = row
+            self.rows[key] = row
+            form.addRow(sl.label, row)
+        form.addRow("Fog colour", self.fog_colour)
+        self._show()
+
+    def settings_visible(self) -> bool:
+        return self._form.isRowVisible(self.mode)
+
+    def set_status(self, text: str) -> None:
+        self.status.setText(text)
+        self._show()
+
+    def _show(self, everything: bool = False) -> None:
+        on = everything or bool(self.values["depth"])
+        fog = int(self.values["depth_mode"]) == depth.FOG
+        self._form.setRowVisible(self.status, everything or bool(self.status.text()))
+        self._form.setRowVisible(self.mode, on)
+        for w, visible in ((self.palette, not fog), (self.fog_colour, fog)):
+            self._form.setRowVisible(w, on and (everything or visible))
+        for key, row in self.rows.items():
+            self._form.setRowVisible(row, on and (everything or (key in self.FOG_KEYS) == fog))
+
+    def _on_toggled(self, on: bool) -> None:
+        self.values["depth"] = 1.0 if on else 0.0
+        self._show()
+        self._panel.effects_changed.emit(self._panel.effects())
+
+    def _on_list(self, key: str, index: int) -> None:
+        self.values[key] = float(max(0, index))
+        self._show()
+        self._panel.effects_changed.emit(self._panel.effects())
+
+    def load(self, adj: Adjustments) -> None:
+        self.values = {k: float(getattr(adj, k)) for k in self.LIST_KEYS}
+        self.values["depth"] = 1.0 if adj.depth else 0.0
+        widgets = (self.check, self.mode, self.palette, self.fog_colour)
+        for w in widgets:
+            w.blockSignals(True)
+        self.check.setChecked(bool(adj.depth))
+        self.mode.setCurrentIndex(max(0, self.mode.findData(int(adj.depth_mode))))
+        self.palette.setCurrentIndex(int(adj.depth_palette))
+        self.fog_colour.setCurrentIndex(int(adj.depth_fog_colour))
+        for w in widgets:
+            w.blockSignals(False)
         self._show()

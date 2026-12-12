@@ -119,7 +119,7 @@ def test_accent_art_follows_the_accent(qapp, tmp_path):
         solid = [img.pixelColor(x, y) for x in range(32) for y in range(32) if img.pixelColor(x, y).alpha() >= 250]
         assert solid and all(abs(c.red() - 61) + abs(c.green() - 123) + abs(c.blue() - 255) < 12 for c in solid), name
     # the bunny logo is black and white: the accent recolour leaves it as it is
-    path = theme.ASSETS_DIR / "eyex1-icon.png"
+    path = theme.ASSETS_DIR / "pixe11-icon.png"
     assert theme.accent_logo(path) == QImage(str(path)).convertToFormat(QImage.Format.Format_RGBA8888)
     # red art (as in the old X1X logo) still follows the accent; white stays white
     red_art = QImage(4, 1, QImage.Format.Format_RGBA8888)

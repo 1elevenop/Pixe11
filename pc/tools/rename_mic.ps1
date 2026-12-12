@@ -109,7 +109,7 @@ namespace Pixe11Mic {
 '@
 
 function Invoke-Elevated {
-    $Log = Join-Path $env:TEMP "eyex1-rename-mic-$PID.log"
+    $Log = Join-Path $env:TEMP "pixe11-rename-mic-$PID.log"
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Name', "`"$Name`"",
                  '-Log', "`"$Log`"")
     if ($Restore) { $argList += '-Restore' }

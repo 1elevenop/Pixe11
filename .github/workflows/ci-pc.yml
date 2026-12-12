@@ -1,0 +1,61 @@
+name: PC tests
+
+# Runs only when files it tests change (and on master pushes, and by hand).
+on:
+  pull_request:
+    paths:
+      - "pc/**"
+      - "protocol/**"
+      - "VERSION"
+      - ".github/workflows/ci-pc.yml"
+  push:
+    branches: [master]
+    paths:
+      - "pc/**"
+      - "protocol/**"
+      - "VERSION"
+      - ".github/workflows/ci-pc.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-pc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pc:
+    # Two jobs side by side: the window tests (test_ui.py, about half the time) and everything else
+    name: PC tests (Windows, ${{ matrix.part }})
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: window
+            tests: tests/test_ui.py
+          - part: rest
+            tests: tests --ignore=tests/test_ui.py
+    defaults:
+      run:
+        working-directory: pc
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pc/uv.lock
+      - name: Install Python and dependencies
+        run: uv sync --locked
+      - name: Run tests
+        # python -m pytest: uv's pytest.exe launcher fails to start in a folder with a space in its path.
+        # The exit code is printed because a crash at interpreter exit once failed runs whose tests all
+        # passed (0xC0000409: Qt widgets outliving the QApplication; tests/conftest.py tears Qt down now)
+        run: |
+          uv run python -m pytest -q ${{ matrix.tests }}
+          Write-Output "pytest exit code: $LASTEXITCODE"
+          exit $LASTEXITCODE

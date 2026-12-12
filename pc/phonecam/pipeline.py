@@ -7,7 +7,8 @@ Threads:
 - the PhoneClient reader thread calls the ClientListener methods below. It only enqueues
   video packets / CONFIG markers into a bounded queue and pushes audio straight to AudioOut.
 - one decode thread: decode -> nv12_transform -> vcam.send -> preview, and emits stats
-  once per second.
+  once per second. When packets pile up (a Wi-Fi burst) it decodes them all but outputs only
+  the newest (LATE_PACKETS), instead of dropping the queue and waiting for a keyframe.
 - for a local source, one source thread instead of the client and decode threads.
 
 The `on_*` callbacks are plain attributes, called from those worker threads; a UI must
@@ -26,7 +27,7 @@ import numpy as np
 
 from .audio import MIC_FALLBACK, AudioOut
 from .decoder import Decoder
-from . import gpu
+from . import depth, gpu, lens
 from .lut import NV12Tables
 from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
@@ -36,7 +37,12 @@ from .vcam import VirtualCamOutput, VirtualCamOutputs, VirtualCamUnavailable, de
 
 log = logging.getLogger("phonecam.pipeline")
 
-QUEUE_MAX = 4  # video packets (CONFIG markers are not counted and never dropped)
+# Video packets waiting for the decode thread (CONFIG markers are not counted and never dropped).
+# Wi-Fi delivers frames in bursts, so a short backlog is normal: the decode thread catches up by decoding
+# every packet but outputting only the newest frames (LATE_PACKETS). Only a backlog this long, where even
+# decoding can't keep up, is flushed, which freezes the picture until the next keyframe.
+QUEUE_MAX = 30
+LATE_PACKETS = 2  # this many packets still waiting: decode this one but skip its output (camera, preview)
 PREVIEW_FPS = 30
 PREVIEW_MAX_W = 960
 STATS_PERIOD = 1.0
@@ -146,6 +152,7 @@ class Pipeline:
     # ZOOM_TAU). Tests set both to 0 (tests/conftest.py) unless they test the easing.
     FADE_S = 0.25
     ZOOM_TAU = 0.08
+    LENS_ASYNC = True  # build a new lens map off the video thread (the old one stays until it is ready)
 
     def __init__(
         self,
@@ -167,6 +174,11 @@ class Pipeline:
         self._aspect: float | None = None  # the output's picture shape (set_aspect); None = full frame
         self.output_size: tuple[int, int] | None = None  # (w, h) of the last output frame
         self._max_h: int | None = None  # output quality cap (set_output_max)
+        self._lens_target = (0.0, lens.FILL)  # Effects card Lens strength and mode (set_lens)
+        self._lens_shown: lens.LensMap | None = None  # the map the last frame used (unlens maps clicks by it)
+        self._lens_building: tuple | None = None  # the key a background build is making
+        self._depth: tuple = (None, None)  # (depth.DepthEstimator, depth.DepthTables) while Depth is on (set_depth)
+        self._depth_shown = ""  # where the model ran ("GPU"/"CPU") for the last frame's map; "" = no map applied
 
         self.on_preview: Callable[[np.ndarray], None] = _noop
         self.on_stats: Callable[[dict], None] = _noop
@@ -185,7 +197,11 @@ class Pipeline:
         self._colour: NV12Tables | None = None  # LUT + look colour + effects colour, one table (colour.py)
         self._vcam_enabled = True  # the user's "Start/Stop virtual camera"
         self._look = None  # looks.LookProcessor applied after the LUT (None = off)
+        self._ascii = None  # ascii_fx.AsciiRenderer after the look, before the bars (None = off)
+        self._overlays = None  # overlay.OverlayStack: after every effect, before the bars
         self._source = None  # the running local source (sources.py), if any
+        self._recorder = None  # capture.Recorder: output frames (and the phone's mic) while it records
+        self._photo = None  # a callback(nv12, w, h) waiting for the next output frame (take_photo)
 
         # queue shared by the reader thread (producer) and the decode thread (consumer)
         self._cond = threading.Condition()
@@ -215,6 +231,7 @@ class Pipeline:
             self._rx_bytes = 0
         self._status = {}
         self._phone_rotation = 0
+        self._depth_reset()
         self._stop.clear()
         self._thread = threading.Thread(target=self._decode_loop, name="phonecam-decode", daemon=True)
         self._thread.start()
@@ -251,10 +268,21 @@ class Pipeline:
         self._status = {}
         self._phone_rotation = 0
         self._source = source
+        self._depth_reset()
         self._stop.clear()
         self._thread = threading.Thread(target=self._source_loop, args=(source,), name="phonecam-source",
                                         daemon=True)
         self._thread.start()
+
+    def set_overlays(self, stack) -> None:
+        """The overlay.OverlayStack blended on every output frame (None = none). Its layers change under its
+        own lock, so the GUI thread edits them while frames flow."""
+        self._overlays = stack
+
+    def set_ascii(self, renderer) -> None:
+        """The ASCII effect (ascii_fx.AsciiRenderer) after the colour table and the look's effects, before the
+        aspect bars; None = off. GPU when there is one, else the CPU."""
+        self._ascii = renderer
 
     def set_look(self, processor) -> None:
         """A look's optical effects (looks.LookProcessor, colour=False) after the colour table; None = off.
@@ -268,6 +296,28 @@ class Pipeline:
         """Fade from (old_colour, old_look), the settings until now, to the ones being set. A change during
         a fade starts again from the previous target (a small jump instead of blending three states)."""
         self._fade = (old_colour, old_look, time.monotonic()) if self.FADE_S > 0 else None
+
+    def set_recorder(self, recorder) -> None:
+        """Hand every output frame (what the camera gets) and the phone's mic to `recorder`
+        (capture.Recorder, add_frame / add_audio) until set back to None."""
+        self._recorder = recorder
+
+    def take_photo(self, callback: Callable[[np.ndarray, int, int], None]) -> None:
+        """Call `callback(nv12 copy, w, h)` with the next output frame, on the worker thread."""
+        self._photo = callback
+
+    def _capture(self, out: tuple[np.ndarray, int, int, bool]) -> None:
+        """After the camera got the frame: a waiting photo, and the recording."""
+        buf, w, h, _ = out
+        photo, self._photo = self._photo, None
+        if photo is not None:
+            try:
+                photo(np.array(buf[: h * 3 // 2, :w], copy=True), w, h)
+            except Exception:
+                log.exception("photo callback failed")
+        rec = self._recorder
+        if rec is not None:
+            rec.add_frame(buf, w, h)
 
     def set_vcam_enabled(self, on: bool) -> None:
         """Off: nothing is sent to the virtual cameras and they are closed (apps lose the DirectShow camera;
@@ -336,6 +386,84 @@ class Pipeline:
         z, px, py = self._zoom
         return zoom_crop(Adjustments(fx_zoom=z, fx_pan_x=px, fx_pan_y=py), w, h) if z else None
 
+    def set_lens(self, strength: float, mode: int) -> None:
+        """Effects card Lens: Strength -100..100 (0 = off, negative = pincushion), mode lens.FILL / CIRCLE."""
+        self._lens_target = (float(strength), int(mode))
+
+    def _lens_for(self, w: int, h: int) -> lens.LensMap | None:
+        """The lens map for a w x h output (worker thread). A new one is built in the background; until it
+        is ready the previous map of this size (or none) is used, so the video never waits for it."""
+        strength, mode = self._lens_target
+        if not lens.is_on(strength) or w % 2 or h % 2 or w < 4 or h < 4:
+            self._lens_shown = None
+            return None
+        vw, vh = lens.visible_size(w, h, self._aspect)
+        m = lens.cached(strength, mode, w, h, vw, vh)
+        if m is None and not self.LENS_ASYNC:
+            m = lens.lens_map(strength, mode, w, h, vw, vh)
+        if m is None:
+            key = (strength, mode, w, h, vw, vh)
+            if self._lens_building != key:
+                self._lens_building = key
+                cpu = not gpu.available() or self._gpu_failed
+
+                def build() -> None:
+                    try:
+                        built = lens.lens_map(*key)
+                        if cpu:
+                            built.cpu_arrays()
+                    except Exception:
+                        log.exception("lens map failed")
+                    finally:
+                        if self._lens_building == key:
+                            self._lens_building = None
+
+                threading.Thread(target=build, name="phonecam-lens", daemon=True).start()
+            old = self._lens_shown
+            m = old if old is not None and (old.w, old.h) == (w, h) else None
+        self._lens_shown = m
+        return m
+
+    def unlens(self, x: float, y: float) -> tuple[float, float] | None:
+        """A point (0..1) of the last output frame before the lens; None outside the Circle mode's circle."""
+        m = self._lens_shown
+        if m is None:
+            return x, y
+        return lens.source_point(x, y, m.strength, m.mode, m.w, m.h, m.vw, m.vh)
+
+    def set_depth(self, estimator, tables) -> None:
+        """Depth (depth.py): the running depth.DepthEstimator and the effect's depth.DepthTables; either None =
+        off. Each frame is offered to the estimator and its latest map is applied; the video never waits."""
+        self._depth = (estimator, tables) if estimator is not None and tables is not None else (None, None)
+
+    def _depth_reset(self) -> None:
+        est = self._depth[0]
+        if est is not None:
+            est.reset()
+
+    def _depth_pass(self, buf: np.ndarray, w: int, h: int, changed: bool) -> tuple[np.ndarray, bool]:
+        """Offer the frame to the depth model, then apply its latest map (after every effect, before the bars)."""
+        est, tables = self._depth
+        if est is None or w % 2 or h % 2:
+            self._depth_shown = ""
+            return buf, changed
+        est.offer(buf, w, h)
+        m = est.latest()
+        if m is None:
+            self._depth_shown = ""
+            return buf, changed
+        out = None
+        try:
+            g = self._gpu()
+            if g is not None:
+                out = g.depth(buf[:h * 3 // 2, :w], w, h, m.data, tables)
+        except Exception as e:
+            self._gpu_failed_now(e)
+        if out is None:
+            out = depth.apply(buf, w, h, m.data, tables)
+        self._depth_shown = m.provider
+        return out, True
+
     def set_colour(self, tables: NV12Tables | None) -> None:
         """The output's colour table (colour.ColourBaker: LUT + look colour + effects colour);
         None = no colour pass at all. A new table fades in (FADE_S)."""
@@ -383,6 +511,9 @@ class Pipeline:
     def on_audio(self, pkt: AudioPacket) -> None:
         if self._audio_ok:
             self._audio.push(pkt.pcm)
+        rec = self._recorder
+        if rec is not None:
+            rec.add_audio(pkt.pcm)
 
     def on_status(self, msg: dict) -> None:
         video_off = msg.get("video") is False
@@ -418,7 +549,7 @@ class Pipeline:
         decoder = self._decoder_factory()
         decoder_key: tuple | None = None  # (codec, width, height) the decoder is open for
         fps = 30
-        frames = 0
+        frames = skipped = 0  # frames output / decoded but not output (catching up) this stats window
         window_start = time.monotonic()
         next_preview = 0.0
         last_vcam_error = ""
@@ -433,9 +564,14 @@ class Pipeline:
                     elif kind == "video_off":
                         self._vcam.close()
                     else:
-                        for frame in decoder.decode(payload):
+                        decoded = decoder.decode(payload)
+                        if self._queued_packets >= LATE_PACKETS:  # behind: decode only, show a newer frame
+                            skipped += len(decoded)
+                            decoded = []
+                        for frame in decoded:
                             out = self._transformed(frame)
                             last_vcam_error = self._send_vcam(out, fps, last_vcam_error)
+                            self._capture(out)
                             frames += 1
                             now = time.monotonic()
                             if now >= next_preview:
@@ -448,8 +584,10 @@ class Pipeline:
             if elapsed >= STATS_PERIOD:
                 with self._cond:
                     rx, self._rx_bytes = self._rx_bytes, 0
+                if skipped:
+                    log.info("decoder catching up: skipped the output of %d frames", skipped)
                 self._emit_stats(frames / elapsed, rx * 8 / elapsed / 1e6, decoder.hw, last_vcam_error)
-                frames, window_start = 0, now
+                frames, skipped, window_start = 0, 0, now
 
     def _source_loop(self, source) -> None:
         try:
@@ -487,6 +625,7 @@ class Pipeline:
             try:
                 out = self._transformed(frame)
                 last_vcam_error = self._send_vcam(out, fps, last_vcam_error)
+                self._capture(out)
                 now = time.monotonic()
                 if now >= next_preview:
                     next_preview = max(next_preview + 1.0 / PREVIEW_FPS, now - 0.5 / PREVIEW_FPS)
@@ -536,6 +675,15 @@ class Pipeline:
         """(nv12 buffer, width, height, changed?) after mirror/flip/rotate, Zoom, the colour table and the
         look's optical effects, with a running colour/look fade blended in, then the aspect bars."""
         buf, w, h, changed = self._faded(frame)
+        buf, changed = self._depth_pass(buf, w, h, changed)
+        if self._ascii is not None:
+            buf, changed = self._ascii_frame(self._ascii, buf, w, h), True
+        overlays = self._overlays
+        if overlays is not None and overlays:  # after every effect, never mirrored; before the bars
+            if not changed:  # may still be the decoder's frame: draw on a copy
+                buf = buf.copy()
+            overlays.apply(buf, w, h)
+            changed = True
         bars = letterbox_bars(w, h, self._aspect)
         if bars is not None:
             if not changed:  # may still be the decoder's frame: draw on a copy
@@ -577,8 +725,10 @@ class Pipeline:
         tw, th = (h0, w0) if rotate % 180 else (w0, h0)
         crop = self.zoom_crop(tw, th)
         out = capped_size(tw, th, self._max_h)
-        if crop is None and out == (tw, th) and (mirror or flip or rotate or colour is not None or fx is not None):
-            done = self._gpu_chain(frame.to_ndarray(), w0, h0, mirror, flip, rotate, colour, fx)
+        lm = self._lens_for(*out)  # after mirror/rotate and Zoom, before the colour table (lens.py)
+        if crop is None and out == (tw, th) and (mirror or flip or rotate or colour is not None or fx is not None
+                                                 or lm is not None):
+            done = self._gpu_chain(frame.to_ndarray(), w0, h0, mirror, flip, rotate, colour, fx, lm)
             if done is not None:
                 buf, w, h = done
                 self.output_size = (w, h)
@@ -589,12 +739,14 @@ class Pipeline:
             buf, changed = nv12_zoom(buf, w, h, crop or (0, 0, w, h), out), True
             w, h = out
         self.output_size = (w, h)
-        if colour is not None or fx is not None:
-            done = self._gpu_chain(buf, w, h, False, False, 0, colour, fx)
+        if colour is not None or fx is not None or lm is not None:
+            done = self._gpu_chain(buf, w, h, False, False, 0, colour, fx, lm)
             if done is not None:
                 return done[0], w, h, True
         self._gpu_used = False  # the CPU from here (the look's effects may still go to the GPU)
         owned = False
+        if lm is not None:
+            buf, changed, owned = lm.apply(buf), True, True
         if colour is not None and not (w % 2 or h % 2):
             buf, changed, owned = colour.apply(buf, w, h), True, True  # a new buffer of our own
         if look is not None and not (w % 2 or h % 2):
@@ -617,7 +769,7 @@ class Pipeline:
         self._message(f"GPU effects stopped ({e}); using the CPU instead")
 
     def _gpu_chain(self, buf: np.ndarray, w: int, h: int, mirror: bool, flip: bool, rotate: int,
-                   colour, fx) -> tuple[np.ndarray, int, int] | None:
+                   colour, fx, lm=None) -> tuple[np.ndarray, int, int] | None:
         """Transform + colour + effects on the GPU; None (use the CPU) when it can't."""
         if w % 2 or h % 2:
             return None
@@ -626,7 +778,7 @@ class Pipeline:
             if g is None:
                 self._gpu_used = False
                 return None
-            done = g.process(buf, w, h, mirror, flip, rotate, tables=colour, proc=fx)
+            done = g.process(buf, w, h, mirror, flip, rotate, tables=colour, proc=fx, lens=lm)
             self._gpu_used = True
             return done
         except Exception as e:
@@ -646,6 +798,15 @@ class Pipeline:
                 self._gpu_failed_now(e)
         self._gpu_used = False
         return look.apply(buf, w, h, owned=owned)
+
+    def _ascii_frame(self, renderer, buf: np.ndarray, w: int, h: int) -> np.ndarray:
+        try:
+            g = self._gpu()
+            if g is not None:
+                return renderer.apply_gpu(g, buf, w, h)
+        except Exception as e:
+            self._gpu_failed_now(e)
+        return renderer.apply(buf, w, h)
 
     def _gpu_release(self) -> None:
         """Close this thread's GL context (end of a worker thread)."""
@@ -707,6 +868,8 @@ class Pipeline:
             "camera_active": bool(self._vcam_enabled and phone_video and self._vcam.device and fps > 0),
             "mic_active": bool(self._client is not None and self._audio_ok and status.get("audio") is not False),
         }
+        if self._depth_shown:
+            stats["depth"] = self._depth_shown  # where the depth model ran for the frames shown now
         if self._source is not None:
             stats["source"] = self._source.name
         if status:  # the phone's STATUS: what it sends (its card 02) and its battery
@@ -715,7 +878,7 @@ class Pipeline:
             stats["phone_audio"] = phone_audio
             if not phone_audio:
                 stats["audio"] = "off on the phone"
-        for key in ("battery", "charging", "temp_c"):
+        for key in ("battery", "charging", "temp_c", "focus_diopters"):
             if key in status:
                 stats[key] = status[key]
         self._call(self.on_stats, stats)

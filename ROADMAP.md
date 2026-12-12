@@ -19,8 +19,24 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 7. ✅ Re-measure decode on a real phone stream: d3d11va vs software (speed step 5; Redmi, 2026-12-04)
 8. ✅ 1080p60 with a look, live from a phone (S25 Ultra over Wi-Fi, 2026-12-04, §1080p60): no look 59.3 fps, Portra 400
    ~58.5 fps, Dreamy ~55 fps with dips to ~32. The Redmi tops out at 1080p30 (H.264 only): ~12.4 ms per frame there
-8b. ❌ Dreamy at 1080p60 doesn't hold 60 fps: decode takes 4–6 ms at 60 fps (2.8 at 30) and the chain 8 ms, ~16.6 ms
+8b. ✅ Dreamy at 1080p60 doesn't hold 60 fps: decode takes 4–6 ms at 60 fps (2.8 at 30) and the chain 8 ms, ~16.6 ms
    per frame with the camera conversion and preview; find what slows decode at 60 fps (GPU shared with the effects?)
+   - Bench (2026-12-11, synthetic 1080p60 H.264 16 Mbit/s, real `Decoder` d3d11va + GPU Dreamy chain + camera BGR, RTX
+     3080 Ti): decode alone is *slower the less often it runs*: 3.0 ms unpaced, 4.7 at 60 fps, 7.1 at 30 fps, so the
+     GPU clocks down between frames; the decoder itself is fine. Decode + Dreamy one after the other held 60.0 fps
+     (decode 4.5 / 6.0 p95, chain 9.2 / 13.4 ms); decode and chain on two threads also 60.0 fps. Not reproduced here
+   - Likely cause of the dips: the decode queue. It held 4 packets; the 5th flushed them all and froze the picture
+     until the next keyframe. Wi-Fi delivers frames in bursts, so this fired often: the 2026-12-11 log has 788 flushes,
+     783 of them in ~1 h of **720p30** over Wi-Fi, where the chain has lots of headroom
+   - ✅ Fix (`pipeline.py`): the queue holds up to 30 packets; when 2 or more are waiting the decode thread decodes the
+     packet but skips its output (camera and preview), so a burst costs a few skipped frames instead of a freeze. Only a
+     30-packet backlog still flushes. Logged once a second as "decoder catching up: skipped the output of N frames".
+     Test: `test_backlog_decodes_every_packet_but_outputs_only_the_newest`
+   - ✅ Live check (2026-12-11, S25 Ultra over Wi-Fi, H.264 20 Mbit/s 1080p60, real `Pipeline`, Dreamy on the GPU,
+     40 s each, back to back, full PC test suite running at the same time): old queue (4, flush) 58.7 fps mean,
+     min 42.6, 4 of 40 seconds under 54 fps, 6 flushes; new queue (30, catch-up) 59.2 mean, min 57.1, 0 seconds
+     under 54, 0 flushes, 16 frames skipped in 40 s. 720p30 8 Mbit/s: 30.0 fps and 0 flushes either way (the Wi-Fi
+     was calm; last night's 720p30 flushes did not come back in 40 s)
 9. ✅ Look at the phone's new usage timer (card 02), launcher and notification icons on a phone (Redmi, LineageOS 23.2 /
    Android 16, release build of master 02405ca, 2026-12-04: card 02 counted a live session ("Camera + mic 1:05"),
    Usage history listed the last 5 sessions; the bunny shows in the app drawer and as the notification's icon
@@ -28,6 +44,9 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
    neither in the status bar nor in the shade, so the monochrome `ic_notification` itself was not visible there)
 
 **C. Public release (2026-12-05)**
+0. ✅ **Release 0.4.0 (PC + phone), 2026-12-12.** `Pixe11-windows.zip` and `Pixe11-android.apk` (versionCode 400) on
+   GitHub Releases as v0.4.0, built from the merged PR #26 with `pc\tools\make_release.ps1`; notes in
+   `docs/release-notes/0.4.0.md` (PC users run `Install cameras.cmd` again)
 10. ✅ MIT `LICENSE`, `THIRD-PARTY-NOTICES.md` and GNU licence texts in `licenses/`, bundled into the packaged PC app
    with every dependency's dist-info. PyAV's FFmpeg links x264/x265 (GPL-2.0+), so the packaged PC folder ships under the GPL
 11. ✅ Prebuilt downloads on GitHub Releases: `Pixe11.exe` folder, both camera DLLs with an installer that needs no
@@ -35,23 +54,54 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
    `vcam\` DLLs, `tools\` install scripts, `Install cameras.cmd`) and `Pixe11-android.apk` (same signer as the
    phones). `pc\tools\make_release.ps1` builds both; README links `releases/latest/download/<name>`, so keep the names
 12. ✅ Say the stream is unencrypted on the LAN (only the pairing code and lockout protect it): `SECURITY.md` and README
-13. ❌ One version number for PC and phone (PC 0.1.0, phone 0.2.0)
-14. ❌ CI running the PC and Android unit tests on every PR
-15. ❌ Decide whether `docs/superpowers/` and `CLAUDE.md` stay in the public repo; make the repo public
+13. ✅ One version number for PC and phone: the root `VERSION` file (0.3.0) is the only source; `phonecam/version.py`
+   and the Android build read it (checked 2026-12-11: the S25 Ultra runs versionName 0.3.0)
+14. ✅ CI running the PC and Android unit tests on every PR (2026-12-12): `.github/workflows/ci-pc.yml` (pc/**,
+   protocol/**: the window tests and the rest as two parallel Windows jobs) and `ci-android.yml` (android/**,
+   protocol/**: `testDebugUnitTest` on ubuntu, JDK 21); each runs only when its files change. Green on PR #26:
+   window tests 56 s, the rest 3 min 43 s, Android 1 min 19 s. Fixed on the way: the window job never finished
+   (90-min timeout) because tests kept ~70 closed MainWindows and every theme change re-polished them all;
+   `test_ui.py` deletes each test's windows now (47 s locally, was 50+ min). Runs whose tests all passed crashed at
+   exit (0xC0000409/0xC0000005 from Qt teardown): `tests/conftest.py` ends the process with pytest's exit code
+   through `TerminateProcess`. GitHub rulesets on the repo: `master` (no deletion or force-push, changes only
+   through a PR; CI not required, since path-filtered checks would leave docs-only PRs waiting) and
+   `release tags` (`v*` can't be deleted or moved)
+15. ❌ Decide whether `docs/superpowers/` and `CLAUDE.md` stay in the public repo; make the repo public. The repo is
+   already public (checked 2026-12-11) with both in it, so only the keep/remove decision is left (removing them now
+   doesn't take them out of the history)
 16. ✅ Renamed EyeX1 -> **Pixe11** (2026-12-05) in everything a user sees: window, camera names (DirectShow and Windows
    camera), mic rename script, `Pixe11.exe`, shortcuts, phone app label, docs. `%LOCALAPPDATA%\EyeX1` moves to
    `Pixe11` on first start. Kept on purpose: `C:\Program Files\EyeX1`, the DLL names, the shared-memory names and
    CLSIDs, `pc/native/eyex1-*`, asset file names, `eyex1_preset` in preset files, `EYEX1_*` variables
 17. ✅ Public repo files: README with screenshots (`pc/tools/screenshots.py`), `CONTRIBUTING.md`, `SECURITY.md`,
    issue and PR templates, wider `.gitignore`; history scanned for keys, passwords and personal paths (none found)
-18. ❌ Rename the GitHub repo to `Pixe11` (Settings -> General), then reinstall the cameras and phone app (item 16)
+18. ✅ Rename the GitHub repo to `Pixe11` (Settings -> General), then reinstall the cameras and phone app (item 16).
+   Checked 2026-12-11: the repo and the `origin` URL are `1elevenop/Pixe11`, the DirectShow camera is named "Pixe11"
+   with its installed-apps entry, the phone runs 0.3.0
 19. ✅ README rewritten for the public repo (2026-12-06): hero shot of the PC app with a live look, the phone app in
    Midnight and Light, feature table, quick start. Media kit in `docs/media-kit` (logo marks and lockups, app icons,
    colour and type sheets, screenshots, 1280×640 social preview, 120 KB, and a 2x copy as the README banner), built by `pc/tools/make_media_kit.py`
    from the logo and `theme.PALETTES`; `tools/screenshots.py` also renders `live.png` (the plush render `art/mascot/figure-plush.png`, lossless,
    as a Media source through Kodak Portra 400) at 2x, 3200×1800, with the preview uncapped. Phone shots taken over adb with a clean status bar and the pairing code masked
-20. ❌ Upload `docs/media-kit/social/social-preview.jpg` as the repo's social preview (Settings -> Social preview;
-   GitHub has no API for it)
+20. ✅ Upload `docs/media-kit/social/social-preview.jpg` as the repo's social preview (Settings -> Social preview;
+   GitHub has no API for it). Checked 2026-12-11: a custom 1280×640 preview is set; it is an earlier render of the same
+   design (`figure-plush.webp` in the screenshot), so re-upload the current file if it should match exactly
+
+**D. Next round (requested 2026-12-11)**
+21. ❌ Voice effects on PC with an NVIDIA GPU: NVIDIA Maxine Audio Effects SDK on the phone mic, between the
+   phone's audio and VB-Cable (§5)
+22. ❌ The same voice effects on PCs without an NVIDIA GPU (AMD, Intel, no GPU), with a CPU fallback (§5)
+23. ✅ Simpler Effects card for people who don't know photo editing: fewer sliders in front, the rest behind
+   "Advanced" (§6, 2026-12-11; screenshots and README table still to update)
+24. ✅ ASCII live effect with its own settings (§7 A, 2026-12-12)
+25. ✅ Photo and record buttons at the bottom centre of the preview, save folders in Settings (§7 B, 2026-12-11)
+26. ✅ Heat (thermal) and depth effects (§7 C, 2026-12-12; depth background blur later)
+27. ✅ Fisheye lens effect (§7 D, 2026-12-12)
+28. ✅ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A, 2026-12-12; focus peaking still open)
+29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
+   VB-CABLE how-to; saves battery (§8 B; built 2026-12-12 and checked on the Redmi; left: the battery measurement)
+30. ❌ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C; first version 2026-12-12:
+   card 07 with layers, anchors, size, margin, opacity; left: drag on the preview, rotation, chroma key, presets, GPU pass)
 
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
 phones, a real low-end phone for the 720p fallback, the native Zoom and Teams apps and the Windows 10 path,
@@ -421,3 +471,172 @@ most refined results.
     output size, camera and phone mic in use), with moving dashes only while video flows. The empty preview
     shows viewfinder corners and a mono `[ NO SIGNAL ]` block. Checked offscreen at 1600×900 and 1366×768,
     Midnight and Light, idle and streaming; tested (`test_theme.py`, `test_signal_path.py`, `test_ui.py`)
+
+### 5. Voice effects for the phone mic (requested 2026-12-11) ❌
+Clean up the phone's microphone on the PC before it reaches VB-Cable, so Zoom/Teams/Discord get a clean voice.
+The phone audio already arrives as 48 kHz mono 16-bit (`pc/phonecam/audio.py`), which is the rate Maxine's 48 kHz
+models take. The effects run on the PC, not the phone, so the phone's load does not change.
+
+**A. NVIDIA GPU: NVIDIA Maxine Audio Effects SDK**
+- ❌ Find out which effects ship in the current SDK and which GPUs it needs (RTX cards; this PC: RTX 3080 Ti).
+  Candidates: noise removal, room echo removal (dereverb), both together, and studio voice
+- ❌ Check the SDK's licence: can its runtime and models be bundled in `Pixe11-windows.zip`, or must the user
+  install them from NVIDIA? It may also be too big to bundle; decide the download size
+- ❌ Hook it in between the phone audio and VB-Cable (Python binding or a small native DLL like the camera DLLs);
+  measure the added delay and keep audio and video in sync
+- ❌ PC card 02 (next to "Phone microphone"): one "Voice" choice, Off / Noise removal / Noise + echo removal, and
+  one Strength slider. Greyed out with a short reason when there is no supported GPU or the SDK is missing
+- ❌ Test on this PC: fan noise, keyboard, a room with echo; CPU/GPU load while the video effects run
+
+**B. Same features without an NVIDIA GPU (AMD, Intel, no GPU)**
+- ❌ CPU fallback with the same "Voice" choice, so every user sees the same controls: candidates are RNNoise
+  (small, very light, noise only) and DeepFilterNet (better quality, heavier, also reduces some echo). Both are
+  open source; check their licences against the MIT/GPL setup in item 10
+- ❌ Pick automatically: Maxine on a supported NVIDIA GPU, else the CPU model; the status bar says which one runs
+- ❌ Measure CPU load and delay on a slower PC so the fallback does not make the video stutter
+- ❌ Same test clips as A; write down how close the CPU result comes to Maxine
+
+### 6. Simpler Effects card (requested 2026-12-11) ✅ (2026-12-11, except the last line)
+Card 06 has about 60 sliders today (6 light & tone, 4 colour, 24 colour mix, 14 colour grading, 12 spatial and
+frame). That is a lot for someone who just wants to look better on a call. Plan: a short **Simple** view by default,
+with everything else behind an **Advanced** switch. Nothing is deleted from the engine, so looks, presets and
+saved values keep working; a preset can still set hidden sliders.
+
+- ✅ Simple view (default), plain names, about 8 sliders (`effects.SIMPLE`; Look stays in its own card):
+  Look + Look strength · Brightness (Exposure) · Contrast · Warmth (Temperature) · Colour (Saturation) ·
+  Sharpen · Vignette · Zoom
+- ✅ Advanced view (switch in the card, remembered as `effects/advanced`): Highlights, Shadows, Whites, Blacks, Tint, Vibrance,
+  Colour mix, Colour grading, Clarity, Glow, Grain + Grain size, Pan X / Pan Y, and the rarer ones below
+- ➖ Candidates to remove from the UI (the user decides; nothing removed yet): Halation (close to Glow), Chromatic aberration and
+  Light leaks (rarely wanted on a call), Grain size (keep Auto). Colour mix and Colour grading could fold into
+  one "Colour (advanced)" section that starts collapsed
+- ✅ A one-line hint under each Simple slider ("Makes the picture warmer or cooler")
+- ✅ If a hidden slider is not at 0, show "Advanced settings in use" so the picture never changes for no
+  visible reason; Reset all still resets everything
+- ❌ Update the tests, the screenshots (`pc/tools/screenshots.py`) and the README feature table
+
+### 7. More features (requested 2026-12-11) ✅ (2026-12-12; depth background blur later)
+New effects go in the same chain as the others (`pipeline._transformed`), on the GPU first with a CPU fallback,
+and each must keep 1080p at 30 fps (aim 60). They are styles, so each one is a single switch or choice in the
+Simple view (§6), with its settings shown only while it is on. Done: the Simple view shows Heat, ASCII, Lens and
+Depth, each with its settings only while on; they do not count as "Advanced settings in use".
+
+**A. ASCII live effect** ✅ (2026-12-12)
+- ✅ Turns the picture into text characters, live: each cell of the frame becomes one character picked by brightness
+- ✅ Settings: cell size (character size), character set (Classic ` .:-=+*#%@`, Blocks `░▒▓█`, Binary `01`, Custom
+  text box), colour (original colours / one colour / green terminal / the accent), background (black / transparent
+  to the picture / custom colour), invert, contrast boost
+- ✅ GPU: one shader pass with a glyph atlas texture (Geist Mono, already bundled); CPU fallback renders it at
+  cell resolution, so it stays cheap. Goes after the colour table and before the aspect bars
+- ✅ Presets: "Matrix", "Typewriter", "Colour ASCII"; savable like the other presets
+- ✅ Tests: the same picture gives the same bytes on GPU and CPU (`test_gpu.py`, 18 cases incl. cells cut by the
+  edges). Measured per 1080p frame (`tools/bench_pipeline.py`): GPU 1.8–2.1 ms, CPU 4.9–7.1 ms (16 ms with the
+  dimmed picture behind)
+
+**B. Photo and record buttons (bottom centre of the preview)** ✅ (2026-12-11)
+- ✅ Two round buttons centred under the preview, like a phone camera app (`capture_bar.py`): **Photo** (Lucide
+  camera icon, a short white flash on the preview) and **Record** (red dot, turns into a red stop square with the
+  running time beside it). Click sound: ➖ not added
+- ✅ They save the camera output (after every effect, aspect bars included: the same picture apps get), not the
+  raw phone picture: `Pipeline.take_photo` / `set_recorder` take each frame right after the virtual camera
+- ✅ Photo: PNG at full output size (BT.709 limited range converted to full-range RGB). Record: MP4, H.264 + AAC
+  48 kHz mono from the phone mic (no audio track for a webcam or media source), at the output size; frames are
+  stamped when they arrive (ms time base), a size change mid-recording is scaled to the first size
+  (`capture.py`). Saved to `Pictures\Pixe11` / `Videos\Pixe11` (Windows' own folders, so a Pictures folder moved
+  to OneDrive is followed), changeable in Settings -> "Photos & videos · saved to" (Change... / Open, remembered
+  as `capture/photos_dir`, `capture/videos_dir`). The line under the buttons says what was saved, with "Open
+  folder" (Explorer with the file selected)
+- ✅ Recording never slows the live camera: frames are copied into a queue of 8 (0.7–0.8 ms per 1080p frame) and
+  one encoder thread does the work; when it falls behind, frames are left out of the file (counted, shown after
+  saving), never out of the camera. Encoder: the first that opens of NVENC, AMF, Quick Sync, x264 (veryfast;
+  ultrafast above 1080p30). Measured 1080p60 for 5 s on random noise, the worst case for an encoder, with the full
+  test suite running: NVENC 299/300 frames, x264 ultrafast 300/300 (veryfast kept only 136/300)
+- ✅ Greyed out when no video is flowing; a running recording can always be stopped, and Disconnect or quitting
+  finishes the file. F9 photo, F10 record. A recording that got no frames reports it and leaves no file
+- Tests: `test_capture.py` (PNG colours, H.264 + AAC file, scaling, encoder fallback, drops, empty recording),
+  `test_pipeline.py::test_photo_and_recorder_get_the_output_frames`, `test_ui.py` capture tests (fake phone ->
+  photo + video with audio -> disconnect while recording)
+
+**C. Heat and depth effects** ✅ (2026-12-12; background blur later)
+- ✅ Heat (thermal camera look, `heat.py`): brightness mapped to a heat palette (black → purple → red → yellow → white;
+  also Ironbow, Rainbow, White-hot, Black-hot). It is a colour function, so it bakes into the one colour table and
+  costs nothing extra per frame. Settings: palette, range, blend with the original. It is a look, not real
+  temperature: say so in the hint
+- ✅ Depth (`depth.py`): Depth Anything V2 Small fp16 (Apache-2.0, 50 MB, downloaded on first switch-on after a
+  question, sha256 checked). Measured on an RTX 3080 Ti: model 5.5 ms on the GPU (DirectML, 364×210, fixed input
+  size), 65 ms on the CPU (266×154); depth pass per 1080p frame 2 ms GPU, 21 ms CPU; video stays at 30 fps with
+  Depth fog either way (maps at 15/s GPU, 10/s CPU, smoothed). ONNX Runtime with DirectML, so it works on NVIDIA,
+  AMD and Intel GPUs; the CPU is the fallback
+- ✅ Depth uses: "Depth view" (depth shown as colours, near = warm, far = cool), "Depth fog" (far parts fade into
+  a colour) and, later, background blur ❌ (the "Background blur" idea from §3's dropped list)
+- ✅ Check the model's licence before bundling, and the download size it adds
+
+**D. Fisheye lens effect** ✅ (2026-12-12)
+- ✅ Barrel distortion like a fisheye / GoPro lens: Strength (negative = pincushion), Zoom-to-fill (no black
+  corners) or Circle (round frame with black outside)
+- ✅ GPU: one remap in the first shader pass (about 1.3 ms per 1080p frame) (texture lookups, near free); CPU fallback with a precomputed map,
+  rebuilt only when the slider changes. Works with Zoom & Pan and the aspect bars
+- ✅ Tap-to-focus must map through the distortion so the phone focuses where the user tapped
+
+### 8. More features, second list (requested 2026-12-11) ❌
+
+**A. Manual focus (AF) slider**
+Today the PC has it (card 04 -> Phone camera -> Focus: **Auto** switch + slider, `focus_distance{diopters|null}`),
+greyed out on fixed-focus lenses; the phone app has no focus control of its own.
+- ✅ Phone app: a Focus slider on the phone's camera screen (Auto / manual), the same `focus_distance` the PC sends;
+  both stay in sync through STATUS (`focus_diopters`), so moving one moves the other. Phone card 03 Focus
+  (Autofocus switch + slider, linear in diopters); the PC mirrors STATUS unless the user changed it there in the
+  last 2 s
+- ✅ Show the distance in words, not diopters: "10 cm ... 1 m ... ∞" (1 / diopters), with Auto as its own position
+- ✅ Smooth: send at most ~15 changes a second while dragging (66 ms on the phone, debounced on the PC); the lens
+  moves at Camera2's own pace (no extra easing)
+- ✅ Remember the focus per camera (lens) on the phone: each lens opens with its last setting, Auto or a distance
+  (`Focus.kt`, prefs `focus_<lens id>`), also for a new client
+- ❌ Optional: focus peaking on the PC preview (edges in focus tinted) while the slider moves, to see what is sharp
+- ✅ Checked on the Redmi (2026-12-12, release build): the phone's slider set 8 dpt / "13 cm" and STATUS said 8;
+  the PC's `focus_distance{2}` moved the phone's card to "50 cm"; a reconnect kept the lens's 8 dpt
+- ❌ Check on the S25 Ultra's hidden lenses (`"0:7"` style ids) and the Redmi; fixed-focus lenses keep it hidden
+
+**B. Microphone off by default (phone and PC)**
+The phone mic is on today: the phone records and sends audio as soon as it streams. Off by default saves battery
+and only asks for what the user wants.
+- ✅ Phone: card 02 "Send to PC" -> Microphone starts **off** on a new install (an existing install keeps its choice:
+  a new install is one never updated, `firstInstallTime == lastUpdateTime`; `Sending.kt`)
+- ✅ Phone: don't ask for RECORD_AUDIO at first start; ask when the user turns the Microphone on. Before the system
+  prompt, a short sheet: "To use this phone as a PC microphone, install VB-CABLE on the PC (vb-audio.com/Cable),
+  then pick "Pixe11 Microphone" in Zoom/Teams/Discord." Denied -> the switch goes back off with a hint; "Don't ask
+  again" -> a button to the app's settings page
+- ✅ PC: card 03 "Phone microphone" starts **off** (then remembered, `audio/phone_mic`); turning it on checks for VB-CABLE: missing -> a short how-to with
+  the download link and "Rename the mic" (`rename_mic.ps1`), and the switch stays off until it is found
+- ✅ PC -> phone: turning the PC switch on while the phone's mic is off asks the phone to turn it on (`mic{on}`);
+  the phone shows the permission flow if it has none yet; both sides show the same state (STATUS `audio`)
+- ✅ Checked on the Redmi (2026-12-12, release build over 0.3.0): an updated install keeps the mic on; switching it on
+  without the permission shows the VB-CABLE sheet, then Android's prompt; "While using the app" turns it on, a final
+  "Don't allow" shows "Microphone is blocked" -> Open settings (App info); the PC's `mic{on}` with the phone's mic off
+  turned it on (STATUS `audio` false -> on, ~100 audio packets/s), and without the permission showed the sheet and
+  kept `audio:false`. The new-install default (off) is covered by `SendingTest` only: checking it needs an uninstall
+- ❌ Measure the battery saving on the S25 Ultra and the Redmi: 30 min of 1080p30 with and without the mic
+- ✅ Protocol stays compatible: an older PC or phone that expects audio just gets none (STATUS `audio:false`,
+  already handled); `protocol.md` documents the default
+
+**C. Overlays on the camera (PC)**
+Pictures on top of the camera picture, for a logo, a frame, a name tag, an animated sticker or a looping video.
+- ✅ An "Overlays" card: add PNG / JPG / WebP / GIF / MP4 / WebM / MOV files; a list of layers (show/hide, reorder,
+  remove); the list is remembered (card 07, `overlay_panel.py`, `overlays/layers`; a file that can't be opened is
+  named under the list)
+- ✅ Each layer: position (9 anchors), size (% of the frame width), margin, opacity; PNG / WebP / GIF transparency kept;
+  GIFs and videos loop at their own speed
+- ❌ Still to do per layer: drag it on the preview, rotation, play once / speed, chroma key (green screen)
+- ✅ Where in the chain: after every effect (colour table, look, depth, ASCII), so a logo keeps its colours, and before
+  the aspect bars (`Pipeline._transformed`); ❌ an option per layer "under the effects"
+- ✅ CPU for now (`overlay.py`): each GIF / video plays on its own thread, which also converts each new frame to
+  NV12 + alpha at the layer's size, so the video thread only blends the layer's rectangle (integer maths, the layer's
+  half precomputed, an opaque layer copied, big layers in row stripes over threads). Measured at 1080p (with the full
+  test suite running alongside): a 20% PNG logo 0.5 ms; logo + GIF + a full-frame 1080p video at 50% opacity 7.8 ms
+  mean, spikes to ~18 ms (p95) while the player converts
+- ❌ GPU: each layer is a texture drawn in one extra pass (alpha blend in NV12); animated layers are decoded on
+  their own thread (reuse `sources.py`'s GIF/video reader) and only the current frame is uploaded. CPU fallback:
+  a pre-converted NV12 + alpha copy blended in place
+- ✅ Mirror: overlays are never mirrored (text stays readable) even when the picture is
+- ✅ Photos and recordings include the overlays (they take the output frame); ❌ saved with presets
+- ❌ Measure: 1080p60 with 3 layers (one 1080p video) must stay at 60 fps on the GPU

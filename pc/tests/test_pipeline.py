@@ -2,6 +2,7 @@ import os
 import threading
 import time
 
+import av
 import numpy as np
 import pytest
 
@@ -300,7 +301,8 @@ CFG_360 = {"codec": "h264", "width": 640, "height": 360, "fps": 30, "bitrate_kbp
 CFG_720 = {"codec": "h264", "width": 1280, "height": 720, "fps": 30, "bitrate_kbps": 4000}
 
 
-def test_full_queue_drops_until_keyframe_and_requests_one(stub_client, make_pipeline):
+def test_full_queue_drops_until_keyframe_and_requests_one(stub_client, make_pipeline, monkeypatch):
+    monkeypatch.setattr(pipeline_mod, "QUEUE_MAX", 4)
     dec = GatedDecoder(hold=(0, 9))
     p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio(),
                       decoder_factory=lambda: dec)
@@ -340,7 +342,8 @@ def test_full_queue_drops_until_keyframe_and_requests_one(stub_client, make_pipe
         dec.release_all()
 
 
-def test_overflow_on_keyframe_keeps_the_keyframe(stub_client, make_pipeline):
+def test_overflow_on_keyframe_keeps_the_keyframe(stub_client, make_pipeline, monkeypatch):
+    monkeypatch.setattr(pipeline_mod, "QUEUE_MAX", 4)
     dec = GatedDecoder(hold=(0,))
     p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio(),
                       decoder_factory=lambda: dec)
@@ -358,6 +361,38 @@ def test_overflow_on_keyframe_keeps_the_keyframe(stub_client, make_pipeline):
         dec.hold[0].set()
         assert wait_for(lambda: len(dec.events) >= 4, 2.0)
         assert [e[1] for e in dec.events if e[0] == "pkt"] == [0, 5, 6]
+    finally:
+        dec.release_all()
+
+
+class FrameDecoder(GatedDecoder):
+    """A GatedDecoder that returns one small black frame per packet."""
+
+    def decode(self, pkt):
+        super().decode(pkt)
+        return [av.VideoFrame.from_ndarray(np.full((72, 64), 16, np.uint8), format="nv12")]
+
+
+def test_backlog_decodes_every_packet_but_outputs_only_the_newest(stub_client, make_pipeline):
+    """A Wi-Fi burst is absorbed without a keyframe request: every packet is decoded (the decoder needs
+    them all), the stale ones are not sent to the camera."""
+    dec = FrameDecoder(hold=(0,))
+    opener = Opener()
+    p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio(), decoder_factory=lambda: dec)
+    try:
+        p.connect("h", 1, "1234")
+        client = stub_client[-1]
+        p.on_config(CFG_360)
+        p.on_video(pkt(0, key=True))
+        assert dec.entered[0].wait(2.0)
+        for i in range(1, 6):
+            p.on_video(pkt(i))  # a burst of 5 while packet 0 is still being decoded
+        dec.hold[0].set()
+        assert wait_for(lambda: len(dec.events) >= 7 and opener.frame_count() >= 2, 2.0)
+        time.sleep(0.2)
+        assert [e[1] for e in dec.events if e[0] == "pkt"] == [0, 1, 2, 3, 4, 5]  # all decoded
+        assert opener.frame_count() == 2  # 4 and 5 once caught up; 0-3 were stale when their decode ended
+        assert client.sent == []  # no keyframe request, no freeze
     finally:
         dec.release_all()
 
@@ -601,6 +636,42 @@ def test_aspect_bars_go_on_after_the_effects_and_taps_on_them_are_off_picture(tm
         p.disconnect()
 
 
+def test_ascii_runs_after_the_effects_and_the_bars_stay_black(tmp_path, monkeypatch):
+    """ASCII on a paper background (Typewriter-like) with a square aspect: the picture is text on paper,
+    the bars are exactly black (Y 16, UV 128), and switching it off brings the picture back."""
+    import os
+    from PySide6.QtWidgets import QApplication
+    from phonecam import ascii_fx
+    from phonecam.effects import Adjustments
+    from phonecam.sources import ImageSource
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    _app = QApplication.instance() or QApplication([])  # the glyph atlas is drawn with Qt
+    path = tmp_path / "grey.png"
+    write_png(path, np.full((480, 640, 3), 180, np.uint8))
+    adj = Adjustments(ascii=1, ascii_colour=ascii_fx.ONE, ascii_fg=ascii_fx.fg_value(0x1A1A1A),
+                      ascii_background=ascii_fx.CUSTOM_BG, ascii_bg=0xF4F1E8, ascii_invert=1)
+    renderer = ascii_fx.AsciiRenderer(ascii_fx.params(adj))
+    opener = Opener()
+    p = Pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
+    p.set_ascii(renderer)
+    p.set_aspect(1.0)
+    try:
+        p.start_source(ImageSource(str(path)))
+        assert wait_for(lambda: opener.frame_count() >= 2, 3.0)
+        out = opener.cams[0].frames[-1]
+        y, uv = out[:480], out[480:]
+        assert (y[:, :80] == 16).all() and (y[:, 560:] == 16).all()
+        assert (uv[:, :80] == 128).all() and (uv[:, 560:] == 128).all()
+        paper = ascii_fx.yuv_of(0xF4F1E8)[0]
+        assert (y[:, 80:560] <= paper).all() and (y[:, 80:560] == paper).mean() > 0.5  # mostly paper, some ink
+        assert (y[:, 80:560] < paper - 40).any()
+        p.set_ascii(None)
+        assert wait_for(lambda: (opener.cams[0].frames[-1][:480, 80:560] < 200).all(), 2.0)  # the grey again
+    finally:
+        p.disconnect()
+
+
 def test_video_file_streams_changing_frames_to_vcam(tmp_path):
     from phonecam.sources import ImageSource
     from tests.test_sources import write_clip
@@ -831,3 +902,52 @@ def test_vcam_reopens_when_phone_video_comes_back(fake_phone, make_pipeline):
     assert wait_for(lambda: opener.frame_count() >= 5, 3.0)
     p.on_status({"battery": 50, "video": False})  # the fake phone keeps streaming; its next STATUS has no key
     assert wait_for(lambda: len(opener.cams) == 2 and opener.cams[1].frames, 3.0), len(opener.cams)
+
+
+class FakeRecorder:
+    def __init__(self):
+        self.frames, self.audio = [], 0
+
+    def add_frame(self, buf, w, h):
+        self.frames.append((buf.shape, w, h))
+
+    def add_audio(self, pcm):
+        self.audio += len(pcm)
+
+
+def test_photo_and_recorder_get_the_output_frames(fake_phone, make_pipeline):
+    p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    rec, photos = FakeRecorder(), []
+    p.set_recorder(rec)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: len(rec.frames) >= 5 and rec.audio > 0, 3.0)
+    p.take_photo(lambda buf, w, h: photos.append((buf, w, h)))
+    assert wait_for(lambda: photos, 2.0)
+    buf, w, h = photos[0]
+    assert buf.shape == (h * 3 // 2, w) and (w, h) == p.output_size and buf.flags.owndata  # a copy of its own
+    time.sleep(0.2)
+    assert len(photos) == 1  # one frame per request
+    p.set_recorder(None)
+    n = len(rec.frames)
+    time.sleep(0.3)
+    assert len(rec.frames) == n
+
+
+def test_overlays_go_on_after_the_mirror_and_before_the_aspect_bars(tmp_path):
+    from phonecam.overlay import Layer, OverlayStack
+    from test_overlay import write_png
+
+    rgba = np.zeros((20, 40, 4), np.uint8)
+    rgba[...] = (255, 0, 0, 255)
+    stack = OverlayStack()
+    stack.set_layers([Layer(write_png(tmp_path / "red.png", rgba), anchor=0, size=25, margin=0)])
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    p.set_overlays(stack)
+    p.set_transform(True, False, 0)  # Mirror on: the overlay is not mirrored
+    img = np.zeros((360, 640, 3), np.uint8)
+    img[:, 320:] = 255  # right half white, so mirroring shows on the picture
+    buf, w, h, _changed = p._transformed(av.VideoFrame.from_ndarray(img, format="rgb24").reformat(format="nv12"))
+    assert (w, h) == (640, 360)
+    assert buf[20, 40] == 63  # red layer at the top left, where it was put
+    assert buf[200, 40] > 200 and buf[200, 600] < 30  # the picture itself is mirrored
+    stack.close()

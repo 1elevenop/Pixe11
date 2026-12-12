@@ -117,7 +117,7 @@ print(json.dumps(res))
 @pytest.fixture(scope="module")
 def gpu_results():
     env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
-    env.pop("EYEX1_NO_GPU", None)
+    env.pop("PIXE11_NO_GPU", None)
     try:
         run = subprocess.run([sys.executable, "-c", _SCRIPT], cwd=PC, env=env, capture_output=True,
                              text=True, timeout=180)
@@ -216,3 +216,275 @@ def test_pipeline_sends_the_chain_to_the_gpu(gpu_results):
         r = gpu_results[f"pipe:{name}"]
         assert r["size_same"] and r["gpu_used"] and not r["cpu_used_gpu"], (name, r)
         assert r["max"] <= 3 and r["mean"] < 0.5, (name, r)
+
+
+
+_LENS_SCRIPT = r'''
+import json, sys, threading
+import numpy as np
+from PySide6.QtGui import QGuiApplication
+app = QGuiApplication([])
+from phonecam import gpu, lens, looks
+from phonecam.effects import Adjustments, bake, film_processor
+from phonecam.lut import rgb_to_nv12
+from phonecam.transform import nv12_transform
+if not gpu.prepare():
+    print(json.dumps({"skip": "no OpenGL 3.3"})); sys.exit(0)
+W, H = 640, 360
+x = np.linspace(0, 1, W, dtype=np.float32); y = np.linspace(0, 1, H, dtype=np.float32)[:, None]
+rgb = np.stack([np.broadcast_to(x, (H, W)), np.broadcast_to(y, (H, W)),
+                np.broadcast_to(0.5 + 0.4 * np.sin(x * 20) * y, (H, W))], -1)
+frame = rgb_to_nv12(np.clip(rgb, 0, 1).astype(np.float32))
+tab = bake(Adjustments(exposure=.4, saturation=30, grade_shadows_sat=40))
+res = {}
+def work():
+    g = gpu.GpuEffects()
+    worst = 0
+    for s in (-100, 30, 100):
+        for mode in (lens.FILL, lens.CIRCLE):
+            for mirror, rot in ((False, 0), (True, 90)):
+                for t in (None, tab):
+                    buf, ow, oh = nv12_transform(frame, W, H, mirror, False, rot)
+                    lm = lens.lens_map(s, mode, ow, oh)
+                    cpu = lm.apply(buf)
+                    cpu = cpu if t is None else t.apply(cpu, ow, oh)
+                    out = g.process(frame, W, H, mirror, False, rot, tables=t, lens=lm)[0]
+                    worst = max(worst, int(np.abs(cpu.astype(int) - out.astype(int)).max()))
+    res["lens_exact_max"] = worst
+    mk = lambda: film_processor(looks.LOOKS_BY_KEY["cinestill800t"], 1.0, Adjustments(fx_sharpen=40), seed=5)
+    lm = lens.lens_map(70, lens.CIRCLE, W, H)
+    cpu = mk().apply(tab.apply(lm.apply(frame), W, H), W, H)
+    d = np.abs(cpu.astype(int) - g.process(frame, W, H, tables=tab, proc=mk(), lens=lm)[0].astype(int))
+    res["lens_sharpen"] = {"max": int(d.max()), "mean": float(d.mean())}  # the circle's hard edge, sharpened
+    worst, mean = 0, 0.0
+    for k in ("dreamy", "portra400", "cinestill800t"):
+        mk2 = lambda: film_processor(looks.LOOKS_BY_KEY[k], 1.0, Adjustments(), seed=5)
+        for mode in (lens.FILL, lens.CIRCLE):
+            lm2 = lens.lens_map(70, mode, W, H)
+            cpu = mk2().apply(tab.apply(lm2.apply(frame), W, H), W, H)
+            d = np.abs(cpu.astype(int) - g.process(frame, W, H, tables=tab, proc=mk2(), lens=lm2)[0].astype(int))
+            worst, mean = max(worst, int(d.max())), max(mean, float(d.mean()))
+    res["lens_look"] = {"max": worst, "mean": mean}
+    import av
+    sys.path.insert(0, "tests")
+    from test_pipeline import FakeAudio, Opener
+    from phonecam.pipeline import Pipeline
+    from phonecam.vcam import VirtualCamOutput
+    av_frame = av.VideoFrame.from_ndarray(frame, format="nv12")
+    def run(use_gpu, setup):
+        gpu.set_enabled(use_gpu)
+        pl = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+        pl.LENS_ASYNC = False
+        calls = []
+        if use_gpu:
+            real = pl._gpu_chain
+            pl._gpu_chain = lambda *a: (calls.append(a[-1]), real(*a))[1]
+        setup(pl)
+        out = pl._transformed(av_frame)
+        used = pl._gpu_used
+        pl._gpu_release()
+        return out, used, calls
+    cases = {
+        "lens_only": lambda pl: pl.set_lens(60, lens.FILL),
+        "zoom_lens_colour_bars": lambda pl: (pl.set_transform(True, False, 0), pl.set_zoom(40, 20, -10),
+                                            pl.set_colour(tab), pl.set_aspect(1.0), pl.set_lens(-50, lens.CIRCLE)),
+        "rotate_lens_look": lambda pl: (pl.set_transform(False, False, 90), pl.set_lens(80, lens.CIRCLE),
+                                        pl.set_look(film_processor(looks.LOOKS_BY_KEY["dreamy"], 1.0, Adjustments(), seed=5))),
+        "off": lambda pl: (pl.set_lens(0, lens.CIRCLE), pl.set_colour(tab)),
+    }
+    for name, setup in cases.items():
+        (gb, gw, gh, _), gused, calls = run(True, setup)
+        (cb, cw, ch, _), cused, _ = run(False, setup)
+        same = (gw, gh) == (cw, ch)
+        d = np.abs(gb.astype(int) - cb.astype(int)) if same else None
+        res[f"pipe:{name}"] = {"size_same": same, "gpu_used": gused, "cpu_used_gpu": cused,
+                               "lens_given": any(c is not None for c in calls),
+                               "max": int(d.max()) if same else 999, "mean": float(d.mean()) if same else 999.0}
+    gpu.set_enabled(True)
+    g.close()
+t = threading.Thread(target=work); t.start(); t.join()
+print(json.dumps(res))
+'''
+
+
+_ASCII_SCRIPT = r'''
+import json, sys, threading
+import numpy as np
+from PySide6.QtGui import QGuiApplication
+app = QGuiApplication([])
+from phonecam import ascii_fx, gpu
+from phonecam.effects import Adjustments
+from phonecam.lut import rgb_to_nv12
+if not gpu.prepare():
+    print(json.dumps({"skip": "no OpenGL 3.3"})); sys.exit(0)
+cases = {"original": dict(ascii=1), "green": dict(ascii=1, ascii_colour=2, ascii_size=-2, ascii_contrast=30),
+         "paper": dict(ascii=1, ascii_colour=1, ascii_fg=ascii_fx.fg_value(0x1A1A1A), ascii_background=2,
+                       ascii_bg=0xF4F1E8, ascii_invert=1),
+         "blocks_dimmed": dict(ascii=1, ascii_chars=1, ascii_background=1),
+         "original_dimmed": dict(ascii=1, ascii_background=1, ascii_size=6),
+         "custom_long": dict(ascii=1, ascii_chars=3, ascii_size=24)}
+res = {}
+def work():
+    g = gpu.GpuEffects()
+    for w, h in ((640, 360), (642, 362), (70, 38)):  # whole cells, and cells cut by the edges
+        x = np.linspace(0, 1, w, dtype=np.float32); y = np.linspace(0, 1, h, dtype=np.float32)[:, None]
+        rgb = np.stack([np.broadcast_to(x, (h, w)), np.broadcast_to(y, (h, w)),
+                        np.broadcast_to(0.5 + 0.4 * np.sin(x * 20) * y, (h, w))], -1)
+        frame = rgb_to_nv12(np.clip(rgb, 0, 1).astype(np.float32))
+        for name, kw in cases.items():
+            # one renderer (one atlas) for both paths: the same picture must give the same bytes
+            r = ascii_fx.AsciiRenderer(ascii_fx.params(Adjustments(**kw), "abcdefghijklmnopqrstuvwxyz012345"))
+            d = np.abs(r.apply(frame, w, h).astype(int) - r.apply_gpu(g, frame, w, h).astype(int))
+            res[f"{name}:{w}x{h}"] = int(d.max())
+    g.close()
+t = threading.Thread(target=work); t.start(); t.join()
+print(json.dumps(res))
+'''
+
+
+@pytest.fixture(scope="module")
+def lens_gpu_results():
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    env.pop("PIXE11_NO_GPU", None)
+    try:
+        run = subprocess.run([sys.executable, "-c", _LENS_SCRIPT], cwd=PC, env=env, capture_output=True,
+                             text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        pytest.skip("GPU lens check timed out")
+    lines = [ln for ln in run.stdout.splitlines() if ln.startswith("{")]
+    if run.returncode != 0 or not lines:
+        pytest.skip(f"GPU lens check could not run: {run.stderr[-400:]}")
+    res = json.loads(lines[-1])
+    if "skip" in res:
+        pytest.skip(res["skip"])
+    return res
+
+
+def test_gpu_lens_matches_the_cpu(lens_gpu_results):
+    assert lens_gpu_results["lens_exact_max"] == 0  # transform + lens + table: the CPU's bytes exactly
+    r = lens_gpu_results["lens_look"]
+    assert r["max"] <= 3 and r["mean"] < 0.5, r
+    # Sharpen blurs with the GPU's mipmap instead of swscale (see the sliders test): at the Circle's hard
+    # black rim that shows as a few code values on a thin ring
+    r = lens_gpu_results["lens_sharpen"]
+    assert r["max"] <= 12 and r["mean"] < 0.1, r
+
+
+def test_pipeline_sends_the_lens_to_the_gpu(lens_gpu_results):
+    for name in ("lens_only", "zoom_lens_colour_bars", "rotate_lens_look"):
+        r = lens_gpu_results[f"pipe:{name}"]
+        assert r["size_same"] and r["gpu_used"] and not r["cpu_used_gpu"] and r["lens_given"], (name, r)
+        assert r["max"] <= 3 and r["mean"] < 0.5, (name, r)
+    r = lens_gpu_results["pipe:off"]  # Strength 0: the plain one-pass path, no lens handed to the GPU
+    assert r["gpu_used"] and not r["lens_given"] and r["max"] == 0, r
+
+
+def test_gpu_ascii_gives_the_cpu_bytes():
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    env.pop("PIXE11_NO_GPU", None)
+    try:
+        run = subprocess.run([sys.executable, "-c", _ASCII_SCRIPT], cwd=PC, env=env, capture_output=True,
+                             text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        pytest.skip("GPU check timed out")
+    lines = [ln for ln in run.stdout.splitlines() if ln.startswith("{")]
+    if run.returncode != 0 or not lines:
+        pytest.skip(f"GPU check could not run: {run.stderr[-400:]}")
+    res = json.loads(lines[-1])
+    if "skip" in res:
+        pytest.skip(res["skip"])
+    assert len(res) == 18 and all(v == 0 for v in res.values()), res
+
+
+_DEPTH_SCRIPT = r'''
+import json, sys, threading
+import numpy as np
+from PySide6.QtGui import QGuiApplication
+app = QGuiApplication([])
+from phonecam import depth, gpu
+from phonecam.effects import Adjustments
+from phonecam.lut import rgb_to_nv12
+if not gpu.prepare():
+    print(json.dumps({"skip": "no OpenGL 3.3"})); sys.exit(0)
+W, H = 640, 360
+x = np.linspace(0, 1, W, dtype=np.float32); y = np.linspace(0, 1, H, dtype=np.float32)[:, None]
+rgb = np.stack([np.broadcast_to(x, (H, W)), np.broadcast_to(y, (H, W)),
+                np.broadcast_to(0.5 + 0.4 * np.sin(x * 20) * y, (H, W))], -1)
+frame = rgb_to_nv12(np.clip(rgb, 0, 1).astype(np.float32))
+# a synthetic depth map (no model): a smooth ramp with a "near" blob, at a model-like size
+mx, my = np.meshgrid(np.linspace(0, 1, 98), np.linspace(0, 1, 56))
+dmap = np.clip(255 * (0.3 * my + 0.7 * np.exp(-((mx - 0.4) ** 2 + (my - 0.6) ** 2) / 0.05)), 0, 255).astype(np.uint8)
+res = {}
+def work():
+    g = gpu.GpuEffects()
+    cases = {"view": Adjustments(depth=1), "view_blend": Adjustments(depth=1, depth_blend=40, depth_palette=1),
+             "fog": Adjustments(depth=1, depth_mode=1), "fog_black_near": Adjustments(depth=1, depth_mode=1,
+                                                                                      depth_distance=-80, depth_fog_colour=2)}
+    for name, adj in cases.items():
+        t = depth.effect_tables(adj)
+        cpu = depth.apply(frame, W, H, dmap, t)
+        out = g.depth(frame, W, H, dmap, t)
+        d = np.abs(cpu.astype(int) - out.astype(int))
+        res[name] = {"max": int(d.max()), "mean": float(d.mean()), "same": float((d == 0).mean())}
+    t2 = depth.effect_tables(Adjustments(depth=1, depth_mode=1))  # new tables, same map: uploaded again
+    res["new_tables"] = int(np.abs(depth.apply(frame, W, H, dmap, t2).astype(int)
+                                   - g.depth(frame, W, H, dmap, t2).astype(int)).max())
+    # the pipeline sends the depth pass to the GPU
+    import av
+    sys.path.insert(0, "tests")
+    from test_pipeline import FakeAudio, Opener
+    from test_depth import FixedEstimator
+    from phonecam.pipeline import Pipeline
+    from phonecam.vcam import VirtualCamOutput
+    calls = []
+    real = gpu.GpuEffects.depth
+    gpu.GpuEffects.depth = lambda self, *a: (calls.append(1), real(self, *a))[1]
+    pl = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    pl.set_depth(FixedEstimator(dmap), depth.effect_tables(Adjustments(depth=1)))
+    buf = pl._transformed(av.VideoFrame.from_ndarray(frame, format="nv12"))[0]
+    d = np.abs(buf.astype(int) - depth.apply(frame, W, H, dmap, depth.effect_tables(Adjustments(depth=1))).astype(int))
+    res["pipe"] = {"gpu_called": len(calls), "max": int(d.max())}
+    pl._gpu_release()
+    gpu.GpuEffects.depth = real
+    try:
+        g.depth(frame[:-2], W, H, dmap, t2)
+        res["bad_shape"] = "accepted"
+    except ValueError:
+        res["bad_shape"] = "rejected"
+    g.close()
+t = threading.Thread(target=work); t.start(); t.join()
+print(json.dumps(res))
+'''
+
+
+@pytest.fixture(scope="module")
+def depth_gpu_results():
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    env.pop("PIXE11_NO_GPU", None)
+    try:
+        run = subprocess.run([sys.executable, "-c", _DEPTH_SCRIPT], cwd=PC, env=env, capture_output=True,
+                             text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        pytest.skip("GPU depth check timed out")
+    lines = [ln for ln in run.stdout.splitlines() if ln.startswith("{")]
+    if run.returncode != 0 or not lines:
+        pytest.skip(f"GPU depth check could not run: {run.stderr[-400:]}")
+    res = json.loads(lines[-1])
+    if "skip" in res:
+        pytest.skip(res["skip"])
+    return res
+
+
+def test_gpu_depth_matches_the_cpu(depth_gpu_results):
+    # the same tables and integer blend; only the map's bilinear upsample differs (the GPU's filter
+    # weights have less precision), by a depth code here and there
+    for name in ("view", "view_blend", "fog", "fog_black_near"):
+        r = depth_gpu_results[name]
+        assert r["max"] <= 4 and r["mean"] < 0.05, (name, r)
+    assert depth_gpu_results["new_tables"] <= 4
+    assert depth_gpu_results["bad_shape"] == "rejected"
+
+
+def test_pipeline_sends_depth_to_the_gpu(depth_gpu_results):
+    r = depth_gpu_results["pipe"]
+    assert r["gpu_called"] == 1 and r["max"] <= 4, r
