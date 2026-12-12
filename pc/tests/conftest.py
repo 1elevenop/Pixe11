@@ -55,19 +55,9 @@ def fake_phone():
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Close what tests left open and collect it while the QApplication still exists."""
-    import gc
-
-    from PySide6.QtWidgets import QApplication
-
+    """Only note the exit code: pytest_unconfigure ends the process without tearing Qt down. Closing and
+    collecting leftover widgets here aborted the run on CI too, after every test had passed."""
     session.config._pixe11_exit = int(exitstatus)
-    app = QApplication.instance()
-    if app is None:
-        return
-    for w in QApplication.topLevelWidgets():
-        w.close()
-    app.processEvents()
-    gc.collect()
 
 
 def pytest_unconfigure(config):
