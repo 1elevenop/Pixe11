@@ -1,6 +1,7 @@
-"""Effect presets: built-in film recipes, JSON serialization, and user preset storage."""
+"""Effect presets: built-in film recipes, JSON serialization, and user preset storage (may carry overlay layers)."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 import hashlib
 import json
 import logging
@@ -11,6 +12,7 @@ import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from . import overlay
 from .effects import SLIDERS, SLIDERS_BY_KEY, Adjustments
 
 logger = logging.getLogger("phonecam.presets")
@@ -30,10 +32,12 @@ class PresetError(Exception):
 
 @dataclass(frozen=True)
 class Preset:
+    """A named effect recipe; may carry ASCII text and overlay layers."""
     name: str
     values: dict[str, float]
     builtin: bool = False
     text: str = ""  # the ASCII effect's custom characters (JSON "ascii_text"; absent in older files)
+    overlays: tuple[overlay.Layer, ...] = ()  # overlay layers (JSON "overlays"; absent when empty)
 
 
 def _clamp(key: str, value: float) -> float:
@@ -70,9 +74,10 @@ BUILTINS += [Preset(name, {"ascii": 1.0, **values}, builtin=True) for name, valu
 ]]
 
 
-def from_adjustments(name: str, adj: Adjustments, text: str = "") -> Preset:
+def from_adjustments(name: str, adj: Adjustments, text: str = "",
+                     overlays: Iterable[overlay.Layer] = ()) -> Preset:
     values = {s.key: float(getattr(adj, s.key)) for s in SLIDERS if s.key not in FRAME_KEYS}
-    return Preset(name=name, values=values, text=text)
+    return Preset(name=name, values=values, text=text, overlays=tuple(overlays))
 
 
 def apply(preset: Preset | None, current: Adjustments) -> Adjustments:
@@ -89,6 +94,8 @@ def to_json(p: Preset) -> str:
     data = {"pixe11_preset": _FORMAT_VERSION, "name": p.name, "values": values}
     if p.text:
         data["ascii_text"] = p.text
+    if p.overlays:
+        data["overlays"] = overlay.layers_to_json(list(p.overlays))
     return json.dumps(data, indent=2) + "\n"
 
 
@@ -117,7 +124,8 @@ def from_json(text: str) -> Preset:
             raise PresetError(f"Invalid value for {k!r}: {v!r}")
         values[k] = _clamp(k, float(v))
     text = data.get("ascii_text", "")
-    return Preset(name=name, values=values, text=text[:64] if isinstance(text, str) else "")
+    overlays = tuple(overlay.layers_from_json(data.get("overlays")))
+    return Preset(name=name, values=values, text=text[:64] if isinstance(text, str) else "", overlays=overlays)
 
 
 def safe_stem(name: str) -> str:

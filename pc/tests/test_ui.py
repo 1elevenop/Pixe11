@@ -288,6 +288,54 @@ def test_overlays_card_adds_orders_hides_and_remembers_layers(qapp, settings, tm
     win2.close()
 
 
+def test_overlay_layer_settings_drag_and_presets(qapp, settings, tmp_path, monkeypatch):
+    from phonecam.overlay import Layer
+    from test_overlay import write_png
+
+    a = write_png(tmp_path / "a.png", np.full((20, 40, 4), 255, np.uint8))
+    win, _ = make_window(settings)
+    o = win.controls.overlays
+    o.add_files([a])
+    assert not o.speed.isEnabled() and not o.once.isEnabled() and not o.tolerance.isEnabled()  # a still picture
+    o.rotation.changed.emit(30)
+    o.key.setCurrentIndex(1)
+    assert o.tolerance.isEnabled()
+    o.under.setChecked(True)
+    assert o.layers()[0] == Layer(a, rotation=30, key=1, under=True)
+    assert win._overlays.has_under()
+    o.add_files([str(tmp_path / "clip.mp4")])  # an animated file (missing, so only listed as an error)
+    assert o.speed.isEnabled() and o.once.isEnabled()
+    o.list.setCurrentRow(1)  # back to a.png
+
+    # dragging on the preview moves the layer from its anchor; it is saved once, when the drag ends
+    win._connected = True
+    win._overlays.rects = {0: (0.7, 0.7, 0.2, 0.1)}
+    assert win.preview.can_drag(0.8, 0.75) and not win.preview.can_drag(0.1, 0.1)
+    win.preview.drag_started.emit(0.8, 0.75)
+    win.preview.dragged.emit(0.7, 0.7)
+    assert (o.layers()[0].dx, o.layers()[0].dy) == (-100, -50)
+    assert '"dx": -100' not in settings.value("overlays/layers", "", type=str)
+    win.preview.drag_finished.emit()
+    assert '"dx": -100' in settings.value("overlays/layers", "", type=str)
+    o.anchor.setCurrentIndex(0)  # picking a position resets the drag
+    assert (o.layers()[0].dx, o.layers()[0].dy) == (0, 0)
+
+    # a preset saves the layers and brings them back; one without layers leaves them alone
+    monkeypatch.setattr(win, "_ask_text", lambda *a, **k: "With logo")
+    win.controls.preset_save_as.emit()
+    assert win.presets.get("With logo").overlays == tuple(o.layers())
+    saved = o.layers()
+    o.set_layers([])
+    win._on_overlays_changed([])
+    _pick(win, "Kodak Gold 200")
+    assert o.layers() == []
+    _pick(win, "With logo")
+    assert o.layers() == saved and len(win._overlays._entries) == 1
+    _pick(win, "Kodak Gold 200")
+    assert o.layers() == saved
+    win.close()
+
+
 def test_focus_distance_in_words():
     from phonecam.controls import focus_label
 

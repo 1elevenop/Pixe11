@@ -1,6 +1,7 @@
 import json
 import pytest
 
+from phonecam import overlay
 from phonecam.effects import Adjustments
 from phonecam.presets import (
     BUILTINS,
@@ -303,3 +304,36 @@ def test_old_preset_files_without_ascii_still_load():
     assert p.text == "" and apply(p, Adjustments(ascii=1)).ascii == 0
     assert "ascii_text" not in to_json(p)  # nothing new written when there are no custom characters
     assert from_json(json.dumps({"pixe11_preset": 1, "name": "Bad", "values": {}, "ascii_text": 5})).text == ""
+
+
+def test_overlays_round_trip():
+    layers = (overlay.Layer("C:/x/logo.png"), overlay.Layer("C:/x/clip.mp4", anchor=0, size=40))
+    p = Preset("With Overlays", {"contrast": 10.0}, overlays=layers)
+    back = from_json(to_json(p))
+    assert back == p
+    assert back.overlays == layers
+
+
+def test_preset_without_overlays_omits_key():
+    p = Preset("Plain", {"contrast": 5.0})
+    assert "overlays" not in json.loads(to_json(p))
+    assert from_json(to_json(p)).overlays == ()
+
+
+def test_from_json_drops_bad_overlays():
+    bad_type = json.dumps({"pixe11_preset": 1, "name": "Bad", "values": {}, "overlays": "nonsense"})
+    assert from_json(bad_type).overlays == ()
+
+    mixed = json.dumps({
+        "pixe11_preset": 1,
+        "name": "Mixed",
+        "values": {},
+        "overlays": [{"path": ""}, {"path": "C:/x/logo.png", "anchor": 2}],
+    })
+    assert from_json(mixed).overlays == (overlay.Layer("C:/x/logo.png", anchor=2),)
+
+
+def test_from_adjustments_passes_overlays_through():
+    layers = [overlay.Layer("C:/x/logo.png")]
+    p = from_adjustments("Custom", Adjustments(contrast=15), overlays=layers)
+    assert p.overlays == tuple(layers)

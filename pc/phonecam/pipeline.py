@@ -679,7 +679,7 @@ class Pipeline:
         if self._ascii is not None:
             buf, changed = self._ascii_frame(self._ascii, buf, w, h), True
         overlays = self._overlays
-        if overlays is not None and overlays:  # after every effect, never mirrored; before the bars
+        if overlays is not None and overlays.has_over():  # after every effect, never mirrored; before the bars
             if not changed:  # may still be the decoder's frame: draw on a copy
                 buf = buf.copy()
             overlays.apply(buf, w, h)
@@ -718,7 +718,9 @@ class Pipeline:
 
         On the GPU (gpu.py, step 4b) the whole chain is one upload and one readback, unless Zoom or
         the 720p cap needs swscale between the transform and the colour: then the transform and
-        the resize stay on the CPU and the GPU does the colour and the effects."""
+        the resize stay on the CPU and the GPU does the colour and the effects. Overlay layers under the
+        effects take the same route: they are blended after the transform and Zoom (so never mirrored),
+        before the colour table."""
         mirror, flip, rotate = self.effective_transform()
         fx = look if look is not None and look.has_effects else None
         w0, h0 = frame.width, frame.height
@@ -726,7 +728,8 @@ class Pipeline:
         crop = self.zoom_crop(tw, th)
         out = capped_size(tw, th, self._max_h)
         lm = self._lens_for(*out)  # after mirror/rotate and Zoom, before the colour table (lens.py)
-        if crop is None and out == (tw, th) and (mirror or flip or rotate or colour is not None or fx is not None
+        under = self._overlays if self._overlays is not None and self._overlays.has_under() else None
+        if crop is None and out == (tw, th) and under is None and (mirror or flip or rotate or colour is not None or fx is not None
                                                  or lm is not None):
             done = self._gpu_chain(frame.to_ndarray(), w0, h0, mirror, flip, rotate, colour, fx, lm)
             if done is not None:
@@ -739,6 +742,11 @@ class Pipeline:
             buf, changed = nv12_zoom(buf, w, h, crop or (0, 0, w, h), out), True
             w, h = out
         self.output_size = (w, h)
+        if under is not None:
+            if not changed:  # may still be the decoder's frame: draw on a copy
+                buf = buf.copy()
+            under.apply(buf, w, h, under=True)
+            changed = True
         if colour is not None or fx is not None or lm is not None:
             done = self._gpu_chain(buf, w, h, False, False, 0, colour, fx, lm)
             if done is not None:

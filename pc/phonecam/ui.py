@@ -180,9 +180,14 @@ class Backdrop(QWidget):
 
 
 class PreviewWidget(QWidget):
-    """Draws the latest RGB frame, aspect kept; a click emits normalized image coords."""
+    """Draws the latest RGB frame, aspect kept; a click emits normalized image coords. Where `can_drag`
+    says so (an overlay layer under the pointer), a press starts a drag instead: `drag_started`, `dragged`
+    (normalized coords as the pointer moves) and `drag_finished`."""
 
     clicked = Signal(float, float)
+    drag_started = Signal(float, float)
+    dragged = Signal(float, float)
+    drag_finished = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -197,6 +202,9 @@ class PreviewWidget(QWidget):
         self._flash_anim.setDuration(theme.MOTION["enter"] + 120)
         self._flash_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._flash_anim.valueChanged.connect(self._set_flash)
+        self.can_drag = None  # (x, y) -> bool, normalized coords
+        self._dragging = False
+        self.setMouseTracking(True)
 
     def flash(self) -> None:
         """The shutter: a quick white flash over the picture."""
@@ -300,11 +308,40 @@ class PreviewWidget(QWidget):
             self._ink = ink
         return self._ink
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:
+    def _norm(self, pos: QPointF) -> tuple[float, float] | None:
         rect = self._image_rect()
-        pos: QPointF = event.position()
-        if rect is not None and rect.contains(pos) and event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit((pos.x() - rect.x()) / rect.width(), (pos.y() - rect.y()) / rect.height())
+        if rect is None or not rect.contains(pos):
+            return None
+        return (pos.x() - rect.x()) / rect.width(), (pos.y() - rect.y()) / rect.height()
+
+    def _draggable(self, point: tuple[float, float] | None) -> bool:
+        return point is not None and self.can_drag is not None and bool(self.can_drag(*point))
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        point = self._norm(event.position())
+        if point is None or event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._draggable(point):
+            self._dragging = True
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self.drag_started.emit(*point)
+        else:
+            self.clicked.emit(*point)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        rect = self._image_rect()
+        if self._dragging and rect is not None:
+            pos = event.position()
+            self.dragged.emit((pos.x() - rect.x()) / rect.width(), (pos.y() - rect.y()) / rect.height())
+            return
+        over = self._draggable(self._norm(event.position()))
+        self.setCursor(Qt.CursorShape.OpenHandCursor if over else Qt.CursorShape.CrossCursor)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._dragging and event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = False
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self.drag_finished.emit()
 
 
 def default_presets_dir() -> Path:
@@ -403,6 +440,7 @@ class MainWindow(QMainWindow):
         self.controls.cable_missing.connect(self._show_cable_howto)
         # Overlays (card 07): blended after every effect; the list is remembered
         self._overlays = overlay.OverlayStack()
+        self._overlay_drag: tuple | None = None  # (layer index, start x, start y, start dx, start dy)
         self._pipeline.set_overlays(self._overlays)
         try:
             stored = json.loads(self._settings.value("overlays/layers", "[]", type=str) or "[]")
@@ -411,6 +449,10 @@ class MainWindow(QMainWindow):
         self.controls.overlays.set_layers(overlay.layers_from_json(stored))
         self.controls.overlays.changed.connect(self._on_overlays_changed)
         self._on_overlays_changed(self.controls.overlays.layers(), save=False)
+        self.preview.can_drag = lambda x, y: self._connected and self._overlays.layer_at(x, y) is not None
+        self.preview.drag_started.connect(self._on_overlay_drag_started)
+        self.preview.dragged.connect(self._on_overlay_dragged)
+        self.preview.drag_finished.connect(self._on_overlay_drag_finished)
         self.controls.transform_changed.connect(self._pipeline.set_transform)
         self.controls.transform_changed.connect(self._save_transform)
         self.controls.set_transform(self._settings.value("output/mirror", False, type=bool),
@@ -1578,11 +1620,30 @@ class MainWindow(QMainWindow):
         value, ok = QInputDialog.getText(self, title, label, text=text)
         return value if ok else None
 
+    def _on_overlay_drag_started(self, x: float, y: float) -> None:
+        i = self._overlays.layer_at(x, y)
+        layers = self.controls.overlays.layers()
+        self._overlay_drag = (i, x, y, layers[i].dx, layers[i].dy) if i is not None and i < len(layers) else None
+
+    def _on_overlay_dragged(self, x: float, y: float) -> None:
+        if self._overlay_drag is None:
+            return
+        i, x0, y0, dx0, dy0 = self._overlay_drag
+        self.controls.overlays.move_layer(i, dx0 + round((x - x0) * 1000), dy0 + round((y - y0) * 1000))
+
+    def _on_overlay_drag_finished(self) -> None:
+        if self._overlay_drag is not None:
+            self._overlay_drag = None
+            self._save_overlays(self.controls.overlays.layers())
+
+    def _save_overlays(self, layers: list) -> None:
+        self._settings.setValue("overlays/layers", json.dumps(overlay.layers_to_json(layers)))
+
     def _on_overlays_changed(self, layers: list, save: bool = True) -> None:
         self._overlays.set_layers(layers)
         self.controls.overlays.set_errors(self._overlays.errors)
-        if save:
-            self._settings.setValue("overlays/layers", json.dumps(overlay.layers_to_json(layers)))
+        if save and self._overlay_drag is None:  # a drag saves once, when it ends
+            self._save_overlays(layers)
 
     def _show_cable_howto(self) -> None:
         """The phone mic plays into VB-Cable, which isn't installed: how to get it."""
@@ -1624,8 +1685,12 @@ class MainWindow(QMainWindow):
         self.controls.set_preset_modified(preset is not None and eff != apply_preset(preset, eff))
 
     def _preset_text(self, preset: Preset | None) -> None:
+        """The preset's ASCII text and overlay layers, when it has them (otherwise the current ones stay)."""
         if preset is not None and preset.text:
             self.controls.ascii_section.set_text(preset.text)
+        if preset is not None and preset.overlays:
+            self.controls.overlays.set_layers(list(preset.overlays))
+            self._on_overlays_changed(self.controls.overlays.layers())
 
     def _activate_preset(self, name: str) -> None:
         """Put a preset's values on the sliders (zoom and pan stay) and make it the current one."""
@@ -1679,7 +1744,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, title, err)
             text = name
         try:
-            self.presets.save(from_adjustments(name, self.controls.effects(), self.controls.ascii_section.text()))
+            self.presets.save(from_adjustments(name, self.controls.effects(), self.controls.ascii_section.text(),
+                                               self.controls.overlays.layers()))
         except (PresetError, OSError) as e:
             QMessageBox.warning(self, title, str(e))
             return
@@ -1694,7 +1760,8 @@ class MainWindow(QMainWindow):
         if p is None:
             return
         try:
-            self.presets.save(from_adjustments(p.name, self.controls.effects(), self.controls.ascii_section.text()))
+            self.presets.save(from_adjustments(p.name, self.controls.effects(), self.controls.ascii_section.text(),
+                                               self.controls.overlays.layers()))
         except (PresetError, OSError) as e:
             QMessageBox.warning(self, "Save preset", str(e))
             return

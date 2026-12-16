@@ -101,7 +101,8 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
    VB-CABLE how-to; saves battery (§8 B; built 2026-12-12 and checked on the Redmi; left: the battery measurement)
 30. ❌ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C; first version 2026-12-12:
-   card 07 with layers, anchors, size, margin, opacity; left: drag on the preview, rotation, chroma key, presets, GPU pass)
+   card 07 with layers, anchors, size, margin, opacity; 2026-12-16: drag on the preview, rotation, speed / play once,
+   chroma key, under the effects, saved with presets; left: the GPU pass and an end-to-end 1080p60 measurement)
 
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
 phones, a real low-end phone for the 720p fallback, the native Zoom and Teams apps and the Windows 10 path,
@@ -626,9 +627,15 @@ Pictures on top of the camera picture, for a logo, a frame, a name tag, an anima
   named under the list)
 - ✅ Each layer: position (9 anchors), size (% of the frame width), margin, opacity; PNG / WebP / GIF transparency kept;
   GIFs and videos loop at their own speed
-- ❌ Still to do per layer: drag it on the preview, rotation, play once / speed, chroma key (green screen)
+- ✅ Per layer (2026-12-16): drag it on the preview (an offset from its anchor, saved when the drag ends; picking a
+  position resets it), rotation (-180..180°, bilinear on premultiplied colour, quarter turns exact), speed
+  (0.25-4×) and "Play once" for GIFs and videos (the last frame stays), chroma key (green or blue screen, with an
+  amount and spill removal). Measured: a full-frame 1080p video keyed plays 27 of 30 fps on its thread; turned
+  by 15° it uses the nearest pixel (boxes over 1 MP) and plays ~18 fps; a 20% logo turns in ~5 ms once
 - ✅ Where in the chain: after every effect (colour table, look, depth, ASCII), so a logo keeps its colours, and before
-  the aspect bars (`Pipeline._transformed`); ❌ an option per layer "under the effects"
+  the aspect bars (`Pipeline._transformed`); ✅ an option per layer "Under the effects" (2026-12-16): blended
+  after the transform and Zoom, before the colour table, so the look applies to it; it takes the CPU-transform
+  route like Zoom (the GPU then does colour + effects)
 - ✅ CPU for now (`overlay.py`): each GIF / video plays on its own thread, which also converts each new frame to
   NV12 + alpha at the layer's size, so the video thread only blends the layer's rectangle (integer maths, the layer's
   half precomputed, an opaque layer copied, big layers in row stripes over threads). Measured at 1080p (with the full
@@ -638,5 +645,9 @@ Pictures on top of the camera picture, for a logo, a frame, a name tag, an anima
   their own thread (reuse `sources.py`'s GIF/video reader) and only the current frame is uploaded. CPU fallback:
   a pre-converted NV12 + alpha copy blended in place
 - ✅ Mirror: overlays are never mirrored (text stays readable) even when the picture is
-- ✅ Photos and recordings include the overlays (they take the output frame); ❌ saved with presets
-- ❌ Measure: 1080p60 with 3 layers (one 1080p video) must stay at 60 fps on the GPU
+- ✅ Photos and recordings include the overlays (they take the output frame); ✅ saved with presets
+  (2026-12-16; JSON key `overlays`, optional: a preset without layers leaves the current ones alone)
+- ❌ Measure: 1080p60 with 3 layers (one 1080p video) must stay at 60 fps on the GPU. Measured the CPU blend
+  instead (2026-12-16, 1080p at 60 calls/s): logo + GIF + full-frame 1080p video at 50% 3.1 ms mean, p95 5.8 ms,
+  max 19 ms (0.3% of frames over 16.7 ms); rotated logo + GIF + keyed 1080p video 4.0 ms mean, p95 8.9 ms. So the
+  GPU pass above isn't built yet; an end-to-end 1080p60 run with a look and 3 layers is still to do
