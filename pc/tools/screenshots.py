@@ -1,5 +1,6 @@
 """Renders the README screenshots of the PC app without a phone or a GPU: idle in Midnight and Light, and
-"live": the mascot render (art/mascot/figure-plush.png) as a Media source through a film look.
+"live": the mascot render (art/mascot/figure-plush.png) as a Media source through a film look, and the
+right-hand panel at card 06 Effects in its Simple view (effects.png).
 
     uv run python -m tools.screenshots [OUT_DIR]    (from pc/; default: docs/screenshots)
 
@@ -78,6 +79,16 @@ def main() -> int:
                     time.sleep(0.02)
             win.grab().save(str(out / name))
             print(out / name)
+            if live:  # the Effects card, Simple view: the panel scrolled to it
+                from phonecam.widgets import Card
+
+                card = next(c for c in win.controls.findChildren(Card) if c.index == 6)
+                scroll = win._controls_scroll
+                scroll.verticalScrollBar().setValue(card.y() - 8)
+                for _ in range(10):
+                    app.processEvents()
+                scroll.grab().save(str(out / "effects.png"))
+                print(out / "effects.png")
             win.close()
             app.processEvents()
     return 0

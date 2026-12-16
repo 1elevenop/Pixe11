@@ -92,7 +92,7 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
    phone's audio and VB-Cable (§5)
 22. ❌ The same voice effects on PCs without an NVIDIA GPU (AMD, Intel, no GPU), with a CPU fallback (§5)
 23. ✅ Simpler Effects card for people who don't know photo editing: fewer sliders in front, the rest behind
-   "Advanced" (§6, 2026-12-11; screenshots and README table still to update)
+   "Advanced" (§6, 2026-12-11; screenshots and README table 2026-12-16)
 24. ✅ ASCII live effect with its own settings (§7 A, 2026-12-12)
 25. ✅ Photo and record buttons at the bottom centre of the preview, save folders in Settings (§7 B, 2026-12-11)
 26. ✅ Heat (thermal) and depth effects (§7 C, 2026-12-12; depth background blur 2026-12-16)
@@ -497,7 +497,7 @@ models take. The effects run on the PC, not the phone, so the phone's load does 
 - ❌ Measure CPU load and delay on a slower PC so the fallback does not make the video stutter
 - ❌ Same test clips as A; write down how close the CPU result comes to Maxine
 
-### 6. Simpler Effects card (requested 2026-12-11) ✅ (2026-12-11, except the last line)
+### 6. Simpler Effects card (requested 2026-12-11) ✅ (2026-12-11; screenshots and README 2026-12-16)
 Card 06 has about 60 sliders today (6 light & tone, 4 colour, 24 colour mix, 14 colour grading, 12 spatial and
 frame). That is a lot for someone who just wants to look better on a call. Plan: a short **Simple** view by default,
 with everything else behind an **Advanced** switch. Nothing is deleted from the engine, so looks, presets and
@@ -514,7 +514,9 @@ saved values keep working; a preset can still set hidden sliders.
 - ✅ A one-line hint under each Simple slider ("Makes the picture warmer or cooler")
 - ✅ If a hidden slider is not at 0, show "Advanced settings in use" so the picture never changes for no
   visible reason; Reset all still resets everything
-- ❌ Update the tests, the screenshots (`pc/tools/screenshots.py`) and the README feature table
+- ✅ Update the tests, the screenshots (`pc/tools/screenshots.py`) and the README feature table (2026-12-16: the
+  shots re-rendered, a new `effects.png` of card 06's Simple view in the README; the table names the Simple
+  sliders and adds Effects, Overlays and Photo and record rows)
 
 ### 7. More features (requested 2026-12-11) ✅ (2026-12-12; depth background blur 2026-12-16)
 New effects go in the same chain as the others (`pipeline._transformed`), on the GPU first with a CPU fallback,
