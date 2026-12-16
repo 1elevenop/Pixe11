@@ -27,7 +27,7 @@ import numpy as np
 
 from .audio import MIC_FALLBACK, AudioOut
 from .decoder import Decoder
-from . import depth, gpu, lens
+from . import depth, gpu, lens, peaking
 from .lut import NV12Tables
 from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
@@ -199,6 +199,8 @@ class Pipeline:
         self._look = None  # looks.LookProcessor applied after the LUT (None = off)
         self._ascii = None  # ascii_fx.AsciiRenderer after the look, before the bars (None = off)
         self._overlays = None  # overlay.OverlayStack: after every effect, before the bars
+        self._over_done = False  # this frame's layers on top were drawn by the GPU chain
+        self._peaking: tuple[int, int, int] | None = None  # focus peaking colour on the preview (set_peaking)
         self._source = None  # the running local source (sources.py), if any
         self._recorder = None  # capture.Recorder: output frames (and the phone's mic) while it records
         self._photo = None  # a callback(nv12, w, h) waiting for the next output frame (take_photo)
@@ -273,6 +275,11 @@ class Pipeline:
         self._thread = threading.Thread(target=self._source_loop, args=(source,), name="phonecam-source",
                                         daemon=True)
         self._thread.start()
+
+    def set_peaking(self, colour: tuple[int, int, int] | None) -> None:
+        """Tint the sharpest edges of the preview in `colour` (peaking.py) while the Focus slider moves;
+        None = off. The camera output never gets it."""
+        self._peaking = colour
 
     def set_overlays(self, stack) -> None:
         """The overlay.OverlayStack blended on every output frame (None = none). Its layers change under its
@@ -679,7 +686,8 @@ class Pipeline:
         if self._ascii is not None:
             buf, changed = self._ascii_frame(self._ascii, buf, w, h), True
         overlays = self._overlays
-        if overlays is not None and overlays:  # after every effect, never mirrored; before the bars
+        if overlays is not None and overlays.has_over() and not self._over_done:
+            # after every effect, never mirrored; before the bars (unless the GPU chain drew them)
             if not changed:  # may still be the decoder's frame: draw on a copy
                 buf = buf.copy()
             overlays.apply(buf, w, h)
@@ -694,6 +702,7 @@ class Pipeline:
 
     def _faded(self, frame: av.VideoFrame) -> tuple[np.ndarray, int, int, bool]:
         self._step_zoom()
+        self._over_done = False
         colour, look, fade = self._colour, self._look, self._fade
         if fade is not None:
             t = (time.monotonic() - fade[2]) / self.FADE_S if self.FADE_S > 0 else 1.0
@@ -701,8 +710,8 @@ class Pipeline:
                 if self._fade is fade:  # unless a new change has just started another fade
                     self._fade = None
                 fade = None
-        if fade is None:
-            return self._chain(frame, colour, look)
+        if fade is None:  # the GPU chain may draw the layers on top too, when nothing comes after it
+            return self._chain(frame, colour, look, over=self._ascii is None and self._depth[0] is None)
         old_colour, old_look = fade[0], fade[1]
         if old_look is look and look is not None and look.has_effects and not self._gpu_used:
             # only the colour fades and the effects run on the CPU: blend before them, run them once
@@ -713,12 +722,15 @@ class Pipeline:
         new, w, h, _ = self._chain(frame, colour, look)  # second, so output_size and _gpu_used are the new state's
         return blend_nv12(old, new, ease(t)), w, h, True
 
-    def _chain(self, frame: av.VideoFrame, colour, look) -> tuple[np.ndarray, int, int, bool]:
+    def _chain(self, frame: av.VideoFrame, colour, look, over: bool = False) -> tuple[np.ndarray, int, int, bool]:
         """The output chain with the given colour table and look (either may be None).
 
         On the GPU (gpu.py, step 4b) the whole chain is one upload and one readback, unless Zoom or
         the 720p cap needs swscale between the transform and the colour: then the transform and
-        the resize stay on the CPU and the GPU does the colour and the effects."""
+        the resize stay on the CPU and the GPU does the colour and the effects. Overlay layers under the
+        effects are blended after the transform and Zoom (so never mirrored), before the colour table: in
+        the GPU job when it runs, else on the CPU. With `over`, the GPU job also draws the layers on top
+        (then `_over_done` is set and `_transformed` skips them)."""
         mirror, flip, rotate = self.effective_transform()
         fx = look if look is not None and look.has_effects else None
         w0, h0 = frame.width, frame.height
@@ -726,9 +738,12 @@ class Pipeline:
         crop = self.zoom_crop(tw, th)
         out = capped_size(tw, th, self._max_h)
         lm = self._lens_for(*out)  # after mirror/rotate and Zoom, before the colour table (lens.py)
-        if crop is None and out == (tw, th) and (mirror or flip or rotate or colour is not None or fx is not None
+        under = self._overlays if self._overlays is not None and self._overlays.has_under() else None
+        if crop is None and out == (tw, th) and (under is not None or mirror or flip or rotate or colour is not None or fx is not None
                                                  or lm is not None):
-            done = self._gpu_chain(frame.to_ndarray(), w0, h0, mirror, flip, rotate, colour, fx, lm)
+            below, above = self._gpu_layers(tw, th, under is not None, over)
+            done = self._gpu_chain(frame.to_ndarray(), w0, h0, mirror, flip, rotate, colour, fx, lm,
+                                   under=below, over=above)
             if done is not None:
                 buf, w, h = done
                 self.output_size = (w, h)
@@ -739,8 +754,14 @@ class Pipeline:
             buf, changed = nv12_zoom(buf, w, h, crop or (0, 0, w, h), out), True
             w, h = out
         self.output_size = (w, h)
+        if under is not None:
+            if not changed:  # may still be the decoder's frame: draw on a copy
+                buf = buf.copy()
+            under.apply(buf, w, h, under=True)
+            changed = True
         if colour is not None or fx is not None or lm is not None:
-            done = self._gpu_chain(buf, w, h, False, False, 0, colour, fx, lm)
+            done = self._gpu_chain(buf, w, h, False, False, 0, colour, fx, lm,
+                                   over=self._gpu_layers(w, h, False, over)[1])
             if done is not None:
                 return done[0], w, h, True
         self._gpu_used = False  # the CPU from here (the look's effects may still go to the GPU)
@@ -768,9 +789,18 @@ class Pipeline:
         self._gpu_used = False
         self._message(f"GPU effects stopped ({e}); using the CPU instead")
 
+    def _gpu_layers(self, w: int, h: int, under: bool, over: bool) -> tuple[list | None, list | None]:
+        """The overlay layers the GPU job draws for a w x h output: (under the effects, on top), each None
+        when there are none or there is no GPU."""
+        stack = self._overlays
+        if stack is None or not stack or not gpu.available() or self._gpu_failed:
+            return None, None
+        return ((stack.prepared(w, h, under=True) or None) if under else None,
+                (stack.prepared(w, h) or None) if over and stack.has_over() else None)
+
     def _gpu_chain(self, buf: np.ndarray, w: int, h: int, mirror: bool, flip: bool, rotate: int,
-                   colour, fx, lm=None) -> tuple[np.ndarray, int, int] | None:
-        """Transform + colour + effects on the GPU; None (use the CPU) when it can't."""
+                   colour, fx, lm=None, under=None, over=None) -> tuple[np.ndarray, int, int] | None:
+        """Transform + colour + effects (+ overlay layers) on the GPU; None (use the CPU) when it can't."""
         if w % 2 or h % 2:
             return None
         try:
@@ -778,8 +808,10 @@ class Pipeline:
             if g is None:
                 self._gpu_used = False
                 return None
-            done = g.process(buf, w, h, mirror, flip, rotate, tables=colour, proc=fx, lens=lm)
+            done = g.process(buf, w, h, mirror, flip, rotate, tables=colour, proc=fx, lens=lm, under=under,
+                             over=over)
             self._gpu_used = True
+            self._over_done = self._over_done or over is not None
             return done
         except Exception as e:
             self._gpu_failed_now(e)
@@ -844,6 +876,9 @@ class Pipeline:
             pw, ph = PREVIEW_MAX_W, max(2, round(h * PREVIEW_MAX_W / w / 2) * 2)
         img = src.reformat(width=pw, height=ph, format="rgb24", src_colorspace="ITU709",
                            src_color_range="MPEG").to_ndarray()
+        colour = self._peaking
+        if colour is not None:
+            img = peaking.mark(img, colour)
         self._call(self.on_preview, img)
 
     def _emit_stats(self, fps: float, mbps: float, hw: bool, vcam_error: str) -> None:

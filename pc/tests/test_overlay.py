@@ -129,3 +129,87 @@ def test_blend_cost_for_a_quarter_frame_layer(half_red):
         stack.apply(buf, 1920, 1080)
     assert (time.perf_counter() - t) / 20 < 0.010  # ~1.3 ms here
     stack.close()
+
+
+def test_new_layer_settings_are_checked_and_old_ones_get_defaults():
+    old = Layer.from_dict({"path": "a.png", "anchor": 2})
+    assert (old.rotation, old.key, old.speed, old.loop, old.under, old.dx, old.dy) == (0, 0, 100, True, False, 0, 0)
+    wild = Layer.from_dict({"path": "a.png", "rotation": 999, "key": 7, "tolerance": -5, "speed": 1,
+                            "loop": False, "under": True, "dx": 5000, "dy": -5000})
+    assert (wild.rotation, wild.key, wild.tolerance, wild.speed) == (180, 2, 0, 25)
+    assert (wild.loop, wild.under, wild.dx, wild.dy) == (False, True, 1000, -1000)
+    assert Layer.from_dict(wild.to_dict()) == wild
+
+
+def test_rotation_grows_the_box_and_the_offset_moves_it():
+    assert ov.rotated_size(200, 100, 0) == (200, 100)
+    assert ov.rotated_size(200, 100, 90) == (100, 200)
+    bw, bh = ov.rotated_size(200, 100, 45)
+    assert bw % 2 == 0 and bh % 2 == 0 and bw > 200 and bh > 200
+    base = place(Layer("x", anchor=4, size=25, margin=0), W, H, 200, 100)
+    turned = place(Layer("x", anchor=4, size=25, margin=0, rotation=30), W, H, 200, 100)
+    assert turned[2] > base[2] and turned[3] > base[3]
+    assert abs((turned[0] + turned[2] / 2) - (base[0] + base[2] / 2)) <= 2  # still centred
+    moved = place(Layer("x", anchor=4, size=25, margin=0, dx=100, dy=-100), W, H, 200, 100)
+    assert (moved[0] - base[0], moved[1] - base[1]) == (64, -36)
+
+
+def test_rotate_quarter_turns_are_exact_and_other_angles_clear_the_corners():
+    rgba = np.zeros((10, 20, 4), np.uint8)
+    rgba[...] = (255, 0, 0, 255)
+    rgba[0, 0] = (0, 255, 0, 255)
+    q = ov.rotate(rgba, 90)  # clockwise: the top-left pixel goes to the top right
+    assert q.shape == (20, 10, 4) and tuple(q[0, -1]) == (0, 255, 0, 255)
+    t = ov.rotate(np.full((40, 40, 4), 255, np.uint8), 45)
+    assert t.shape[:2] == ov.rotated_size(40, 40, 45)[::-1]
+    assert t[0, 0, 3] == 0 and t[t.shape[0] // 2, t.shape[1] // 2, 3] == 255
+    assert (t[..., :3][t[..., 3] > 0] > 250).all()  # premultiplied: no dark fringe on the edges
+
+
+def test_chroma_key_clears_green_and_keeps_the_rest():
+    rgba = np.zeros((4, 4, 4), np.uint8)
+    rgba[...] = (30, 220, 40, 255)  # screen green
+    rgba[0, 0] = (200, 40, 40, 255)  # red stays
+    rgba[0, 1] = (60, 110, 60, 255)  # a greyish green: kept at the default amount
+    out = ov.chroma_key(rgba, 1, 40)
+    assert out[1, 1, 3] == 0 and out[0, 0, 3] == 255 and out[0, 1, 3] == 255
+    assert ov.chroma_key(rgba, 1, 100)[0, 1, 3] < 255  # more amount removes more
+    assert ov.chroma_key(rgba, 2, 40)[1, 1, 3] == 255  # a blue key leaves green alone
+    assert ov.chroma_key(rgba, 0, 40) is rgba
+
+
+def test_layers_under_the_effects_are_blended_only_in_their_pass(half_red, tmp_path):
+    stack = OverlayStack()
+    stack.set_layers([Layer(half_red, anchor=0, size=25, margin=0, under=True)])
+    assert stack.has_under() and not stack.has_over()
+    buf = black()
+    stack.apply(buf, W, H)  # the pass on top: nothing
+    assert (buf[:H] == 16).all()
+    stack.apply(buf, W, H, under=True)
+    assert buf[10, 10] == RED_YUV[0]
+    assert stack.layer_at(0.01, 0.01) == 0 and stack.layer_at(0.9, 0.9) is None
+    stack.close()
+
+
+def test_layer_at_prefers_the_top_layer(half_red):
+    stack = OverlayStack()
+    stack.set_layers([Layer(half_red, anchor=0, size=25, margin=0), Layer(half_red, anchor=0, size=10, margin=0)])
+    stack.apply(black(), W, H)
+    assert stack.layer_at(0.01, 0.01) == 1  # both cover it: the one drawn last
+    assert stack.layer_at(0.2, 0.2) == 0
+    stack.close()
+
+
+def test_a_gif_set_to_play_once_stops_on_its_last_frame(tmp_path):
+    gif = write_gif(tmp_path / "three.gif", [(255, 0, 0), (0, 255, 0), (0, 0, 255)])
+    stack = OverlayStack()
+    stack.set_layers([Layer(gif, anchor=0, size=10, margin=0, loop=False, speed=400)])
+    media = next(iter(stack._media.values()))
+    time.sleep(1.0)  # 0.3 s of GIF at 4x
+    serial = media.frame()[1]
+    time.sleep(0.4)
+    assert media.frame()[1] == serial <= 3
+    buf = black()
+    stack.apply(buf, W, H)
+    assert int(buf[10, 10]) < 60  # blue (Y ~ 32), the last frame
+    stack.close()

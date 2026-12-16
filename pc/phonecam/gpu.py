@@ -17,6 +17,7 @@ Any GL problem raises GpuError and the caller falls back to the CPU path.
 from __future__ import annotations
 
 import logging
+import math
 import os
 
 import numpy as np
@@ -28,7 +29,7 @@ GL_TEXTURE0 = 0x84C0
 GL_UNPACK_ALIGNMENT, GL_PACK_ALIGNMENT = 0x0CF5, 0x0D05
 GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER = 0x2801, 0x2800
 GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T = 0x2802, 0x2803
-GL_NEAREST, GL_LINEAR, GL_LINEAR_MIPMAP_NEAREST = 0x2600, 0x2601, 0x2701
+GL_NEAREST, GL_LINEAR, GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR_MIPMAP_LINEAR = 0x2600, 0x2601, 0x2701, 0x2703
 GL_CLAMP_TO_EDGE = 0x812F
 GL_UNSIGNED_BYTE, GL_FLOAT = 0x1401, 0x1406
 GL_RED, GL_RG = 0x1903, 0x8227
@@ -246,6 +247,59 @@ void main() {
     o = vec4(mixed(px(texelFetch(srcTex, p, 0).r), t.r, t.a) / 255.0, 0.0, 0.0, 1.0);
 }
 """
+# Background blur: the weight a from the same table, the "colour" the picture blurred: our own half-size
+# levels (_HALF: the rounded mean of 2 x 2, edges repeated) and, per sample, levels k and k + 1 sampled
+# bilinearly at the texel centre with 8-bit weights and mixed by the fraction, all in integers, as
+# depth.blurred does it on the CPU.
+_HALF = """#version 330 core
+uniform sampler2D srcTex;
+uniform ivec2 srcSize;
+out vec4 o;
+void main() {
+    ivec2 p = 2 * ivec2(gl_FragCoord.xy);
+    ivec2 q = min(p + 1, srcSize - 1);
+    vec4 s = floor(texelFetch(srcTex, p, 0) * 255.0 + 0.5) + floor(texelFetch(srcTex, ivec2(q.x, p.y), 0) * 255.0 + 0.5)
+           + floor(texelFetch(srcTex, ivec2(p.x, q.y), 0) * 255.0 + 0.5) + floor(texelFetch(srcTex, q, 0) * 255.0 + 0.5);
+    o = floor((s + 2.0) / 4.0) / 255.0;
+}
+"""
+_BLUR_COMMON = _DEPTH_COMMON + """
+uniform sampler2D loTex, hiTex;
+uniform ivec2 loSize, hiSize;
+uniform int frac;
+ivec3 taps(int i, int nOut, int nIn) {  // left tap, right tap, right weight 0..256 (as depth._axis)
+    float pos = clamp((float(i) + 0.5) * float(nIn) / float(nOut) - 0.5, 0.0, float(nIn - 1));
+    int i0 = int(floor(pos));
+    return ivec3(i0, min(i0 + 1, nIn - 1), int(roundEven((pos - float(i0)) * 256.0)));
+}
+ivec2 at(sampler2D t, int x, int y) { vec2 v = texelFetch(t, ivec2(x, y), 0).rg; return ivec2(px(v.x), px(v.y)); }
+ivec2 bilinear(sampler2D t, ivec2 p, ivec2 n) {  // x256
+    ivec3 tx = taps(p.x, size.x, n.x), ty = taps(p.y, size.y, n.y);
+    ivec2 r0 = at(t, tx.x, ty.x) * (256 - tx.z) + at(t, tx.y, ty.x) * tx.z;
+    ivec2 r1 = at(t, tx.x, ty.y) * (256 - tx.z) + at(t, tx.y, ty.y) * tx.z;
+    return (r0 * (256 - ty.z) + r1 * ty.z + 128) >> 8;
+}
+ivec2 blurAt(ivec2 p) {
+    ivec2 v = bilinear(loTex, p, loSize);
+    if (frac > 0) v = (v * (256 - frac) + bilinear(hiTex, p, hiSize) * frac + 128) >> 8;
+    return (v + 128) >> 8;
+}
+"""
+_BLUR_LUMA = _BLUR_COMMON + """
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    o = vec4(mixed(px(texelFetch(srcTex, p, 0).r), float(blurAt(p).x), tabAt(p).a) / 255.0, 0.0, 0.0, 1.0);
+}
+"""
+_BLUR_CHROMA = _BLUR_COMMON + """
+void main() {
+    ivec2 q = ivec2(gl_FragCoord.xy);
+    float a = tabAt(q).a;
+    vec2 c = texelFetch(srcTex, q, 0).rg;
+    ivec2 b = blurAt(q);
+    o = vec4(mixed(px(c.x), float(b.x), a) / 255.0, mixed(px(c.y), float(b.y), a) / 255.0, 0.0, 1.0);
+}
+"""
 _DEPTH_CHROMA = _DEPTH_COMMON + """
 void main() {
     ivec2 q = ivec2(gl_FragCoord.xy);
@@ -255,6 +309,68 @@ void main() {
 }
 """
 GL_RGBA, GL_RGBA32F = 0x1908, 0x8814
+
+# Overlays (overlay.py): up to 4 layers per draw onto a copy of the frame, bottom first, with the CPU blend's
+# integer maths (overlay.blend): dst = (dst * (256 - a) + src * a + 128) >> 8, alpha 0..255 scaled to 0..256,
+# chroma alpha the rounded mean of the four luma alphas. Each layer: (y, alpha) RG8 at its size and its
+# (u, v) RG8 at half size; `rect` is its x, y, w, h in luma pixels (x, y even; it may reach past the edges).
+_OVER_COMMON = """#version 330 core
+uniform sampler2D dstTex, l0, l1, l2, l3, c0, c1, c2, c3;
+uniform ivec4 rect0, rect1, rect2, rect3;
+uniform int n;
+out vec4 o;
+float px(float v) { return floor(v * 255.0 + 0.5); }
+vec4 lumaOf(int i, ivec2 q) {
+    if (i == 0) return texelFetch(l0, q, 0);
+    if (i == 1) return texelFetch(l1, q, 0);
+    if (i == 2) return texelFetch(l2, q, 0);
+    return texelFetch(l3, q, 0);
+}
+vec4 chromaOf(int i, ivec2 q) {
+    if (i == 0) return texelFetch(c0, q, 0);
+    if (i == 1) return texelFetch(c1, q, 0);
+    if (i == 2) return texelFetch(c2, q, 0);
+    return texelFetch(c3, q, 0);
+}
+ivec4 rectOf(int i) { return i == 0 ? rect0 : i == 1 ? rect1 : i == 2 ? rect2 : rect3; }
+int alphaOf(int i, ivec2 q) { int a = int(px(lumaOf(i, q).g)); return a + (a >> 7); }
+"""
+_OVER_LUMA = _OVER_COMMON + """
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    int acc = int(px(texelFetch(dstTex, p, 0).r));
+    for (int i = 0; i < 4; i++) {
+        if (i >= n) break;
+        ivec4 r = rectOf(i);
+        ivec2 q = p - r.xy;
+        if (q.x < 0 || q.y < 0 || q.x >= r.z || q.y >= r.w) continue;
+        vec4 t = lumaOf(i, q);
+        int a = int(px(t.g));
+        a += a >> 7;
+        acc = (acc * (256 - a) + int(px(t.r)) * a + 128) >> 8;
+    }
+    o = vec4(float(acc) / 255.0, 0.0, 0.0, 1.0);
+}
+"""
+_OVER_CHROMA = _OVER_COMMON + """
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec2 d = texelFetch(dstTex, p, 0).rg;
+    ivec2 acc = ivec2(int(px(d.x)), int(px(d.y)));
+    for (int i = 0; i < 4; i++) {
+        if (i >= n) break;
+        ivec4 r = rectOf(i);
+        ivec2 q = p - r.xy / 2;
+        if (q.x < 0 || q.y < 0 || q.x >= r.z / 2 || q.y >= r.w / 2) continue;
+        ivec2 l = 2 * q;
+        int a = (alphaOf(i, l) + alphaOf(i, l + ivec2(0, 1)) + alphaOf(i, l + ivec2(1, 0))
+                 + alphaOf(i, l + ivec2(1, 1)) + 2) >> 2;
+        vec2 c = chromaOf(i, q).rg;
+        acc = (acc * (256 - a) + ivec2(int(px(c.x)), int(px(c.y))) * a + 128) >> 8;
+    }
+    o = vec4(vec2(acc) / 255.0, 0.0, 1.0);
+}
+"""
 
 _surface = None
 _GL = None  # PySide6.QtOpenGL, imported by prepare() so a build without it fails there, quietly
@@ -349,7 +465,8 @@ class GpuEffects:
         consts = {"shift": _CSHIFT, "bits": _CB}
         for name, src in (("luma", _LUMA), ("chroma", _CHROMA),
                           ("a_luma", _PASS_A_LUMA % consts), ("a_chroma", _PASS_A_CHROMA % consts),
-                          ("l_luma", _LENS_LUMA % consts), ("l_chroma", _LENS_CHROMA % consts)):
+                          ("l_luma", _LENS_LUMA % consts), ("l_chroma", _LENS_CHROMA % consts),
+                          ("o_luma", _OVER_LUMA), ("o_chroma", _OVER_CHROMA)):
             prog = QOpenGLShaderProgram()
             if not (prog.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Vertex, _VERTEX)
                     and prog.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Fragment, src) and prog.link()):
@@ -361,6 +478,7 @@ class GpuEffects:
         self._uploaded: dict[str, int] = {}  # name -> id() of the static array last uploaded
         self._tables = None  # the NV12Tables now in the lumaTab/chromaTab textures (compared with `is`)
         self._lens = None  # the lens.LensMap now in the lensY/lensUV textures (compared with `is`)
+        self._layers: dict[int, object] = {}  # overlay slot -> the overlay.Prepared now in its textures (`is`)
         self._fbo = self._gen(self.f.glGenFramebuffers)
         self.f.glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
         self.f.glPixelStorei(GL_PACK_ALIGNMENT, 1)
@@ -466,11 +584,14 @@ class GpuEffects:
         return self.process(frame, w, h, proc=proc)[0]
 
     def process(self, frame: np.ndarray, w: int, h: int, mirror: bool = False, flip: bool = False,
-                rotate: int = 0, tables=None, proc=None, lens=None) -> tuple[np.ndarray, int, int]:
+                rotate: int = 0, tables=None, proc=None, lens=None, under=None,
+                over=None) -> tuple[np.ndarray, int, int]:
         """The output chain on the GPU, one upload and one readback: mirror/flip/rotate (as
         transform.nv12_transform), the colour table `tables` (lut.NV12Tables, as its apply) and
         `proc`'s optical effects (looks.LookProcessor); `lens` (lens.LensMap for the output size) remaps
-        between the transform and the table. Returns (new NV12 buffer, width, height)."""
+        between the transform and the table. Overlay layers ((x, y, overlay.Prepared) lists, bottom first,
+        as OverlayStack.prepared gives them): `under` after the transform, before the lens and the table;
+        `over` after the effects. Returns (new NV12 buffer, width, height)."""
         if w % 2 or h % 2 or frame.shape != (h * 3 // 2, w) or frame.dtype != np.uint8:
             raise ValueError(f"expected a uint8 NV12 buffer of shape {(h * 3 // 2, w)}, got {frame.shape}")
         if rotate not in (0, 90, 180, 270):
@@ -486,13 +607,16 @@ class GpuEffects:
         self._texture("y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, frame[:h], linear=True)
         self._texture("uv", w // 2, h // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, frame[h:])
         in_y, in_uv = "y", "uv"
-        if mirror or flip or rotate or tables is not None or lens is not None:
+        if under:
+            self._pass_a(w, h, ow, oh, bool(mirror), bool(flip), rotate, None, None, dst=("t_y", "t_uv"))
+            in_y, in_uv = self._overlay_pass(under, "t_y", "t_uv", ow, oh)
+            if tables is not None or lens is not None:
+                self._pass_a(ow, oh, ow, oh, False, False, 0, tables, lens, src=(in_y, in_uv))
+                in_y, in_uv = "a_y", "a_uv"
+        elif mirror or flip or rotate or tables is not None or lens is not None:
             self._pass_a(w, h, ow, oh, bool(mirror), bool(flip), rotate, tables, lens)
             in_y, in_uv = "a_y", "a_uv"
-            if not effects:
-                self._read("a_y", ow, oh, GL_RED, out[:oh])
-                self._read("a_uv", ow // 2, oh // 2, GL_RG, out[oh:])
-        elif not effects:
+        elif not effects and not over:
             out[...] = frame
             return out, ow, oh
         if effects:
@@ -501,17 +625,63 @@ class GpuEffects:
                 if in_y == "y":
                     y = frame[:h]
                 else:
-                    self._read("a_y", ow, oh, GL_RED, out[:oh])
+                    self._read(in_y, ow, oh, GL_RED, out[:oh])
                     y = out[:oh]
             with proc._lock:  # same as the CPU path: one frame at a time per processor
                 fx = proc.frame_params(y, ow, oh)
-            self._effects(fx, in_y, in_uv, ow, oh, out)
+            self._effects(fx, in_y, in_uv, ow, oh, None if over else out)
+            in_y, in_uv = "out_y", "out_uv"
+        if over:
+            in_y, in_uv = self._overlay_pass(over, in_y, in_uv, ow, oh)
+        if over or not effects:
+            self._read(in_y, ow, oh, GL_RED, out[:oh])
+            self._read(in_uv, ow // 2, oh // 2, GL_RG, out[oh:])
         self._check("process")
         return out, ow, oh
 
+    def _overlay_pass(self, layers, in_y: str, in_uv: str, w: int, h: int) -> tuple[str, str]:
+        """Blend overlay layers (x, y, Prepared), bottom first, onto textures in_y / in_uv, 4 per draw;
+        returns the textures holding the result."""
+        f = self.f
+        for k, (x, y, p) in enumerate(layers):  # upload a layer's frame only when it is a new one
+            if self._layers.get(k) is not p:
+                lh, lw = p.shape
+                self._texture(f"ovl_y{k}", lw, lh, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, p.luma_rg())
+                self._texture(f"ovl_uv{k}", lw // 2, lh // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE,
+                              np.ascontiguousarray(p.uv))
+                self._layers[k] = p
+        for k in [k for k in self._layers if k >= len(layers)]:
+            del self._layers[k]  # (its textures stay for reuse)
+        flip = 0
+        for start in range(0, len(layers), 4):
+            group = layers[start:start + 4]
+            outs = (f"ov{flip}_y", f"ov{flip}_uv")
+            flip ^= 1
+            self._texture(outs[0], w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None, linear=True)
+            self._texture(outs[1], w // 2, h // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
+            for name, src, target, tw, th in (("o_luma", in_y, outs[0], w, h),
+                                              ("o_chroma", in_uv, outs[1], w // 2, h // 2)):
+                prog = self._programs[name]
+                prog.bind()
+                self._bind(prog, 0, "dstTex", src)
+                for i, (x, y, p) in enumerate(group):
+                    k = start + i
+                    self._bind(prog, 1 + i, f"l{i}", f"ovl_y{k}")
+                    self._bind(prog, 5 + i, f"c{i}", f"ovl_uv{k}")
+                    lh, lw = p.shape
+                    f.glUniform4i(prog.uniformLocation(f"rect{i}"), x, y, lw, lh)
+                for i in range(len(group), 4):  # unused samplers still need a valid texture
+                    self._bind(prog, 1 + i, f"l{i}", f"ovl_y{start}")
+                    self._bind(prog, 5 + i, f"c{i}", f"ovl_uv{start}")
+                f.glUniform1i(prog.uniformLocation("n"), len(group))
+                self._draw(prog, target, tw, th, 0, None)
+                prog.release()
+            in_y, in_uv = outs
+        return in_y, in_uv
+
     def _pass_a(self, w: int, h: int, ow: int, oh: int, mirror: bool, flip: bool, rotate: int, tables,
-                lens=None) -> None:
-        """Transform (+ lens) + colour table into the textures a_y / a_uv (no readback)."""
+                lens=None, src: tuple[str, str] = ("y", "uv"), dst: tuple[str, str] = ("a_y", "a_uv")) -> None:
+        """Transform (+ lens) + colour table from the textures `src` into `dst` (no readback)."""
         f = self.f
         if tables is not None and tables is not self._tables:  # a new bake: upload once
             self._texture("lumaTab", 1024, 1024, GL_R8, GL_RED, GL_UNSIGNED_BYTE,
@@ -523,14 +693,14 @@ class GpuEffects:
             self._texture("lensY", ow, oh, GL_RGB32F, GL_RGB, GL_FLOAT, lens.texture("luma"))
             self._texture("lensUV", ow // 2, oh // 2, GL_RGB32F, GL_RGB, GL_FLOAT, lens.texture("chroma"))
             self._lens = lens
-        self._texture("a_y", ow, oh, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None, linear=True)
-        self._texture("a_uv", ow // 2, oh // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
+        self._texture(dst[0], ow, oh, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None, linear=True)
+        self._texture(dst[1], ow // 2, oh // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
         pre = "a" if lens is None else "l"
-        for name, target, tw, th in ((pre + "_luma", "a_y", ow, oh), (pre + "_chroma", "a_uv", ow // 2, oh // 2)):
+        for name, target, tw, th in ((pre + "_luma", dst[0], ow, oh), (pre + "_chroma", dst[1], ow // 2, oh // 2)):
             prog = self._programs[name]
             prog.bind()
-            self._bind(prog, 0, "yTex", "y")
-            self._bind(prog, 1, "uvTex", "uv")
+            self._bind(prog, 0, "yTex", src[0])
+            self._bind(prog, 1, "uvTex", src[1])
             if tables is not None:
                 self._bind(prog, 2, "lumaTab", "lumaTab")
                 self._bind(prog, 3, "chromaTab", "chromaTab")
@@ -546,8 +716,9 @@ class GpuEffects:
             self._draw(prog, target, tw, th, 0, None)
             prog.release()
 
-    def _effects(self, fx, in_y: str, in_uv: str, w: int, h: int, out: np.ndarray) -> None:
-        """The look's optical effects (two passes) from textures in_y / in_uv, read back into `out`."""
+    def _effects(self, fx, in_y: str, in_uv: str, w: int, h: int, out: np.ndarray | None) -> None:
+        """The look's optical effects (two passes) from textures in_y / in_uv into out_y / out_uv, read back
+        into `out` unless that is None."""
         cw, ch = w // 2, h // 2
         f = self.f
         if fx.sharpen_k > 0 or fx.clarity_k != 0:  # blurred Y from the mipmap levels
@@ -582,7 +753,7 @@ class GpuEffects:
         f.glUniform1f(prog.uniformLocation("vignette"), float(fx.vignette))
         f.glUniform2i(prog.uniformLocation("size"), w, h)
         f.glUniform2i(prog.uniformLocation("noiseOff"), ox, oy)
-        self._draw(prog, "out_y", w, h, GL_RED, out[:h])
+        self._draw(prog, "out_y", w, h, GL_RED, None if out is None else out[:h])
         prog.release()
 
         prog = self._programs["chroma"]
@@ -601,7 +772,7 @@ class GpuEffects:
         f.glUniform1f(prog.uniformLocation("aberration"), float(fx.aberration))
         f.glUniform2i(prog.uniformLocation("offU"), cx, cy)
         f.glUniform2i(prog.uniformLocation("offV"), (cx + 31) % 64, (cy + 17) % 64)
-        self._draw(prog, "out_uv", cw, ch, GL_RG, out[h:])
+        self._draw(prog, "out_uv", cw, ch, GL_RG, None if out is None else out[h:])
         prog.release()
 
     def depth(self, frame: np.ndarray, w: int, h: int, dmap: np.ndarray, tables) -> np.ndarray:
@@ -613,7 +784,8 @@ class GpuEffects:
             raise GpuError("could not make the OpenGL context current")
         progs = self.__dict__.setdefault("_depth_progs", {})
         if not progs:  # compiled on first use
-            for name, src in (("luma", _DEPTH_LUMA), ("chroma", _DEPTH_CHROMA)):
+            for name, src in (("luma", _DEPTH_LUMA), ("chroma", _DEPTH_CHROMA), ("b_luma", _BLUR_LUMA),
+                              ("b_chroma", _BLUR_CHROMA), ("half", _HALF)):
                 prog = _GL.QOpenGLShaderProgram()
                 if not (prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Vertex, _VERTEX)
                         and prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Fragment, src)
@@ -631,17 +803,43 @@ class GpuEffects:
         if tables is not seen[1]:
             self._texture("depthTab", 256, 1, GL_RGBA32F, GL_RGBA, GL_FLOAT, tables.texture())
         self._depth_seen = (dmap, tables)
+        blur = tables.blur > 0
+        levels: dict[str, list] = {}
+        if blur:  # half-size levels of each plane up to floor(lod) + 1
+            k = int(math.floor(tables.blur))
+            half = progs["half"]
+            for plane, (pw, ph, internal, fmt) in (("y", (w, h, GL_R8, GL_RED)),
+                                                   ("uv", (w // 2, h // 2, GL_RG8, GL_RG))):
+                chain = [(plane, pw, ph)]
+                for lvl in range(1, k + 2):
+                    src, sw, sh = chain[-1]
+                    name, nw, nh = f"blur_{plane}{lvl}", max(1, sw // 2), max(1, sh // 2)
+                    self._texture(name, nw, nh, internal, fmt, GL_UNSIGNED_BYTE, None)
+                    half.bind()
+                    self._bind(half, 0, "srcTex", src)
+                    self.f.glUniform2i(half.uniformLocation("srcSize"), sw, sh)
+                    self._draw(half, name, nw, nh, 0, None)
+                    half.release()
+                    chain.append((name, nw, nh))
+                levels[plane] = chain
         self._texture("out_y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None)
         self._texture("out_uv", w // 2, h // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
         out = np.empty((h * 3 // 2, w), np.uint8)
         for name, src, target, tw, th, fmt, dst in (("luma", "y", "out_y", w, h, GL_RED, out[:h]),
                                                     ("chroma", "uv", "out_uv", w // 2, h // 2, GL_RG, out[h:])):
-            prog = progs[name]
+            prog = progs[("b_" if blur else "") + name]
             prog.bind()
             self._bind(prog, 0, "srcTex", src)
             self._bind(prog, 1, "depthTex", "depth")
             self._bind(prog, 2, "depthTab", "depthTab")
             self.f.glUniform2i(prog.uniformLocation("size"), tw, th)
+            if blur:
+                chain = levels[src]
+                k = int(math.floor(tables.blur))
+                for unit, uniform, (tex, lw, lh) in ((3, "lo", chain[k]), (4, "hi", chain[k + 1])):
+                    self._bind(prog, unit, uniform + "Tex", tex)
+                    self.f.glUniform2i(prog.uniformLocation(uniform + "Size"), lw, lh)
+                self.f.glUniform1i(prog.uniformLocation("frac"), int(round((tables.blur - k) * 256)))
             self._draw(prog, target, tw, th, fmt, dst)
             prog.release()
         self._check("depth")

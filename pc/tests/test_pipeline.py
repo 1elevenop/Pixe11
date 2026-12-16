@@ -951,3 +951,44 @@ def test_overlays_go_on_after_the_mirror_and_before_the_aspect_bars(tmp_path):
     assert buf[20, 40] == 63  # red layer at the top left, where it was put
     assert buf[200, 40] > 200 and buf[200, 600] < 30  # the picture itself is mirrored
     stack.close()
+
+
+def test_a_layer_under_the_effects_gets_the_colour_table(tmp_path, monkeypatch):
+    from phonecam import gpu
+    from phonecam.overlay import Layer, OverlayStack
+    from test_overlay import write_png
+
+    monkeypatch.setattr(gpu, "available", lambda: False)
+    rgba = np.zeros((20, 40, 4), np.uint8)
+    rgba[...] = (255, 0, 0, 255)
+    red = write_png(tmp_path / "red.png", rgba)
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    frame = av.VideoFrame.from_ndarray(np.zeros((360, 640, 3), np.uint8), format="rgb24").reformat(format="nv12")
+    p.set_colour(WhiteTable())
+    stack = OverlayStack()
+    p.set_overlays(stack)
+    stack.set_layers([Layer(red, anchor=0, size=25, margin=0)])
+    assert p._transformed(frame)[0][20, 40] == 63  # on top: red stays red
+    stack.set_layers([Layer(red, anchor=0, size=25, margin=0, under=True)])
+    assert p._transformed(frame)[0][20, 40] == 235  # under: the table paints it white like the rest
+    stack.close()
+
+
+def test_peaking_tints_only_the_preview():
+    p = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    got = []
+    p.on_preview = got.append
+    p._call = lambda fn, *a: fn(*a)
+    img = np.zeros((360, 640, 3), np.uint8)
+    img[:, 320:] = 255
+    frame = av.VideoFrame.from_ndarray(img, format="rgb24").reformat(format="nv12")
+    out = p._transformed(frame)
+    p._preview(frame, out)
+    p.set_peaking((0, 0, 255))
+    p._preview(frame, out)
+    assert not (got[0] == (0, 0, 255)).all(-1).any()
+    assert (got[1][:, 319:321] == (0, 0, 255)).all()  # the edge, tinted
+    assert (got[1][:, :300] == got[0][:, :300]).all()
+    p.set_peaking(None)
+    p._preview(frame, out)
+    assert (got[2] == got[0]).all()

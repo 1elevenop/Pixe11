@@ -92,16 +92,17 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
    phone's audio and VB-Cable (§5)
 22. ❌ The same voice effects on PCs without an NVIDIA GPU (AMD, Intel, no GPU), with a CPU fallback (§5)
 23. ✅ Simpler Effects card for people who don't know photo editing: fewer sliders in front, the rest behind
-   "Advanced" (§6, 2026-12-11; screenshots and README table still to update)
+   "Advanced" (§6, 2026-12-11; screenshots and README table 2026-12-16)
 24. ✅ ASCII live effect with its own settings (§7 A, 2026-12-12)
 25. ✅ Photo and record buttons at the bottom centre of the preview, save folders in Settings (§7 B, 2026-12-11)
-26. ✅ Heat (thermal) and depth effects (§7 C, 2026-12-12; depth background blur later)
+26. ✅ Heat (thermal) and depth effects (§7 C, 2026-12-12; depth background blur 2026-12-16)
 27. ✅ Fisheye lens effect (§7 D, 2026-12-12)
-28. ✅ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A, 2026-12-12; focus peaking still open)
+28. ✅ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A, 2026-12-12; focus peaking 2026-12-16)
 29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
    VB-CABLE how-to; saves battery (§8 B; built 2026-12-12 and checked on the Redmi; left: the battery measurement)
-30. ❌ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C; first version 2026-12-12:
-   card 07 with layers, anchors, size, margin, opacity; left: drag on the preview, rotation, chroma key, presets, GPU pass)
+30. ✅ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C; first version 2026-12-12:
+   card 07 with layers, anchors, size, margin, opacity; 2026-12-16: drag on the preview, rotation, speed / play once,
+   chroma key, under the effects, saved with presets, the GPU pass and its 1080p60 measurement)
 
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
 phones, a real low-end phone for the 720p fallback, the native Zoom and Teams apps and the Windows 10 path,
@@ -496,7 +497,7 @@ models take. The effects run on the PC, not the phone, so the phone's load does 
 - ❌ Measure CPU load and delay on a slower PC so the fallback does not make the video stutter
 - ❌ Same test clips as A; write down how close the CPU result comes to Maxine
 
-### 6. Simpler Effects card (requested 2026-12-11) ✅ (2026-12-11, except the last line)
+### 6. Simpler Effects card (requested 2026-12-11) ✅ (2026-12-11; screenshots and README 2026-12-16)
 Card 06 has about 60 sliders today (6 light & tone, 4 colour, 24 colour mix, 14 colour grading, 12 spatial and
 frame). That is a lot for someone who just wants to look better on a call. Plan: a short **Simple** view by default,
 with everything else behind an **Advanced** switch. Nothing is deleted from the engine, so looks, presets and
@@ -513,9 +514,11 @@ saved values keep working; a preset can still set hidden sliders.
 - ✅ A one-line hint under each Simple slider ("Makes the picture warmer or cooler")
 - ✅ If a hidden slider is not at 0, show "Advanced settings in use" so the picture never changes for no
   visible reason; Reset all still resets everything
-- ❌ Update the tests, the screenshots (`pc/tools/screenshots.py`) and the README feature table
+- ✅ Update the tests, the screenshots (`pc/tools/screenshots.py`) and the README feature table (2026-12-16: the
+  shots re-rendered, a new `effects.png` of card 06's Simple view in the README; the table names the Simple
+  sliders and adds Effects, Overlays and Photo and record rows)
 
-### 7. More features (requested 2026-12-11) ✅ (2026-12-12; depth background blur later)
+### 7. More features (requested 2026-12-11) ✅ (2026-12-12; depth background blur 2026-12-16)
 New effects go in the same chain as the others (`pipeline._transformed`), on the GPU first with a CPU fallback,
 and each must keep 1080p at 30 fps (aim 60). They are styles, so each one is a single switch or choice in the
 Simple view (§6), with its settings shown only while it is on. Done: the Simple view shows Heat, ASCII, Lens and
@@ -557,7 +560,7 @@ Depth, each with its settings only while on; they do not count as "Advanced sett
   `test_pipeline.py::test_photo_and_recorder_get_the_output_frames`, `test_ui.py` capture tests (fake phone ->
   photo + video with audio -> disconnect while recording)
 
-**C. Heat and depth effects** ✅ (2026-12-12; background blur later)
+**C. Heat and depth effects** ✅ (2026-12-12; background blur 2026-12-16)
 - ✅ Heat (thermal camera look, `heat.py`): brightness mapped to a heat palette (black → purple → red → yellow → white;
   also Ironbow, Rainbow, White-hot, Black-hot). It is a colour function, so it bakes into the one colour table and
   costs nothing extra per frame. Settings: palette, range, blend with the original. It is a look, not real
@@ -568,7 +571,11 @@ Depth, each with its settings only while on; they do not count as "Advanced sett
   Depth fog either way (maps at 15/s GPU, 10/s CPU, smoothed). ONNX Runtime with DirectML, so it works on NVIDIA,
   AMD and Intel GPUs; the CPU is the fallback
 - ✅ Depth uses: "Depth view" (depth shown as colours, near = warm, far = cool), "Depth fog" (far parts fade into
-  a colour) and, later, background blur ❌ (the "Background blur" idea from §3's dropped list)
+  a colour) and ✅ "Background blur" (2026-12-16; the idea from §3's dropped list): far parts go soft, near ones
+  stay sharp. Settings: Distance (where the background starts) and Blur (0..100 = level 2..5 of a half-size
+  chain). The levels are our own shader passes (2 x 2 means) sampled with integer bilinear taps and mixed by the
+  fraction, so the CPU copy (`depth.blurred`) is within 2 code values (driver mipmaps differed by up to 30 at
+  odd level sizes). Measured at 1080p: GPU 1.6-1.7 ms (fog 1.2 ms); CPU 52 ms (row stripes over threads)
 - ✅ Check the model's licence before bundling, and the download size it adds
 
 **D. Fisheye lens effect** ✅ (2026-12-12)
@@ -592,10 +599,14 @@ greyed out on fixed-focus lenses; the phone app has no focus control of its own.
   moves at Camera2's own pace (no extra easing)
 - ✅ Remember the focus per camera (lens) on the phone: each lens opens with its last setting, Auto or a distance
   (`Focus.kt`, prefs `focus_<lens id>`), also for a new client
-- ❌ Optional: focus peaking on the PC preview (edges in focus tinted) while the slider moves, to see what is sharp
+- ✅ Optional: focus peaking on the PC preview (edges in focus tinted) while the slider moves, to see what is sharp
+  (2026-12-16, `peaking.py`): the sharpest luma edges in the accent colour, on the preview only, while the Focus
+  slider moves and 1.5 s after; 7.7 ms per 960x540 preview frame
 - ✅ Checked on the Redmi (2026-12-12, release build): the phone's slider set 8 dpt / "13 cm" and STATUS said 8;
   the PC's `focus_distance{2}` moved the phone's card to "50 cm"; a reconnect kept the lens's 8 dpt
-- ❌ Check on the S25 Ultra's hidden lenses (`"0:7"` style ids) and the Redmi; fixed-focus lenses keep it hidden
+- ❌ Check on the S25 Ultra's hidden lenses (`"0:7"` style ids); ✅ the Redmi (2026-12-16, 0.4.0 release build,
+  LineageOS): HELLO lists Back (`focus_min_diopters` 10, so Focus shows, down to 10 cm) and Front (null:
+  fixed-focus, Focus stays hidden); no hidden physical lenses on this build
 
 **B. Microphone off by default (phone and PC)**
 The phone mic is on today: the phone records and sends audio as soon as it streams. Off by default saves battery
@@ -626,17 +637,30 @@ Pictures on top of the camera picture, for a logo, a frame, a name tag, an anima
   named under the list)
 - ✅ Each layer: position (9 anchors), size (% of the frame width), margin, opacity; PNG / WebP / GIF transparency kept;
   GIFs and videos loop at their own speed
-- ❌ Still to do per layer: drag it on the preview, rotation, play once / speed, chroma key (green screen)
+- ✅ Per layer (2026-12-16): drag it on the preview (an offset from its anchor, saved when the drag ends; picking a
+  position resets it), rotation (-180..180°, bilinear on premultiplied colour, quarter turns exact), speed
+  (0.25-4×) and "Play once" for GIFs and videos (the last frame stays), chroma key (green or blue screen, with an
+  amount and spill removal). Measured: a full-frame 1080p video keyed plays 27 of 30 fps on its thread; turned
+  by 15° it uses the nearest pixel (boxes over 1 MP) and plays ~18 fps; a 20% logo turns in ~5 ms once
 - ✅ Where in the chain: after every effect (colour table, look, depth, ASCII), so a logo keeps its colours, and before
-  the aspect bars (`Pipeline._transformed`); ❌ an option per layer "under the effects"
+  the aspect bars (`Pipeline._transformed`); ✅ an option per layer "Under the effects" (2026-12-16): blended
+  after the transform and Zoom, before the colour table, so the look applies to it; it takes the CPU-transform
+  route like Zoom (the GPU then does colour + effects)
 - ✅ CPU for now (`overlay.py`): each GIF / video plays on its own thread, which also converts each new frame to
   NV12 + alpha at the layer's size, so the video thread only blends the layer's rectangle (integer maths, the layer's
   half precomputed, an opaque layer copied, big layers in row stripes over threads). Measured at 1080p (with the full
   test suite running alongside): a 20% PNG logo 0.5 ms; logo + GIF + a full-frame 1080p video at 50% opacity 7.8 ms
   mean, spikes to ~18 ms (p95) while the player converts
-- ❌ GPU: each layer is a texture drawn in one extra pass (alpha blend in NV12); animated layers are decoded on
-  their own thread (reuse `sources.py`'s GIF/video reader) and only the current frame is uploaded. CPU fallback:
-  a pre-converted NV12 + alpha copy blended in place
+- ✅ GPU (2026-12-16): the layers are drawn inside the GPU chain's one job (`gpu.GpuEffects._overlay_pass`), 4
+  per draw, with the CPU blend's integer maths, so the result is the CPU's bytes exactly (`test_gpu.py`); layers
+  on top after the effects, layers under the effects between the transform and the colour table (the one-pass
+  chain stays). A layer's frame is uploaded only when it changes; its (Y, alpha) texture is made on its player
+  thread. With Depth or ASCII on, or while a colour change fades, the CPU blend still does it
 - ✅ Mirror: overlays are never mirrored (text stays readable) even when the picture is
-- ✅ Photos and recordings include the overlays (they take the output frame); ❌ saved with presets
-- ❌ Measure: 1080p60 with 3 layers (one 1080p video) must stay at 60 fps on the GPU
+- ✅ Photos and recordings include the overlays (they take the output frame); ✅ saved with presets
+  (2026-12-16; JSON key `overlays`, optional: a preset without layers leaves the current ones alone)
+- ✅ Measure (2026-12-16, `tools/bench_overlays.py`: the whole chain at 1080p, 60 frames/s, Portra 400 + Mirror;
+  RTX 3080 Ti): no overlays 8.5 ms mean (2.3% of frames over 16.7 ms); logo + GIF + full-frame 1080p video at 50%
+  on top 11.1 ms (2.0% over; 13.0 ms and 6% before the GPU pass); the same with the logo under the effects
+  12.3 ms (3.0% over; 17.8 ms and 60% before). The CPU alone takes 19 ms without overlays, so 1080p60 needs the
+  GPU anyway
