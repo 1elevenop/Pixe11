@@ -97,7 +97,7 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 25. ✅ Photo and record buttons at the bottom centre of the preview, save folders in Settings (§7 B, 2026-12-11)
 26. ✅ Heat (thermal) and depth effects (§7 C, 2026-12-12; depth background blur 2026-12-16)
 27. ✅ Fisheye lens effect (§7 D, 2026-12-12)
-28. ✅ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A, 2026-12-12; focus peaking still open)
+28. ✅ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A, 2026-12-12; focus peaking 2026-12-16)
 29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
    VB-CABLE how-to; saves battery (§8 B; built 2026-12-12 and checked on the Redmi; left: the battery measurement)
 30. ✅ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C; first version 2026-12-12:
@@ -597,7 +597,9 @@ greyed out on fixed-focus lenses; the phone app has no focus control of its own.
   moves at Camera2's own pace (no extra easing)
 - ✅ Remember the focus per camera (lens) on the phone: each lens opens with its last setting, Auto or a distance
   (`Focus.kt`, prefs `focus_<lens id>`), also for a new client
-- ❌ Optional: focus peaking on the PC preview (edges in focus tinted) while the slider moves, to see what is sharp
+- ✅ Optional: focus peaking on the PC preview (edges in focus tinted) while the slider moves, to see what is sharp
+  (2026-12-16, `peaking.py`): the sharpest luma edges in the accent colour, on the preview only, while the Focus
+  slider moves and 1.5 s after; 7.7 ms per 960x540 preview frame
 - ✅ Checked on the Redmi (2026-12-12, release build): the phone's slider set 8 dpt / "13 cm" and STATUS said 8;
   the PC's `focus_distance{2}` moved the phone's card to "50 cm"; a reconnect kept the lens's 8 dpt
 - ❌ Check on the S25 Ultra's hidden lenses (`"0:7"` style ids); ✅ the Redmi (2026-12-16, 0.4.0 release build,

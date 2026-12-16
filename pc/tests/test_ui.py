@@ -336,6 +336,16 @@ def test_overlay_layer_settings_drag_and_presets(qapp, settings, tmp_path, monke
     win.close()
 
 
+def test_focus_peaking_while_the_focus_slider_moves(qapp, settings):
+    win, _ = make_window(settings)
+    assert win._pipeline._peaking is None
+    win.controls.focus.slider.actionTriggered.emit(1)
+    assert win._pipeline._peaking is not None and win._peaking_off.isActive()
+    win._peaking_off.timeout.emit()
+    assert win._pipeline._peaking is None
+    win.close()
+
+
 def test_focus_distance_in_words():
     from phonecam.controls import focus_label
 

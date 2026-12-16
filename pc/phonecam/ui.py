@@ -448,6 +448,13 @@ class MainWindow(QMainWindow):
             stored = []
         self.controls.overlays.set_layers(overlay.layers_from_json(stored))
         self.controls.overlays.changed.connect(self._on_overlays_changed)
+        # Focus peaking: while the user moves the Focus slider (and 1.5 s after), the preview tints what is sharp
+        self._peaking_off = QTimer(self)
+        self._peaking_off.setSingleShot(True)
+        self._peaking_off.setInterval(1500)
+        self._peaking_off.timeout.connect(lambda: self._pipeline.set_peaking(None))
+        self.controls.focus.slider.actionTriggered.connect(self._on_focus_moved)
+        self.controls.focus.slider.sliderReleased.connect(self._on_focus_moved)
         self._on_overlays_changed(self.controls.overlays.layers(), save=False)
         self.preview.can_drag = lambda x, y: self._connected and self._overlays.layer_at(x, y) is not None
         self.preview.drag_started.connect(self._on_overlay_drag_started)
@@ -1619,6 +1626,11 @@ class MainWindow(QMainWindow):
     def _ask_text(self, title: str, label: str, text: str = "") -> str | None:
         value, ok = QInputDialog.getText(self, title, label, text=text)
         return value if ok else None
+
+    def _on_focus_moved(self, *_args) -> None:
+        c = QColor(theme.COLORS["accent"])
+        self._pipeline.set_peaking((c.red(), c.green(), c.blue()))
+        self._peaking_off.start()
 
     def _on_overlay_drag_started(self, x: float, y: float) -> None:
         i = self._overlays.layer_at(x, y)

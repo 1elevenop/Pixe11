@@ -27,7 +27,7 @@ import numpy as np
 
 from .audio import MIC_FALLBACK, AudioOut
 from .decoder import Decoder
-from . import depth, gpu, lens
+from . import depth, gpu, lens, peaking
 from .lut import NV12Tables
 from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
@@ -200,6 +200,7 @@ class Pipeline:
         self._ascii = None  # ascii_fx.AsciiRenderer after the look, before the bars (None = off)
         self._overlays = None  # overlay.OverlayStack: after every effect, before the bars
         self._over_done = False  # this frame's layers on top were drawn by the GPU chain
+        self._peaking: tuple[int, int, int] | None = None  # focus peaking colour on the preview (set_peaking)
         self._source = None  # the running local source (sources.py), if any
         self._recorder = None  # capture.Recorder: output frames (and the phone's mic) while it records
         self._photo = None  # a callback(nv12, w, h) waiting for the next output frame (take_photo)
@@ -274,6 +275,11 @@ class Pipeline:
         self._thread = threading.Thread(target=self._source_loop, args=(source,), name="phonecam-source",
                                         daemon=True)
         self._thread.start()
+
+    def set_peaking(self, colour: tuple[int, int, int] | None) -> None:
+        """Tint the sharpest edges of the preview in `colour` (peaking.py) while the Focus slider moves;
+        None = off. The camera output never gets it."""
+        self._peaking = colour
 
     def set_overlays(self, stack) -> None:
         """The overlay.OverlayStack blended on every output frame (None = none). Its layers change under its
@@ -870,6 +876,9 @@ class Pipeline:
             pw, ph = PREVIEW_MAX_W, max(2, round(h * PREVIEW_MAX_W / w / 2) * 2)
         img = src.reformat(width=pw, height=ph, format="rgb24", src_colorspace="ITU709",
                            src_color_range="MPEG").to_ndarray()
+        colour = self._peaking
+        if colour is not None:
+            img = peaking.mark(img, colour)
         self._call(self.on_preview, img)
 
     def _emit_stats(self, fps: float, mbps: float, hw: bool, vcam_error: str) -> None:
