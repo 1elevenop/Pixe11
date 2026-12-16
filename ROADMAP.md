@@ -17,6 +17,21 @@ below point there).
 - ❌ Keep or remove `docs/superpowers/` and `CLAUDE.md` in the public repo (it is already public; removing them now
   doesn't take them out of the history)
 
+**USB cable mode** (requested 2026-12-16; today USB works only by hand: `adb forward tcp:4747 tcp:4747` in a terminal,
+then connect to 127.0.0.1, which needs adb and USB debugging)
+- ❌ A "USB" choice in PC card 01 next to Wi-Fi: plug the phone in, press Start on it, and the PC finds it and
+  connects, with no Wi-Fi, no typed address and no terminal. Same protocol over the cable (TCP 4747), so the phone
+  side barely changes; the stream is also private over USB (nothing on the LAN)
+- ❌ Route 1, USB tethering (no developer mode): the phone's own "USB tethering" makes a small network over the cable;
+  the phone app shows that address and advertises it over mDNS, and the PC lists it as "<phone> (USB)". Check it
+  works with the phone's Wi-Fi off and on Windows without extra drivers (RNDIS)
+- ❌ Route 2, adb (for phones where tethering is blocked): the PC runs `adb forward` itself when it sees a phone with
+  USB debugging allowed, and explains the one-time steps when it isn't. Check whether adb (platform-tools) may be
+  bundled in `Pixe11-windows.zip` or must be downloaded on first use
+- ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 bitrates; and whether the phone charges
+  while streaming over the cable
+- ❌ README (quick start, troubleshooting), phone card 01 hint, tests
+
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)
 - ❌ NVIDIA GPU: NVIDIA Maxine Audio Effects SDK. Find which effects ship (noise removal, dereverb, studio voice) and
   which GPUs it needs; check whether its runtime and models may be bundled and how big they are; hook it in (Python
