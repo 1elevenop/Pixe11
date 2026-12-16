@@ -278,7 +278,7 @@ def work():
         calls = []
         if use_gpu:
             real = pl._gpu_chain
-            pl._gpu_chain = lambda *a: (calls.append(a[-1]), real(*a))[1]
+            pl._gpu_chain = lambda *a, **k: (calls.append(a[-1]), real(*a, **k))[1]
         setup(pl)
         out = pl._transformed(av_frame)
         used = pl._gpu_used
@@ -488,3 +488,126 @@ def test_gpu_depth_matches_the_cpu(depth_gpu_results):
 def test_pipeline_sends_depth_to_the_gpu(depth_gpu_results):
     r = depth_gpu_results["pipe"]
     assert r["gpu_called"] == 1 and r["max"] <= 4, r
+
+
+_OVERLAY_SCRIPT = r"""
+import json, sys, threading
+import numpy as np
+from PySide6.QtGui import QGuiApplication
+app = QGuiApplication([])
+from phonecam import gpu, looks
+from phonecam.effects import Adjustments, bake, film_processor
+from phonecam.lut import rgb_to_nv12
+from phonecam.overlay import Layer, OverlayStack, blend
+from phonecam.transform import nv12_transform
+if not gpu.prepare():
+    print(json.dumps({"skip": "no OpenGL 3.3"})); sys.exit(0)
+sys.path.insert(0, "tests")
+from test_overlay import write_png
+import tempfile, os
+W, H = 640, 360
+x = np.linspace(0, 1, W, dtype=np.float32); y = np.linspace(0, 1, H, dtype=np.float32)[:, None]
+rgb = np.stack([np.broadcast_to(x, (H, W)), np.broadcast_to(y, (H, W)),
+                np.broadcast_to(0.5 + 0.4 * np.sin(x * 20) * y, (H, W))], -1)
+frame = rgb_to_nv12(np.clip(rgb, 0, 1).astype(np.float32))
+tab = bake(Adjustments(exposure=.4, saturation=30))
+d = tempfile.mkdtemp()
+soft = np.zeros((60, 120, 4), np.uint8)
+soft[..., 0] = np.linspace(0, 255, 120, dtype=np.uint8); soft[..., 1] = 200; soft[..., 2] = 40
+soft[..., 3] = np.linspace(0, 255, 60, dtype=np.uint8)[:, None]  # an alpha ramp
+solid = np.zeros((40, 40, 4), np.uint8); solid[...] = (30, 60, 230, 255)
+A, B = write_png(os.path.join(d, "soft.png"), soft), write_png(os.path.join(d, "solid.png"), solid)
+layers = [Layer(A, anchor=0, size=30, margin=0, dx=-30, dy=-20),  # past the top-left edge
+          Layer(B, anchor=8, size=15, margin=0, opacity=60, rotation=20),
+          Layer(A, anchor=4, size=40), Layer(B, anchor=2, size=10, dx=60),  # past the right edge
+          Layer(A, anchor=6, size=25, key=1)]  # five: two draws
+res = {}
+def work():
+    g = gpu.GpuEffects()
+    stack = OverlayStack(); stack.set_layers(layers)
+    on = stack.prepared(W, H)
+    # the layers alone (mirror only): the CPU's bytes exactly
+    cpu, _, _ = nv12_transform(frame, W, H, True, False, 0)
+    cpu = cpu.copy()
+    for lx, ly, p in on: blend(cpu, W, H, lx, ly, p)
+    res["over_exact"] = int(np.abs(cpu.astype(int) - g.process(frame, W, H, True, over=on)[0].astype(int)).max())
+    # under the colour table, then the table: exact too
+    cpu, _, _ = nv12_transform(frame, W, H, True, False, 0)
+    cpu = cpu.copy()
+    for lx, ly, p in on: blend(cpu, W, H, lx, ly, p)
+    cpu = tab.apply(cpu, W, H)
+    res["under_exact"] = int(np.abs(cpu.astype(int) - g.process(frame, W, H, True, tables=tab, under=on)[0].astype(int)).max())
+    # with a look: under + over around the effects, within the effects' own few code values
+    mk = lambda: film_processor(looks.LOOKS_BY_KEY["portra400"], 1.0, Adjustments(), seed=5)
+    cpu = nv12_transform(frame, W, H, False, False, 90)[0].copy()
+    ow, oh = H, W
+    on2 = stack.prepared(ow, oh)
+    for lx, ly, p in on2: blend(cpu, ow, oh, lx, ly, p)
+    cpu = mk().apply(tab.apply(cpu, ow, oh), ow, oh)
+    for lx, ly, p in on2[:2]: blend(cpu, ow, oh, lx, ly, p)
+    out = g.process(frame, W, H, False, False, 90, tables=tab, proc=mk(), under=on2, over=on2[:2])[0]
+    dd = np.abs(cpu.astype(int) - out.astype(int))
+    res["look"] = {"max": int(dd.max()), "mean": float(dd.mean())}
+    # the pipeline hands the layers to the GPU and does not blend them again
+    import av
+    from test_pipeline import FakeAudio, Opener
+    from phonecam.pipeline import Pipeline
+    from phonecam.vcam import VirtualCamOutput
+    av_frame = av.VideoFrame.from_ndarray(frame, format="nv12")
+    def run(use_gpu, under):
+        gpu.set_enabled(use_gpu)
+        Pipeline.FADE_S = 0  # no fade in (conftest does the same for the tests in-process)
+        pl = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+        st = OverlayStack(); st.set_layers([Layer(A, anchor=0, size=30, under=under), Layer(B, size=20)])
+        pl.set_overlays(st); pl.set_transform(True, False, 0); pl.set_colour(tab)
+        pl.set_look(film_processor(looks.LOOKS_BY_KEY["portra400"], 1.0, Adjustments(), seed=5))
+        cpu_blends = []
+        real = st.apply
+        st.apply = lambda *a, **k: (cpu_blends.append(k.get("under", False)), real(*a, **k))[1]
+        out = pl._transformed(av_frame)[0]
+        used = pl._gpu_used
+        pl._gpu_release(); st.close()
+        return out, used, cpu_blends
+    for under in (False, True):
+        gb, gused, gblends = run(True, under)
+        cb, _, _ = run(False, under)
+        dd = np.abs(gb.astype(int) - cb.astype(int))
+        res[f"pipe:{'under' if under else 'top'}"] = {"gpu_used": gused, "cpu_blends": gblends,
+                                                     "max": int(dd.max()), "mean": float(dd.mean())}
+    gpu.set_enabled(True)
+    stack.close(); g.close()
+t = threading.Thread(target=work); t.start(); t.join()
+print(json.dumps(res))
+"""
+
+
+@pytest.fixture(scope="module")
+def overlay_gpu_results():
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    env.pop("PIXE11_NO_GPU", None)
+    try:
+        run = subprocess.run([sys.executable, "-c", _OVERLAY_SCRIPT], cwd=PC, env=env, capture_output=True,
+                             text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        pytest.skip("GPU overlay check timed out")
+    lines = [ln for ln in run.stdout.splitlines() if ln.startswith("{")]
+    if run.returncode != 0 or not lines:
+        pytest.skip(f"GPU overlay check could not run: {run.stderr[-400:]}")
+    res = json.loads(lines[-1])
+    if "skip" in res:
+        pytest.skip(res["skip"])
+    return res
+
+
+def test_gpu_overlays_give_the_cpu_bytes(overlay_gpu_results):
+    assert overlay_gpu_results["over_exact"] == 0  # 5 layers (two draws), clipped at the edges
+    assert overlay_gpu_results["under_exact"] == 0  # under the colour table
+    r = overlay_gpu_results["look"]
+    assert r["max"] <= 3 and r["mean"] < 0.5, r
+
+
+def test_pipeline_sends_the_overlays_to_the_gpu(overlay_gpu_results):
+    for name in ("pipe:top", "pipe:under"):
+        r = overlay_gpu_results[name]
+        assert r["gpu_used"] and r["cpu_blends"] == [], (name, r)  # drawn in the GPU job, not again on the CPU
+        assert r["max"] <= 3 and r["mean"] < 0.5, (name, r)

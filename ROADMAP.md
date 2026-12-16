@@ -100,9 +100,9 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 28. ✅ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A, 2026-12-12; focus peaking still open)
 29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
    VB-CABLE how-to; saves battery (§8 B; built 2026-12-12 and checked on the Redmi; left: the battery measurement)
-30. ❌ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C; first version 2026-12-12:
+30. ✅ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C; first version 2026-12-12:
    card 07 with layers, anchors, size, margin, opacity; 2026-12-16: drag on the preview, rotation, speed / play once,
-   chroma key, under the effects, saved with presets; left: the GPU pass and an end-to-end 1080p60 measurement)
+   chroma key, under the effects, saved with presets, the GPU pass and its 1080p60 measurement)
 
 Dropped from the list (2026-12-04, the user's call; marked ➖ in their sections): real Pixel / Android 9-15
 phones, a real low-end phone for the 720p fallback, the native Zoom and Teams apps and the Windows 10 path,
@@ -641,13 +641,16 @@ Pictures on top of the camera picture, for a logo, a frame, a name tag, an anima
   half precomputed, an opaque layer copied, big layers in row stripes over threads). Measured at 1080p (with the full
   test suite running alongside): a 20% PNG logo 0.5 ms; logo + GIF + a full-frame 1080p video at 50% opacity 7.8 ms
   mean, spikes to ~18 ms (p95) while the player converts
-- ❌ GPU: each layer is a texture drawn in one extra pass (alpha blend in NV12); animated layers are decoded on
-  their own thread (reuse `sources.py`'s GIF/video reader) and only the current frame is uploaded. CPU fallback:
-  a pre-converted NV12 + alpha copy blended in place
+- ✅ GPU (2026-12-16): the layers are drawn inside the GPU chain's one job (`gpu.GpuEffects._overlay_pass`), 4
+  per draw, with the CPU blend's integer maths, so the result is the CPU's bytes exactly (`test_gpu.py`); layers
+  on top after the effects, layers under the effects between the transform and the colour table (the one-pass
+  chain stays). A layer's frame is uploaded only when it changes; its (Y, alpha) texture is made on its player
+  thread. With Depth or ASCII on, or while a colour change fades, the CPU blend still does it
 - ✅ Mirror: overlays are never mirrored (text stays readable) even when the picture is
 - ✅ Photos and recordings include the overlays (they take the output frame); ✅ saved with presets
   (2026-12-16; JSON key `overlays`, optional: a preset without layers leaves the current ones alone)
-- ❌ Measure: 1080p60 with 3 layers (one 1080p video) must stay at 60 fps on the GPU. Measured the CPU blend
-  instead (2026-12-16, 1080p at 60 calls/s): logo + GIF + full-frame 1080p video at 50% 3.1 ms mean, p95 5.8 ms,
-  max 19 ms (0.3% of frames over 16.7 ms); rotated logo + GIF + keyed 1080p video 4.0 ms mean, p95 8.9 ms. So the
-  GPU pass above isn't built yet; an end-to-end 1080p60 run with a look and 3 layers is still to do
+- ✅ Measure (2026-12-16, `tools/bench_overlays.py`: the whole chain at 1080p, 60 frames/s, Portra 400 + Mirror;
+  RTX 3080 Ti): no overlays 8.5 ms mean (2.3% of frames over 16.7 ms); logo + GIF + full-frame 1080p video at 50%
+  on top 11.1 ms (2.0% over; 13.0 ms and 6% before the GPU pass); the same with the logo under the effects
+  12.3 ms (3.0% over; 17.8 ms and 60% before). The CPU alone takes 19 ms without overlays, so 1080p60 needs the
+  GPU anyway

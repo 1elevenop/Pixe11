@@ -137,10 +137,19 @@ class Prepared:
     y_inv: np.ndarray | None = None
     uv_pre: np.ndarray | None = None
     uv_inv: np.ndarray | None = None
+    a8: np.ndarray | None = None  # alpha x opacity, 0..255 (None: opaque), for the GPU pass
+    _luma_rg: np.ndarray | None = None
 
     @property
     def shape(self) -> tuple[int, int]:
         return self.y.shape
+
+    def luma_rg(self) -> np.ndarray:
+        """Y and alpha interleaved (h, w, 2), the GPU pass's luma texture (made once)."""
+        if self._luma_rg is None:
+            a = self.a8 if self.a8 is not None else np.full_like(self.y, 255)
+            self._luma_rg = np.ascontiguousarray(np.stack([self.y, a], axis=-1))
+        return self._luma_rg
 
 
 def _striped(n: int, fn) -> None:
@@ -269,10 +278,11 @@ def prepare(rgba: np.ndarray, spec: Spec, animated: bool = False) -> Prepared:
         return Prepared(y, uv)
     a = alpha.astype(np.uint16)
     a = (a * opacity + 50) // 100
-    a += a >> 7  # 0..255 -> 0..256, so 255 covers fully
+    a8 = a.astype(np.uint8)
+    a += a >> 7  # 0..255 -> 0..256, so 255 covers fully (gpu.py's overlay shader does the same)
     a_c = ((a[0::2, 0::2] + a[1::2, 0::2] + a[0::2, 1::2] + a[1::2, 1::2] + 2) // 4)  # one alpha per U, V pair
     a_uv = np.repeat(a_c, 2, axis=1)
-    return Prepared(y, uv, y.astype(np.uint16) * a + 128, 256 - a, uv.astype(np.uint16) * a_uv + 128, 256 - a_uv)
+    return Prepared(y, uv, y.astype(np.uint16) * a + 128, 256 - a, uv.astype(np.uint16) * a_uv + 128, 256 - a_uv, a8)
 
 
 def blend(buf: np.ndarray, frame_w: int, frame_h: int, x: int, y: int, p: Prepared) -> None:
@@ -312,6 +322,12 @@ def _mix(dst: np.ndarray, pre: np.ndarray, inv: np.ndarray) -> None:
     acc += pre
     acc >>= 8
     dst[...] = acc
+
+
+def _gpu_on() -> bool:
+    from . import gpu  # Qt only once a GPU is in use
+
+    return gpu.available()
 
 
 def _even_fit(w: int, h: int) -> tuple[int, int]:
@@ -362,6 +378,8 @@ class _Player:
                         if want is not None:
                             rgba = f.reformat(width=want.w, height=want.h, format="rgba").to_ndarray()
                             prepared = prepare(rgba, want, animated=True)
+                            if _gpu_on():
+                                prepared.luma_rg()  # the GPU pass's texture, made here, not on the video thread
                         else:
                             rgba, prepared = f.reformat(*_even_fit(f.width, f.height), format="rgba").to_ndarray(), None
                         serial += 1
@@ -482,8 +500,15 @@ class OverlayStack:
 
     def apply(self, buf: np.ndarray, w: int, h: int, under: bool = False) -> None:
         """Blend the layers on top (or, with `under`, the ones under the effects) onto `buf`."""
+        for x, y, p in self.prepared(w, h, under):
+            blend(buf, w, h, x, y, p)
+
+    def prepared(self, w: int, h: int, under: bool = False) -> list[tuple[int, int, Prepared]]:
+        """(x, y, Prepared) of each layer on top (or under the effects) for a w x h frame, bottom first: what
+        `apply` blends, or what gpu.py's overlay pass draws. Video thread."""
         with self._lock:
             entries = [e for e in self._entries if e.layer.under == under]
+        out = []
         for e in entries:
             x, y, bw, bh = place(e.layer, w, h, *e.media.size)
             target = Spec(*layer_size(e.layer, w, *e.media.size), *e.layer.spec)
@@ -494,8 +519,9 @@ class OverlayStack:
             if key != e.cache_key or e.prepared is None:
                 e.prepared = ready if made_for == target else prepare(rgba, target, e.media.animated)
                 e.cache_key = key
-            blend(buf, w, h, x, y, e.prepared)
+            out.append((x, y, e.prepared))
             self.rects[e.index] = (x / w, y / h, bw / w, bh / h)
+        return out
 
     def layer_at(self, x: float, y: float) -> int | None:
         """The index of the top visible layer drawn at (x, y) (0..1 of the frame), or None."""
