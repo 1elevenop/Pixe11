@@ -467,7 +467,8 @@ class OverlayStack:
                     self._entries.append(_Entry(i, l, media, *((prev.cache_key, prev.prepared) if prev else ())))
             for key in set(self._media) - set(wanted):
                 self._media.pop(key).close()
-            self.rects = {i: r for i, r in self.rects.items() if any(e.index == i for e in self._entries)}
+            shown = {e.index for e in self._entries}
+            self.rects = {i: r for i, r in list(self.rects.items()) if i in shown}  # apply may add one meanwhile
 
     def __bool__(self) -> bool:
         return bool(self._entries)
@@ -491,7 +492,7 @@ class OverlayStack:
             rgba, serial, ready, made_for = e.media.frame()
             key = (target, serial)
             if key != e.cache_key or e.prepared is None:
-                e.prepared = ready if made_for == target else prepare(rgba, target)
+                e.prepared = ready if made_for == target else prepare(rgba, target, e.media.animated)
                 e.cache_key = key
             blend(buf, w, h, x, y, e.prepared)
             self.rects[e.index] = (x / w, y / h, bw / w, bh / h)
