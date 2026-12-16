@@ -604,7 +604,10 @@ greyed out on fixed-focus lenses; the phone app has no focus control of its own.
   slider moves and 1.5 s after; 7.7 ms per 960x540 preview frame
 - ✅ Checked on the Redmi (2026-12-12, release build): the phone's slider set 8 dpt / "13 cm" and STATUS said 8;
   the PC's `focus_distance{2}` moved the phone's card to "50 cm"; a reconnect kept the lens's 8 dpt
-- ❌ Check on the S25 Ultra's hidden lenses (`"0:7"` style ids); ✅ the Redmi (2026-12-16, 0.4.0 release build,
+- ✅ Check on the S25 Ultra's hidden lenses (2026-12-16, 0.4.0 release build, over wireless adb): HELLO lists 0 Back
+  (10 dpt, zoom 0.6-10), 1 Front (5), 2 Ultrawide 0.6× (20), 3 Front 1.2× (5) and the hidden 0:6 Tele 3× (2.5 dpt:
+  40 cm) and 0:7 Tele 5× (1.25 dpt: 80 cm), so Focus shows on every lens. `focus_distance` on 0:7 (1 dpt), 0:6
+  (2 dpt) and 2 (15 dpt) came back in STATUS `focus_diopters`, null (autofocus) too, at 30 fps; ✅ the Redmi (2026-12-16, 0.4.0 release build,
   LineageOS): HELLO lists Back (`focus_min_diopters` 10, so Focus shows, down to 10 cm) and Front (null:
   fixed-focus, Focus stays hidden); no hidden physical lenses on this build
 
