@@ -426,6 +426,17 @@ def work():
         out = g.depth(frame, W, H, dmap, t)
         d = np.abs(cpu.astype(int) - out.astype(int))
         res[name] = {"max": int(d.max()), "mean": float(d.mean()), "same": float((d == 0).mean())}
+    # Background blur on a picture with detail (stripes and a checker): the mipmap blur, trilinear
+    sharp = frame.copy()
+    sharp[:H] = np.where(((np.arange(W)[None] // 6) + (np.arange(H)[:, None] // 6)) % 2 == 0, 200, 40)
+    sharp[H:, 0::2] = np.where((np.arange(W // 2)[None] // 5) % 2 == 0, 90, 170)
+    for name, adj in (("blur", Adjustments(depth=1, depth_mode=2)),
+                      ("blur_soft_near", Adjustments(depth=1, depth_mode=2, depth_blur=70, depth_distance=-60))):
+        t = depth.effect_tables(adj)
+        cpu = depth.apply(sharp, W, H, dmap, t)
+        d = np.abs(cpu.astype(int) - g.depth(sharp, W, H, dmap, t).astype(int))
+        res[name] = {"max": int(d.max()), "mean": float(d.mean()),
+                     "blurred": float(np.abs(cpu.astype(int) - sharp.astype(int)).mean())}
     t2 = depth.effect_tables(Adjustments(depth=1, depth_mode=1))  # new tables, same map: uploaded again
     res["new_tables"] = int(np.abs(depth.apply(frame, W, H, dmap, t2).astype(int)
                                    - g.depth(frame, W, H, dmap, t2).astype(int)).max())
@@ -482,6 +493,10 @@ def test_gpu_depth_matches_the_cpu(depth_gpu_results):
         r = depth_gpu_results[name]
         assert r["max"] <= 4 and r["mean"] < 0.05, (name, r)
     assert depth_gpu_results["new_tables"] <= 4
+    for name in ("blur", "blur_soft_near"):  # the same half-size levels and integer taps as depth.blurred
+        r = depth_gpu_results[name]
+        assert r["blurred"] > 5, (name, r)  # it does blur
+        assert r["max"] <= 4 and r["mean"] < 0.05, (name, r)
     assert depth_gpu_results["bad_shape"] == "rejected"
 
 

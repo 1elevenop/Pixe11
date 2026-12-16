@@ -1200,6 +1200,8 @@ class DepthSection:
     LIST_KEYS = ("depth", "depth_mode", "depth_palette", "depth_fog_colour")
     VIEW_KEYS = ("depth_blend",)
     FOG_KEYS = ("depth_fog", "depth_distance")
+    BLUR_KEYS = ("depth_blur",)  # plus Distance (where the background starts)
+    MODE_KEYS = {depth.VIEW: VIEW_KEYS, depth.FOG: FOG_KEYS, depth.BLUR: ("depth_distance",) + BLUR_KEYS}
 
     def __init__(self, panel: "ControlPanel", form: QFormLayout):
         self._panel = panel
@@ -1218,7 +1220,8 @@ class DepthSection:
         self.mode = Segmented()
         for label, mode in depth.MODES:
             self.mode.addItem(label, mode)
-        self.mode.setToolTip("Depth view: near is warm, far is cool. Depth fog: far parts fade into a colour.")
+        self.mode.setToolTip("Depth view: near is warm, far is cool. Depth fog: far parts fade into a colour. "
+                             "Background blur: far parts go soft, like a big camera lens.")
         self.mode.currentIndexChanged.connect(lambda i: self._on_list("depth_mode", i))
         form.addRow(self.mode)
         self.palette = QComboBox()
@@ -1237,7 +1240,7 @@ class DepthSection:
                 self.fog_colour.setItemIcon(i, QIcon(pix))
         self.fog_colour.currentIndexChanged.connect(lambda i: self._on_list("depth_fog_colour", i))
         self.rows: dict[str, SliderRow] = {}
-        for key in self.VIEW_KEYS + self.FOG_KEYS:
+        for key in self.VIEW_KEYS + self.FOG_KEYS + self.BLUR_KEYS:
             sl = SLIDERS_BY_KEY[key]
             row = panel._effect_row()
             row.slider.setProperty("effect", key)
@@ -1256,13 +1259,14 @@ class DepthSection:
 
     def _show(self, everything: bool = False) -> None:
         on = everything or bool(self.values["depth"])
-        fog = int(self.values["depth_mode"]) == depth.FOG
+        mode = int(self.values["depth_mode"])
         self._form.setRowVisible(self.status, everything or bool(self.status.text()))
         self._form.setRowVisible(self.mode, on)
-        for w, visible in ((self.palette, not fog), (self.fog_colour, fog)):
+        for w, visible in ((self.palette, mode == depth.VIEW), (self.fog_colour, mode == depth.FOG)):
             self._form.setRowVisible(w, on and (everything or visible))
+        shown = self.MODE_KEYS.get(mode, ())
         for key, row in self.rows.items():
-            self._form.setRowVisible(row, on and (everything or (key in self.FOG_KEYS) == fog))
+            self._form.setRowVisible(row, on and (everything or key in shown))
 
     def _on_toggled(self, on: bool) -> None:
         self.values["depth"] = 1.0 if on else 0.0

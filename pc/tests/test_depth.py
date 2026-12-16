@@ -333,3 +333,30 @@ def test_real_model_on_the_cpu_finds_the_near_parts():
     frame = av.VideoFrame.from_ndarray(img, format="rgb24").reformat(width=w, height=h)
     raw = backend.run(frame.to_ndarray())
     assert raw.shape == (h, w) and np.isfinite(raw).all() and raw.std() > 0.01
+
+
+def test_background_blur_softens_the_far_parts_and_keeps_the_near_ones():
+    w, h = 320, 180
+    frame = np.full((h * 3 // 2, w), 128, np.uint8)
+    frame[:h] = np.where(((np.arange(w)[None] // 4) + (np.arange(h)[:, None] // 4)) % 2 == 0, 220, 30)
+    dmap = np.zeros((18, 32), np.uint8)
+    dmap[:, :16] = 255  # left half near, right half far
+    t = depth.effect_tables(Adjustments(depth=1, depth_mode=depth.BLUR))
+    assert t.blur == 2.0 and t.alpha[255] == 0 and t.alpha[0] == 256
+    out = depth.apply(frame, w, h, dmap, t)
+    assert (out[:h, :120] == frame[:h, :120]).all()  # near: sharp
+    far = out[:h, 220:]
+    assert far.std() < frame[:h, 220:].std() / 3 and abs(int(far.mean()) - 125) < 10  # far: soft, same brightness
+    softer = depth.apply(frame, w, h, dmap, depth.effect_tables(Adjustments(depth=1, depth_mode=depth.BLUR,
+                                                                            depth_blur=100)))
+    assert softer[:h, 220:].std() <= far.std()
+    assert depth.blur_level(0) == 2.0 and depth.blur_level(100) == 5.0
+
+
+def test_blur_levels_halve_and_average():
+    plane = np.array([[0, 4, 8], [4, 8, 12], [8, 12, 255]], np.uint8)
+    lv = depth._mips(plane, 2)
+    assert [l.shape for l in lv] == [(3, 3), (1, 1), (1, 1)]
+    assert lv[1][0, 0] == 4  # (0 + 4 + 4 + 8 + 2) >> 2; the odd last row and column drop out
+    flat = np.full((90, 160), 77, np.uint8)
+    assert (depth.blurred(flat, 3.4) == 77).all()  # a flat picture stays flat

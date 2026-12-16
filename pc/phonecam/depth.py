@@ -14,12 +14,15 @@ The model sees the frame before the depth effect (never its own fog or colours).
 
 The effect is two 256-entry tables indexed by the depth code d (0 = far, 255 = near): a colour (Y, U, V)
 and a weight a (0..256), applied per pixel as (v * (256 - a) + colour * a + 128) >> 8. Depth view: the
-colour is a palette (near = warm), a = the blend. Depth fog: one colour, a grows with distance. The small
+colour is a palette (near = warm), a = the blend. Depth fog: one colour, a grows with distance. Background
+blur: the "colour" is the picture blurred (a mipmap level, as the GPU samples it; `blurred` copies that on the
+CPU) and a grows with distance, so the far parts go soft. The small
 map is upsampled bilinearly (texel centres, clamped at the edges) to the luma and to the chroma size;
 `apply` is the CPU path, gpu.GpuEffects.depth the GPU one (the same tables and integer maths).
 
 Settings (effects.Adjustments, all 0 = default):
-- depth: 0 off, 1 on;  depth_mode: 0 Depth view, 1 Depth fog;
+- depth: 0 off, 1 on;  depth_mode: 0 Depth view, 1 Depth fog, 2 Background blur;
+- depth_blur 0..100: how soft the background gets (0 = gently; blur mode);
 - depth_palette: index into PALETTES;  depth_blend 0..100: how much of the picture shows through (view);
 - depth_fog -100..100: how thick the fog gets (0 = 80 %);  depth_distance -100..100: where it starts
   (0 = half way back, -100 = right in front, +100 = only the far back);
@@ -46,7 +49,8 @@ from .lut import _to_u8, rgb_to_yuv
 log = logging.getLogger("phonecam.depth")
 
 SECTION = "Depth"
-KEYS = ("depth", "depth_mode", "depth_palette", "depth_blend", "depth_fog", "depth_distance", "depth_fog_colour")
+KEYS = ("depth", "depth_mode", "depth_palette", "depth_blend", "depth_fog", "depth_distance", "depth_fog_colour",
+        "depth_blur")
 HINT = "An AI model guesses how far away each part of the picture is. Runs on this PC."
 
 MODEL_NAME = "Depth Anything V2 Small"
@@ -57,8 +61,8 @@ MODEL_URL = ("https://huggingface.co/onnx-community/depth-anything-v2-small/reso
 MODEL_SHA256 = "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04"
 MODEL_BYTES = 49_642_442
 
-VIEW, FOG = 0, 1
-MODES = [("Depth view", VIEW), ("Depth fog", FOG)]
+VIEW, FOG, BLUR = 0, 1, 2
+MODES = [("Depth view", VIEW), ("Depth fog", FOG), ("Background blur", BLUR)]
 # Depth view palettes: heat.py's, read with near = the hot end
 PALETTES = [("Rainbow", 2), ("Ironbow", 1), ("Heat", 0), ("Light near", 3), ("Dark near", 4)]
 # Fog colours (R'G'B' 0..1); None = the app's accent colour (passed in by the UI)
@@ -152,6 +156,7 @@ class DepthTables:
     v: np.ndarray
     alpha: np.ndarray  # uint16 (256,), 0..256
     mixed: np.ndarray  # uint8 (3, 65536): the blend for Y, U, V, indexed by d << 8 | the pixel's value (apply)
+    blur: float = 0.0  # Background blur: the mipmap level (LOD) blended in; 0 = a colour mode
 
     def texture(self) -> np.ndarray:
         """(1, 256, 4) float32 of Y, U, V, alpha (exact integers) for gpu.py."""
@@ -172,6 +177,10 @@ def effect_tables(adj, accent: tuple[float, float, float] = (0.15, 0.4, 1.0)) ->
     """The tables for `adj` (effects.Adjustments); None when Depth is off. `accent` = the Accent fog colour."""
     if not adj.depth:
         return None
+    if int(adj.depth_mode) == BLUR:
+        a = np.clip(np.rint(fog_curve(100, adj.depth_distance) * 256), 0, 256).astype(np.uint16)
+        zero = np.zeros(256, np.uint8)
+        return DepthTables(zero, zero, zero, a, np.zeros((3, 0), np.uint8), blur_level(adj.depth_blur))
     if int(adj.depth_mode) == FOG:
         _name, rgb = FOG_COLOURS[int(adj.depth_fog_colour) % len(FOG_COLOURS)]
         rgb = np.array(accent if rgb is None else rgb, np.float32)
@@ -187,6 +196,11 @@ def effect_tables(adj, accent: tuple[float, float, float] = (0.15, 0.4, 1.0)) ->
     mixed = np.stack([((v[None] * (256 - a[:, None]) + yuv[:, c, None].astype(np.int32) * a[:, None] + 128) >> 8)
                       .astype(np.uint8).ravel() for c in range(3)])
     return DepthTables(yuv[:, 0].copy(), yuv[:, 1].copy(), yuv[:, 2].copy(), a.astype(np.uint16), mixed)
+
+
+def blur_level(amount: float) -> float:
+    """The Blur slider (0..100) as a mipmap level: 2 (a gentle blur) .. 5 (very soft)."""
+    return 2.0 + 3.0 * max(0.0, min(100.0, amount)) / 100.0
 
 
 # -- the effect on a frame (CPU) ---------------------------------------------------------------------
@@ -228,6 +242,8 @@ def apply(frame: np.ndarray, w: int, h: int, dmap: np.ndarray, tables: DepthTabl
     in row stripes over threads for big frames (numpy releases the GIL)."""
     if w % 2 or h % 2 or frame.shape[0] < h * 3 // 2 or frame.shape[1] < w or frame.dtype != np.uint8:
         raise ValueError(f"expected a uint8 NV12 buffer of shape {(h * 3 // 2, w)}, got {frame.shape}")
+    if tables.blur > 0:
+        return _apply_blur(frame, w, h, dmap, tables)
     out = np.empty((h * 3 // 2, w), np.uint8)
     dy, dc = upsample(dmap, w, h), upsample(dmap, w // 2, h // 2)
     y, uv, out_y, out_uv = frame[:h, :w], frame[h:h * 3 // 2, :w], out[:h], out[h:]
@@ -247,6 +263,84 @@ def apply(frame: np.ndarray, w: int, h: int, dmap: np.ndarray, tables: DepthTabl
     else:
         for f in [lens._executor().submit(rows, a, b) for a, b in lens._stripes(h // 2, threads * 2)]:
             f.result()
+    return out
+
+
+def _mips(plane: np.ndarray, top: int) -> list[np.ndarray]:
+    """Levels 0..top of a uint8 plane, each half the size of the one before (rounded down, at least 1) and
+    each texel the rounded mean of the 2 x 2 below it (edge texels repeated), as gpu.py's _HALF pass."""
+    levels = [plane]
+    for _ in range(top):
+        p = levels[-1].astype(np.uint16)
+        h, w = p.shape
+        r0 = np.arange(max(1, h // 2)) * 2
+        c0 = np.arange(max(1, w // 2)) * 2
+        r1, c1 = np.minimum(r0 + 1, h - 1), np.minimum(c0 + 1, w - 1)
+        q = p[r0][:, c0] + p[r1][:, c0] + p[r0][:, c1] + p[r1][:, c1]
+        levels.append(((q + 2) >> 2).astype(np.uint8))
+    return levels
+
+
+def _sampler(level: np.ndarray, w: int, h: int):
+    """rows(a, b): output rows a..b of `level` sampled bilinearly at a w x h output's texel centres
+    (GL_LINEAR, 8-bit weights), x256 (int32)."""
+    lh, lw = level.shape
+    (x0, x1, fx), (y0, y1, fy) = _axis(w, lw), _axis(h, lh)
+    d = level.astype(np.int32)
+    cols = d[:, x0] * (256 - fx) + d[:, x1] * fx  # (lh, w), small: once
+
+    def rows(a: int, b: int) -> np.ndarray:
+        return (cols[y0[a:b]] * (256 - fy[a:b])[:, None] + cols[y1[a:b]] * fy[a:b, None] + 128) >> 8
+    return rows
+
+
+def _blur_rows(plane: np.ndarray, lod: float):
+    """rows(a, b): rows a..b of `plane` (uint8) blurred at level `lod`: levels floor(lod) and the next
+    (`_mips`) sampled bilinearly at the plane's texel centres and mixed by the fraction, in integers, as
+    gpu.py's blur pass. uint8."""
+    h, w = plane.shape
+    k = int(math.floor(lod))
+    f = int(round((lod - k) * 256))
+    levels = _mips(plane, k + 1)
+    lo, hi = _sampler(levels[k], w, h), _sampler(levels[k + 1], w, h)
+
+    def rows(a: int, b: int) -> np.ndarray:
+        v = lo(a, b)
+        if f > 0:
+            v = (v * (256 - f) + hi(a, b) * f + 128) >> 8
+        return ((v + 128) >> 8).astype(np.uint8)
+    return rows
+
+
+def blurred(plane: np.ndarray, lod: float) -> np.ndarray:
+    """`plane` blurred at level `lod` (`_blur_rows`), whole."""
+    return _blur_rows(plane, lod)(0, plane.shape[0])
+
+
+def _apply_blur(frame: np.ndarray, w: int, h: int, dmap: np.ndarray, tables: DepthTables) -> np.ndarray:
+    """Background blur on the CPU: per sample (v * (256 - a) + blurred * a + 128) >> 8, a from the depth;
+    in row stripes over threads."""
+    out = np.empty((h * 3 // 2, w), np.uint8)
+    y, uv = frame[:h, :w], frame[h:h * 3 // 2, :w]
+    alpha = tables.alpha.astype(np.int32)
+    dc = upsample(dmap, w // 2, h // 2)
+    planes = []
+    for src, dst, dm in ((y, out[:h], upsample(dmap, w, h)), (uv[:, 0::2], out[h:, 0::2], dc),
+                         (uv[:, 1::2], out[h:, 1::2], dc)):
+        src = np.ascontiguousarray(src)
+        planes.append((src, dst, dm, _blur_rows(src, tables.blur)))
+
+    def part(a: int, b: int) -> None:  # chroma rows a..b and the luma rows over them
+        for i, (src, dst, dm, blur) in enumerate(planes):
+            r0, r1 = (2 * a, 2 * b) if i == 0 else (a, b)
+            al = alpha[dm[r0:r1]]
+            dst[r0:r1] = ((src[r0:r1].astype(np.int32) * (256 - al) + blur(r0, r1).astype(np.int32) * al + 128)
+                          >> 8).astype(np.uint8)
+
+    from . import lens
+
+    for fut in [lens._executor().submit(part, a, b) for a, b in lens._stripes(h // 2, lens._THREADS * 2)]:
+        fut.result()
     return out
 
 

@@ -95,7 +95,7 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
    "Advanced" (§6, 2026-12-11; screenshots and README table still to update)
 24. ✅ ASCII live effect with its own settings (§7 A, 2026-12-12)
 25. ✅ Photo and record buttons at the bottom centre of the preview, save folders in Settings (§7 B, 2026-12-11)
-26. ✅ Heat (thermal) and depth effects (§7 C, 2026-12-12; depth background blur later)
+26. ✅ Heat (thermal) and depth effects (§7 C, 2026-12-12; depth background blur 2026-12-16)
 27. ✅ Fisheye lens effect (§7 D, 2026-12-12)
 28. ✅ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A, 2026-12-12; focus peaking still open)
 29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
@@ -516,7 +516,7 @@ saved values keep working; a preset can still set hidden sliders.
   visible reason; Reset all still resets everything
 - ❌ Update the tests, the screenshots (`pc/tools/screenshots.py`) and the README feature table
 
-### 7. More features (requested 2026-12-11) ✅ (2026-12-12; depth background blur later)
+### 7. More features (requested 2026-12-11) ✅ (2026-12-12; depth background blur 2026-12-16)
 New effects go in the same chain as the others (`pipeline._transformed`), on the GPU first with a CPU fallback,
 and each must keep 1080p at 30 fps (aim 60). They are styles, so each one is a single switch or choice in the
 Simple view (§6), with its settings shown only while it is on. Done: the Simple view shows Heat, ASCII, Lens and
@@ -558,7 +558,7 @@ Depth, each with its settings only while on; they do not count as "Advanced sett
   `test_pipeline.py::test_photo_and_recorder_get_the_output_frames`, `test_ui.py` capture tests (fake phone ->
   photo + video with audio -> disconnect while recording)
 
-**C. Heat and depth effects** ✅ (2026-12-12; background blur later)
+**C. Heat and depth effects** ✅ (2026-12-12; background blur 2026-12-16)
 - ✅ Heat (thermal camera look, `heat.py`): brightness mapped to a heat palette (black → purple → red → yellow → white;
   also Ironbow, Rainbow, White-hot, Black-hot). It is a colour function, so it bakes into the one colour table and
   costs nothing extra per frame. Settings: palette, range, blend with the original. It is a look, not real
@@ -569,7 +569,11 @@ Depth, each with its settings only while on; they do not count as "Advanced sett
   Depth fog either way (maps at 15/s GPU, 10/s CPU, smoothed). ONNX Runtime with DirectML, so it works on NVIDIA,
   AMD and Intel GPUs; the CPU is the fallback
 - ✅ Depth uses: "Depth view" (depth shown as colours, near = warm, far = cool), "Depth fog" (far parts fade into
-  a colour) and, later, background blur ❌ (the "Background blur" idea from §3's dropped list)
+  a colour) and ✅ "Background blur" (2026-12-16; the idea from §3's dropped list): far parts go soft, near ones
+  stay sharp. Settings: Distance (where the background starts) and Blur (0..100 = level 2..5 of a half-size
+  chain). The levels are our own shader passes (2 x 2 means) sampled with integer bilinear taps and mixed by the
+  fraction, so the CPU copy (`depth.blurred`) is within 2 code values (driver mipmaps differed by up to 30 at
+  odd level sizes). Measured at 1080p: GPU 1.6-1.7 ms (fog 1.2 ms); CPU 52 ms (row stripes over threads)
 - ✅ Check the model's licence before bundling, and the download size it adds
 
 **D. Fisheye lens effect** ✅ (2026-12-12)
@@ -596,7 +600,9 @@ greyed out on fixed-focus lenses; the phone app has no focus control of its own.
 - ❌ Optional: focus peaking on the PC preview (edges in focus tinted) while the slider moves, to see what is sharp
 - ✅ Checked on the Redmi (2026-12-12, release build): the phone's slider set 8 dpt / "13 cm" and STATUS said 8;
   the PC's `focus_distance{2}` moved the phone's card to "50 cm"; a reconnect kept the lens's 8 dpt
-- ❌ Check on the S25 Ultra's hidden lenses (`"0:7"` style ids) and the Redmi; fixed-focus lenses keep it hidden
+- ❌ Check on the S25 Ultra's hidden lenses (`"0:7"` style ids); ✅ the Redmi (2026-12-16, 0.4.0 release build,
+  LineageOS): HELLO lists Back (`focus_min_diopters` 10, so Focus shows, down to 10 cm) and Front (null:
+  fixed-focus, Focus stays hidden); no hidden physical lenses on this build
 
 **B. Microphone off by default (phone and PC)**
 The phone mic is on today: the phone records and sends audio as soon as it streams. Off by default saves battery

@@ -1716,6 +1716,12 @@ def test_effects_depth_downloads_then_runs_and_switches_modes(qapp, settings, mo
     assert ds.fog_colour.isVisibleTo(c) and not ds.palette.isVisibleTo(c)
     assert c.effect_sliders["depth_fog"].isVisibleTo(c) and not c.effect_sliders["depth_blend"].isVisibleTo(c)
     assert win._pipeline._depth[1].alpha[255] == 0 and win._pipeline._depth[0] is est  # the same model
+    ds.mode.setCurrentIndex(2)  # Background blur: Distance and Blur, no colour lists
+    assert _wait(qapp, lambda: win._pipeline._depth[1].blur > 0)
+    assert c.effect_sliders["depth_blur"].isVisibleTo(c) and c.effect_sliders["depth_distance"].isVisibleTo(c)
+    assert not c.effect_sliders["depth_fog"].isVisibleTo(c) and not ds.fog_colour.isVisibleTo(c)
+    assert not ds.palette.isVisibleTo(c)
+    ds.mode.setCurrentIndex(1)
     win._on_stats({"fps": 30.0, "depth": "CPU"})  # not connected: the stats are ignored
     assert settings.value("effects/depth_mode", type=float) == 1
     ds.check.setChecked(False)

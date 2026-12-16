@@ -17,6 +17,7 @@ Any GL problem raises GpuError and the caller falls back to the CPU path.
 from __future__ import annotations
 
 import logging
+import math
 import os
 
 import numpy as np
@@ -28,7 +29,7 @@ GL_TEXTURE0 = 0x84C0
 GL_UNPACK_ALIGNMENT, GL_PACK_ALIGNMENT = 0x0CF5, 0x0D05
 GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER = 0x2801, 0x2800
 GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T = 0x2802, 0x2803
-GL_NEAREST, GL_LINEAR, GL_LINEAR_MIPMAP_NEAREST = 0x2600, 0x2601, 0x2701
+GL_NEAREST, GL_LINEAR, GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR_MIPMAP_LINEAR = 0x2600, 0x2601, 0x2701, 0x2703
 GL_CLAMP_TO_EDGE = 0x812F
 GL_UNSIGNED_BYTE, GL_FLOAT = 0x1401, 0x1406
 GL_RED, GL_RG = 0x1903, 0x8227
@@ -244,6 +245,59 @@ void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 t = tabAt(p);
     o = vec4(mixed(px(texelFetch(srcTex, p, 0).r), t.r, t.a) / 255.0, 0.0, 0.0, 1.0);
+}
+"""
+# Background blur: the weight a from the same table, the "colour" the picture blurred: our own half-size
+# levels (_HALF: the rounded mean of 2 x 2, edges repeated) and, per sample, levels k and k + 1 sampled
+# bilinearly at the texel centre with 8-bit weights and mixed by the fraction, all in integers, as
+# depth.blurred does it on the CPU.
+_HALF = """#version 330 core
+uniform sampler2D srcTex;
+uniform ivec2 srcSize;
+out vec4 o;
+void main() {
+    ivec2 p = 2 * ivec2(gl_FragCoord.xy);
+    ivec2 q = min(p + 1, srcSize - 1);
+    vec4 s = floor(texelFetch(srcTex, p, 0) * 255.0 + 0.5) + floor(texelFetch(srcTex, ivec2(q.x, p.y), 0) * 255.0 + 0.5)
+           + floor(texelFetch(srcTex, ivec2(p.x, q.y), 0) * 255.0 + 0.5) + floor(texelFetch(srcTex, q, 0) * 255.0 + 0.5);
+    o = floor((s + 2.0) / 4.0) / 255.0;
+}
+"""
+_BLUR_COMMON = _DEPTH_COMMON + """
+uniform sampler2D loTex, hiTex;
+uniform ivec2 loSize, hiSize;
+uniform int frac;
+ivec3 taps(int i, int nOut, int nIn) {  // left tap, right tap, right weight 0..256 (as depth._axis)
+    float pos = clamp((float(i) + 0.5) * float(nIn) / float(nOut) - 0.5, 0.0, float(nIn - 1));
+    int i0 = int(floor(pos));
+    return ivec3(i0, min(i0 + 1, nIn - 1), int(roundEven((pos - float(i0)) * 256.0)));
+}
+ivec2 at(sampler2D t, int x, int y) { vec2 v = texelFetch(t, ivec2(x, y), 0).rg; return ivec2(px(v.x), px(v.y)); }
+ivec2 bilinear(sampler2D t, ivec2 p, ivec2 n) {  // x256
+    ivec3 tx = taps(p.x, size.x, n.x), ty = taps(p.y, size.y, n.y);
+    ivec2 r0 = at(t, tx.x, ty.x) * (256 - tx.z) + at(t, tx.y, ty.x) * tx.z;
+    ivec2 r1 = at(t, tx.x, ty.y) * (256 - tx.z) + at(t, tx.y, ty.y) * tx.z;
+    return (r0 * (256 - ty.z) + r1 * ty.z + 128) >> 8;
+}
+ivec2 blurAt(ivec2 p) {
+    ivec2 v = bilinear(loTex, p, loSize);
+    if (frac > 0) v = (v * (256 - frac) + bilinear(hiTex, p, hiSize) * frac + 128) >> 8;
+    return (v + 128) >> 8;
+}
+"""
+_BLUR_LUMA = _BLUR_COMMON + """
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    o = vec4(mixed(px(texelFetch(srcTex, p, 0).r), float(blurAt(p).x), tabAt(p).a) / 255.0, 0.0, 0.0, 1.0);
+}
+"""
+_BLUR_CHROMA = _BLUR_COMMON + """
+void main() {
+    ivec2 q = ivec2(gl_FragCoord.xy);
+    float a = tabAt(q).a;
+    vec2 c = texelFetch(srcTex, q, 0).rg;
+    ivec2 b = blurAt(q);
+    o = vec4(mixed(px(c.x), float(b.x), a) / 255.0, mixed(px(c.y), float(b.y), a) / 255.0, 0.0, 1.0);
 }
 """
 _DEPTH_CHROMA = _DEPTH_COMMON + """
@@ -730,7 +784,8 @@ class GpuEffects:
             raise GpuError("could not make the OpenGL context current")
         progs = self.__dict__.setdefault("_depth_progs", {})
         if not progs:  # compiled on first use
-            for name, src in (("luma", _DEPTH_LUMA), ("chroma", _DEPTH_CHROMA)):
+            for name, src in (("luma", _DEPTH_LUMA), ("chroma", _DEPTH_CHROMA), ("b_luma", _BLUR_LUMA),
+                              ("b_chroma", _BLUR_CHROMA), ("half", _HALF)):
                 prog = _GL.QOpenGLShaderProgram()
                 if not (prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Vertex, _VERTEX)
                         and prog.addShaderFromSourceCode(_GL.QOpenGLShader.ShaderTypeBit.Fragment, src)
@@ -748,17 +803,43 @@ class GpuEffects:
         if tables is not seen[1]:
             self._texture("depthTab", 256, 1, GL_RGBA32F, GL_RGBA, GL_FLOAT, tables.texture())
         self._depth_seen = (dmap, tables)
+        blur = tables.blur > 0
+        levels: dict[str, list] = {}
+        if blur:  # half-size levels of each plane up to floor(lod) + 1
+            k = int(math.floor(tables.blur))
+            half = progs["half"]
+            for plane, (pw, ph, internal, fmt) in (("y", (w, h, GL_R8, GL_RED)),
+                                                   ("uv", (w // 2, h // 2, GL_RG8, GL_RG))):
+                chain = [(plane, pw, ph)]
+                for lvl in range(1, k + 2):
+                    src, sw, sh = chain[-1]
+                    name, nw, nh = f"blur_{plane}{lvl}", max(1, sw // 2), max(1, sh // 2)
+                    self._texture(name, nw, nh, internal, fmt, GL_UNSIGNED_BYTE, None)
+                    half.bind()
+                    self._bind(half, 0, "srcTex", src)
+                    self.f.glUniform2i(half.uniformLocation("srcSize"), sw, sh)
+                    self._draw(half, name, nw, nh, 0, None)
+                    half.release()
+                    chain.append((name, nw, nh))
+                levels[plane] = chain
         self._texture("out_y", w, h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, None)
         self._texture("out_uv", w // 2, h // 2, GL_RG8, GL_RG, GL_UNSIGNED_BYTE, None)
         out = np.empty((h * 3 // 2, w), np.uint8)
         for name, src, target, tw, th, fmt, dst in (("luma", "y", "out_y", w, h, GL_RED, out[:h]),
                                                     ("chroma", "uv", "out_uv", w // 2, h // 2, GL_RG, out[h:])):
-            prog = progs[name]
+            prog = progs[("b_" if blur else "") + name]
             prog.bind()
             self._bind(prog, 0, "srcTex", src)
             self._bind(prog, 1, "depthTex", "depth")
             self._bind(prog, 2, "depthTab", "depthTab")
             self.f.glUniform2i(prog.uniformLocation("size"), tw, th)
+            if blur:
+                chain = levels[src]
+                k = int(math.floor(tables.blur))
+                for unit, uniform, (tex, lw, lh) in ((3, "lo", chain[k]), (4, "hi", chain[k + 1])):
+                    self._bind(prog, unit, uniform + "Tex", tex)
+                    self.f.glUniform2i(prog.uniformLocation(uniform + "Size"), lw, lh)
+                self.f.glUniform1i(prog.uniformLocation("frac"), int(round((tables.blur - k) * 256)))
             self._draw(prog, target, tw, th, fmt, dst)
             prog.release()
         self._check("depth")
