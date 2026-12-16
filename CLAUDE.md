@@ -97,7 +97,7 @@ stripes.
 - **Colour sliders** (tone, colour, colour mix, colour grading) go into the colour table.
 - **Spatial sliders** (`spatial=True`: grain, glow, vignette, zoom, ...) never touch the colour table. `effects.film_effects` merges them with the selected look's own `looks.Effects` (look effects scaled by look strength, sliders added on top).
 - `Adjustments.colour_part()` is what the colour state sees.
-- Every slider defaults to 0 = off. Units follow the user's recipe table in ROADMAP (exposure in stops; Vignette negative = darker).
+- Every slider defaults to 0 = off. Units follow the user's recipe table in `docs/roadmap-history.md` §3 (exposure in stops; Vignette negative = darker).
 - Sliders whose values come per band or region (colour mix, colour grading) use `controls.BandPicker`.
 
 **Looks** (`looks.py`): each of the 11 looks is a colour function (baked into the colour table) plus `Effects`.
