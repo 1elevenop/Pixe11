@@ -41,9 +41,6 @@ drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.
   (offline, the lint task can't download its jar). Signing comes from the gitignored `android/keystore.properties`
   (`docs/android-release.md`). The user's phones run the release build: install the release APK over it to keep
   the pairing code and settings; a debug APK has a different signature and needs an uninstall first (resets them).
-- Emulators: AVDs `eyex1_api28/29/31/34/35` (emulated cameras). Test flow: `adb install -g` the debug APK, tap
-  Start (`uiautomator dump` for its bounds), read the code with `adb exec-out run-as dev.phonecam cat
-  shared_prefs/phonecam.xml`, `adb forward`, then `tools/probe_phone.py 127.0.0.1 CODE --port N`.
 
 Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (one UAC prompt; `-Uninstall` removes both). On Windows 11 they also build and install the Media Foundation camera (`build_mfcam.ps1`, `install_mfcam.ps1`); `-WindowsCameraOnly` installs it alone (Windows serves a virtual camera to one app at a time, so the DirectShow camera stays by default). Installing stops Frame Server, which interrupts any camera in use. Installing also lists "Pixe11" in Windows' installed apps (HKLM `...\Uninstall\Pixe11`, scripts copied to `C:\Program Files\Pixe11\uninstall`); its Uninstall removes the cameras and the listing, not the portable app folder.
 
