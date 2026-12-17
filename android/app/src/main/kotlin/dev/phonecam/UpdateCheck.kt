@@ -124,7 +124,7 @@ object UpdateCheck {
         val p = prefs(app)
         val now = System.currentTimeMillis()
         val last = p.getLong("lastCheck", 0L)
-        if (now - last in 0 until CHECK_EVERY_MS) {
+        if (BuildConfig.UPDATE_URL.isEmpty() && now - last in 0 until CHECK_EVERY_MS) {   // a test build always asks
             done(saved(app))
             return
         }

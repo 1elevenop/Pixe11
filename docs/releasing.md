@@ -61,7 +61,24 @@ Done. Each app sees it on its next check (at start, or within 6 hours).
 
 ## How users update
 
-- **PC:** click Download, close Pixe11, unzip over the old Pixe11 folder. Settings and presets stay
-  (they live in the registry and `%LOCALAPPDATA%\Pixe11`, not in the folder).
-- **Phone:** tap Download update, then open the APK. Android may ask to allow installs from the
-  browser once. The pairing code and settings stay.
+Both apps update with one click from 0.5.0 on (`pc/phonecam/installer.py`, `ApkInstaller.kt`). They check
+the downloaded file against the asset's `size` and its SHA-256 `digest`, which GitHub's API reports for every
+upload, so a broken or swapped file is refused.
+
+- **PC (the packaged app):** Update now downloads the zip, unpacks it next to the Pixe11 folder, then a small
+  PowerShell script swaps the folders once Pixe11 has closed and starts it again; the old folder comes back if
+  the swap fails. Settings and presets stay (they live in the registry and `%LOCALAPPDATA%\Pixe11`). From
+  source, or when the folder's parent isn't writable, the button is Download and the manual steps apply:
+  close Pixe11, unzip over the old folder. If the camera DLLs changed, the app says to run Install cameras.cmd.
+- **Phone:** Update now downloads the APK, checks it is a newer Pixe11 signed with the same key, and hands it
+  to Android's installer, which asks to confirm. The first time Android asks to allow installs from Pixe11.
+  The pairing code and settings stay. Installing ends a running stream.
+
+### Testing the updaters before a release
+
+Serve a `releases/latest`-shaped JSON and the files from a local server, and point a build at it:
+- PC: set `PIXE11_UPDATE_URL=http://127.0.0.1:8000/latest.json` before starting a packaged copy whose
+  `_internal\VERSION` says an older version.
+- Phone: build with `VERSION` set older and `-Ppixe11UpdateUrl=http://127.0.0.1:8000/latest.json`, install it,
+  and `adb reverse tcp:8000 tcp:8000`. Such a test build checks on every start and allows plain http.
+Never publish a test build.

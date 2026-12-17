@@ -41,7 +41,8 @@ then shows the result as a normal camera called **Pixe11**, so any video app can
 <p align="center"><img src="docs/screenshots/effects.png" alt="Card 06 Effects in its Simple view: seven sliders with a one-line hint each" width="360"></p>
 | **Framing** | Mirror, flip, rotate, zoom and pan, and aspect bars. |
 | **Fast** | NV12 end to end, colour baked into one table, GPU effects with a CPU fallback. |
-| **Easy pairing** | mDNS discovery, a 4-digit pairing code, or USB through `adb forward`. |
+| **Wi-Fi or USB cable** | Phones on the network are found by mDNS; a phone on a USB cable is listed as "(USB)" and needs no Wi-Fi (adb forwards the port by itself). A 4-digit pairing code either way. |
+| **One-click updates** | Both apps say when a new release is out and update themselves: the PC swaps its folder and restarts, the phone hands the checked APK to Android's installer. |
 | **One design** | Midnight and Light themes, cobalt accent and Geist type on both PC and phone. |
 
 ## How it works
@@ -72,7 +73,7 @@ Building from source instead is described below.
 
 1. Install the Pixe11 camera driver once (in the release zip: **Install cameras.cmd**; from source: [below](#install-the-pixe11-camera-once)) and, for the phone mic, [VB-Cable](https://vb-audio.com/Cable/).
 2. Install the phone app ([download](#download) or [build it](#install-the-phone-app)), open it and press **Start**. Note the 4-digit code.
-3. Run the PC app, pick the phone under "Found on this network", type the code and press **Connect**.
+3. Run the PC app, pick the phone under "Found on Wi-Fi and USB", type the code and press **Connect**.
 4. In your video app, choose the camera **Pixe11** and the microphone **CABLE Output**.
 
 ## Media kit
@@ -99,7 +100,7 @@ Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem?
 ## Requirements
 
 - Phone: Android 9 or newer (minSdk 28). No root.
-- PC: Windows 10/11 x64, on the same Wi-Fi/LAN as the phone.
+- PC: Windows 10/11 x64, on the same Wi-Fi/LAN as the phone, or the phone on a USB cable (see [USB cable](#usb-cable)).
 - The Pixe11 camera driver, installed once (below).
 - [VB-Cable](https://vb-audio.com/Cable/) (VB-Audio Virtual Cable), for the phone microphone. Pixe11 plays into "CABLE Input"; apps record from "CABLE Output". Without it video still works and the app reports that VB-Cable is missing.
 
@@ -185,10 +186,20 @@ Start / Stop (Connect / Disconnect for the phone) run the chosen source.
 ## Pair and connect
 
 1. Start streaming on the phone and note the 4-digit code.
-2. In Pixe11 choose Source "Phone", pick the phone under "Found on this network", or type its address (`host` or `host:port`).
+2. In Pixe11 choose Source "Phone", pick the phone under "Found on Wi-Fi and USB", or type its address (`host` or `host:port`).
 3. Enter the 4-digit code and press Connect. A wrong code shows "Wrong code - check the code shown on the phone". The code is remembered for next time. After 5 wrong codes the phone refuses pairing for a while, and the PC says "Too many wrong codes" with the wait. Each further 5 doubles the wait, up to 1 h. After 20 wrong codes the phone shows a new code, and the phone screen counts failed attempts.
 
-Over USB instead of Wi-Fi: `adb forward tcp:4747 tcp:4747`, then connect to `127.0.0.1`.
+### USB cable
+
+No Wi-Fi needed, and nothing goes over the network.
+1. On the phone, turn on USB debugging once: Settings › About phone › tap Build number 7 times, then
+   Settings › Developer options › USB debugging.
+2. Plug it into the PC. The first time, the phone asks "Allow USB debugging?": tap Allow.
+3. Press Start on the phone. Pixe11 lists it as "<phone> (USB)"; pick it, type the code, Connect.
+
+Pixe11 uses Google's adb tool for this and finds it in the Android SDK or on PATH. Without it, **USB cable…** in
+card 01 offers to download it from Google (about 7 MB, kept in `%LOCALAPPDATA%\Pixe11\platform-tools`).
+Measured on a Redmi Note 8 Pro: 1080p30 over the cable at 29.6 fps, with the phone charging.
 
 Resolution, frame rate, bitrate, codec, camera, zoom, exposure, white balance, ISO, shutter, focus,
 stabilisation and the mic switch are in the controls panel. The output transform (mirror, flip, rotate
@@ -282,13 +293,14 @@ reflects what the selected camera and codec can do.
 
 ## Troubleshooting
 
-- **Phone not listed / cannot connect:** the PC connects *out* to the phone on TCP port 4747, so it needs no inbound TCP rule. The phone list (mDNS discovery) needs inbound UDP 5353 on the PC. When Windows asks, allow Pixe11 (or Python, when run from source) on private networks. Typing the phone's IP manually works without that rule. Phone and PC must be on the same subnet. Some routers block client-to-client traffic ("AP isolation"); in that case use `adb forward` over USB.
+- **Phone not listed / cannot connect:** the PC connects *out* to the phone on TCP port 4747, so it needs no inbound TCP rule. The phone list (mDNS discovery) needs inbound UDP 5353 on the PC. When Windows asks, allow Pixe11 (or Python, when run from source) on private networks. Typing the phone's IP manually works without that rule. Phone and PC must be on the same subnet. Some routers block client-to-client traffic ("AP isolation"); in that case use a [USB cable](#usb-cable).
 - **MIUI / Xiaomi / Redmi phones:** the system may kill the stream when the screen is off. Set Pixe11's battery saver to "No restrictions", enable Autostart, lock the app in the recents screen, and allow the foreground notification. Use the in-app "Dim screen" rather than turning the display off if the stream still stops.
 - **Image is sideways or upside down:** the phone streams in sensor orientation. Use the Rotate (0/90/180/270), Mirror and Flip controls on the PC.
 - **No audio in Zoom/Meet:** install VB-Cable, and select "CABLE Output" as the microphone. The mic switch in the controls must be on.
 - **Pixe11 camera missing:** run `pc\tools\install_vcam.ps1` (see Install the Pixe11 camera), then restart the app that should see it. "Pixe11 camera is in use by another program" means a second Pixe11 app is already sending to it.
 - **Choppy or growing delay at high settings:** lower bitrate or frame rate; 2160p needs a strong 5 GHz link. Watch the fps/Mbit/s readout and phone temperature/battery in the stats bar.
-- **Privacy:** the phone-to-PC stream is not encrypted. Use Pixe11 on a network you trust, or over USB (`adb forward`). See `SECURITY.md`.
+- **Privacy:** the phone-to-PC stream is not encrypted. Use Pixe11 on a network you trust, or over a [USB cable](#usb-cable). See `SECURITY.md`.
+- **USB phone not listed:** check USB debugging is on, unlock the phone and tap Allow on "Allow USB debugging?". Card 01 says which step is missing. Some cables only charge: try another. A phone set to "Charging only" may need "File transfer" mode on some brands.
 - **Packaged exe problems:** read `%LOCALAPPDATA%\Pixe11\pixe11.log`.
 
 ## License

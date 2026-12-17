@@ -17,20 +17,20 @@ below point there).
 - ❌ Keep or remove `docs/superpowers/` and `CLAUDE.md` in the public repo (it is already public; removing them now
   doesn't take them out of the history)
 
-**USB cable mode** (requested 2026-12-16; today USB works only by hand: `adb forward tcp:4747 tcp:4747` in a terminal,
-then connect to 127.0.0.1, which needs adb and USB debugging)
-- ❌ A "USB" choice in PC card 01 next to Wi-Fi: plug the phone in, press Start on it, and the PC finds it and
-  connects, with no Wi-Fi, no typed address and no terminal. Same protocol over the cable (TCP 4747), so the phone
-  side barely changes; the stream is also private over USB (nothing on the LAN)
-- ❌ Route 1, USB tethering (no developer mode): the phone's own "USB tethering" makes a small network over the cable;
-  the phone app shows that address and advertises it over mDNS, and the PC lists it as "<phone> (USB)". Check it
-  works with the phone's Wi-Fi off and on Windows without extra drivers (RNDIS)
-- ❌ Route 2, adb (for phones where tethering is blocked): the PC runs `adb forward` itself when it sees a phone with
-  USB debugging allowed, and explains the one-time steps when it isn't. Check whether adb (platform-tools) may be
-  bundled in `Pixe11-windows.zip` or must be downloaded on first use
-- ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 bitrates; and whether the phone charges
-  while streaming over the cable
-- ❌ README (quick start, troubleshooting), phone card 01 hint, tests
+**USB cable mode** (requested 2026-12-16; built for 0.5.0 on 2026-12-17 through adb, `pc/phonecam/usb.py`)
+- ✅ Card 01 lists a phone on the cable as "<phone> (USB)" next to the Wi-Fi ones: pick it, type the code,
+  Connect. No Wi-Fi, no typed address, no terminal. The address field holds `usb:<serial>`; the PC polls
+  `adb devices` and forwards a local port to the phone's 4747 (kept per phone, so a reconnect after a replug
+  finds it again). The phone side is unchanged apart from a hint and "No Wi-Fi · USB cable only"
+- ✅ Route 2, adb: found in the Android SDK or on PATH; otherwise **USB cable…** downloads Google's
+  platform-tools on request into `%LOCALAPPDATA%\Pixe11\platform-tools` (not bundled: platform-tools come
+  under Google's SDK licence). Card 01 says when the phone still has to allow USB debugging
+- ✅ Checked on the Redmi: 1080p30 over the cable 29.6 fps (min 29), and the phone charges while streaming; the
+  PC app connected by `usb:<serial>` and streamed
+- ❌ Route 1, USB tethering (no developer mode): not built. The phone's Wi-Fi watcher only tracks Wi-Fi, and
+  with tethering on, Windows may send the PC's internet over the phone's mobile data. Build only if adb
+  turns out to be too much for users
+- ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 over the cable (the S25 Ultra too)
 
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)
 - ❌ NVIDIA GPU: NVIDIA Maxine Audio Effects SDK. Find which effects ship (noise removal, dereverb, studio voice) and
@@ -43,8 +43,6 @@ then connect to 127.0.0.1, which needs adb and USB debugging)
   a reason when nothing supported is there; tests, screenshots, README table
 
 **Smaller**
-- ❌ Update notifications: run the Android `UpdateCheckTest` on this PC; a one-click in-app installer (PC zip swap,
-  Android PackageInstaller)
 - ❌ Re-upload `docs/media-kit/social/social-preview.jpg` as the repo's social preview if it should match the current
   render exactly (GitHub has no API for it)
 
@@ -62,6 +60,9 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
 - ✅ Focus card synced with the PC (`focus_diopters`), remembered per lens; checked on the Redmi and on every S25 lens,
   hidden teles included (§8 A)
 - ✅ Microphone off by default on a new install; the permission asked only when it's switched on (§8 B)
+- ✅ One-click update (0.5.0, `ApkInstaller.kt`): download, size + SHA-256 check, same package + signing key + newer
+  version, then PackageInstaller (Android confirms). Checked on the Redmi: a 0.4.9 test build installed 0.5.0
+  from a local test server and kept its settings. `UpdateCheckTest` runs on this PC (9 tests)
 
 **PC app** (Python 3.14, PySide6)
 - ✅ Decode (d3d11va), preview, mirror/flip/rotate, auto-rotate, all camera controls; sources: phone, webcam, picture,
@@ -80,6 +81,9 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
   within ~3 code values
 - ✅ The Pixe11 design (Midnight / Light, any accent, Geist), numbered collapsible cards, signal path, usage timer,
   settings panel, one app at a time with a tray option, update notifications
+- ✅ One-click updates (0.5.0, `installer.py`): download, size + SHA-256 check against GitHub's asset digest, unpack
+  next to the app folder, a PowerShell helper swaps the folders after Pixe11 quits and restarts it (old folder
+  restored on failure). Checked: a packaged 0.4.9 copy updated itself to 0.5.0 from a local test server
 
 **Measured** (details in the history)
 - ✅ 1080p60 from the S25 Ultra over Wi-Fi: no look 59.3 fps, Portra 400 ~58.5; Dreamy 59.2 fps (min 57.1) after the
