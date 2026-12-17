@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import urllib.request
 import zipfile
@@ -133,10 +134,10 @@ class Adb:
         self.path = path
 
     def run(self, *args: str, timeout: float = ADB_TIMEOUT_S) -> str:
-        try:
+        try:  # cwd: the adb server outlives Pixe11 and would otherwise sit in (and lock) the app folder
             r = subprocess.run([self.path, *args], capture_output=True, text=True, timeout=timeout,
                                stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW, encoding="utf-8",
-                               errors="replace")
+                               errors="replace", cwd=tempfile.gettempdir())
         except (OSError, subprocess.TimeoutExpired) as e:
             raise AdbError(f"adb {' '.join(args)}: {e}") from e
         if r.returncode != 0:

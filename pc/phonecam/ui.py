@@ -983,7 +983,7 @@ class MainWindow(QMainWindow):
             try:
                 installer.download(release, zip_path, lambda d, t: bridge.update_progress.emit(d, t), cancel)
                 bridge.update_progress.emit(-1, 0)  # unpacking
-                staged, error = installer.stage(zip_path, folder, release.version), ""
+                staged, error = installer.stage(zip_path, folder, release.version, release.notes), ""
             except installer.Cancelled:
                 staged, error = None, "cancelled"
             except (OSError, installer.UpdateError) as e:

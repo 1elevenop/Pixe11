@@ -29,8 +29,9 @@ from . import updates
 from .appdata import data_dir
 
 EXE_NAME = "Pixe11.exe"
-CAMERA_DLLS = ("vcam/pixe11cam.dll", "vcam/mf/pixe11mfcam.dll")
-INSTALLED_CAMERAS = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Pixe11"
+# The release notes say this when the camera DLLs changed (docs/releasing.md); comparing the DLLs themselves
+# doesn't work, as every build of them differs (the compiler stamps each one).
+CAMERAS_NOTE = "install cameras.cmd"
 TRUSTED_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 CHUNK = 1 << 20
 
@@ -109,17 +110,10 @@ def download(release: updates.Release, dest: Path, progress: Callable[[int, int]
 @dataclass(frozen=True)
 class Staged:
     new_dir: Path          # the unpacked app folder, next to the current one
-    cameras_changed: bool  # the zip's camera DLLs differ from the installed ones: run Install cameras.cmd
+    cameras_changed: bool  # the release notes ask to run Install cameras.cmd again
 
 
-def _same_file(a: Path, b: Path) -> bool:
-    try:
-        return a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
-    except OSError:
-        return False
-
-
-def stage(zip_path: Path, folder: Path, version: str, installed_cameras: Path = INSTALLED_CAMERAS) -> Staged:
+def stage(zip_path: Path, folder: Path, version: str, notes: str = "") -> Staged:
     """Unpacks the zip next to `folder` as `<folder>.new-<version>` and checks it holds Pixe11.exe."""
     new_dir = folder.with_name(f"{folder.name}.new-{version}")
     unpack = folder.with_name(f"{folder.name}.unpack-{version}")
@@ -143,9 +137,7 @@ def stage(zip_path: Path, folder: Path, version: str, installed_cameras: Path = 
         raise UpdateError(f"the zip has no {EXE_NAME}")
     root.rename(new_dir)
     shutil.rmtree(unpack, ignore_errors=True)
-    changed = installed_cameras.is_dir() and any(
-        (new_dir / dll).is_file() and not _same_file(new_dir / dll, installed_cameras / dll) for dll in CAMERA_DLLS)
-    return Staged(new_dir, changed)
+    return Staged(new_dir, CAMERAS_NOTE in notes.lower())
 
 
 HELPER = r"""
@@ -161,17 +153,17 @@ for ($i = 0; $i -lt 30 -and -not $moved; $i++) {
     try { Rename-Item -LiteralPath $App -NewName (Split-Path $old -Leaf); $moved = $true }
     catch { Start-Sleep -Milliseconds 1000 }
 }
-if (-not $moved) { Note "failed: the Pixe11 folder is in use"; Start-Process -FilePath (Join-Path $App $Exe); exit 1 }
+if (-not $moved) { Note "failed: the Pixe11 folder is in use"; Start-Process -FilePath (Join-Path $App $Exe) -WorkingDirectory $App; exit 1 }
 try {
     Rename-Item -LiteralPath $New -NewName (Split-Path $App -Leaf)
 } catch {
     Rename-Item -LiteralPath $old -NewName (Split-Path $App -Leaf)
     Note "failed: $($_.Exception.Message)"
-    Start-Process -FilePath (Join-Path $App $Exe)
+    Start-Process -FilePath (Join-Path $App $Exe) -WorkingDirectory $App
     exit 1
 }
 Note "done"
-Start-Process -FilePath (Join-Path $App $Exe)
+Start-Process -FilePath (Join-Path $App $Exe) -WorkingDirectory $App
 Start-Sleep -Seconds 3
 Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
 """
@@ -201,7 +193,10 @@ def launch_swap(staged: Staged, folder: Path, version: str, pid: int | None = No
     args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File",
             str(script), "-ProcessId", str(pid or os.getpid()), "-App", str(folder), "-New", str(staged.new_dir),
             "-Exe", EXE_NAME, "-Log", str(log)]
-    io = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    # cwd: not the app folder (Pixe11's own working directory when started by a double-click), which a
+    # process sitting in it would keep from being renamed.
+    io = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
+              cwd=str(work))
     try:
         popen(args, creationflags=flags | breakaway, **io)
     except OSError:

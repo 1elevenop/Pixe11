@@ -69,7 +69,8 @@ upload, so a broken or swapped file is refused.
   PowerShell script swaps the folders once Pixe11 has closed and starts it again; the old folder comes back if
   the swap fails. Settings and presets stay (they live in the registry and `%LOCALAPPDATA%\Pixe11`). From
   source, or when the folder's parent isn't writable, the button is Download and the manual steps apply:
-  close Pixe11, unzip over the old folder. If the camera DLLs changed, the app says to run Install cameras.cmd.
+  close Pixe11, unzip over the old folder. **When the camera DLLs changed, write "run Install cameras.cmd" in
+  the release notes**: the updated app then repeats it (every build of the DLLs differs, so the app can't tell).
 - **Phone:** Update now downloads the APK, checks it is a newer Pixe11 signed with the same key, and hands it
   to Android's installer, which asks to confirm. The first time Android asks to allow installs from Pixe11.
   The pairing code and settings stay. Installing ends a running stream.

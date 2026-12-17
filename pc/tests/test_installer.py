@@ -131,23 +131,16 @@ def test_stage_nested_flat_and_cameras(tmp_path):
         "Pixe11/vcam/pixe11cam.dll": dll_bytes,
     })
 
-    missing_cams = tmp_path / "missing-cams"
-    staged = installer.stage(z, folder, "0.5.0", installed_cameras=missing_cams)
+    staged = installer.stage(z, folder, "0.5.0")
     assert staged.new_dir == folder.with_name("Pixe11.new-0.5.0")
     assert (staged.new_dir / "Pixe11.exe").read_bytes() == b"exe-bytes"
     assert not folder.with_name("Pixe11.unpack-0.5.0").exists()
     assert staged.cameras_changed is False
-
-    cams = tmp_path / "cams"
-    (cams / "vcam").mkdir(parents=True)
-    (cams / "vcam" / "pixe11cam.dll").write_bytes(dll_bytes)
-    assert installer.stage(z, folder, "0.5.0", installed_cameras=cams).cameras_changed is False
-
-    (cams / "vcam" / "pixe11cam.dll").write_bytes(b"dll-old")
-    assert installer.stage(z, folder, "0.5.0", installed_cameras=cams).cameras_changed is True
+    # the release notes say when the cameras changed
+    assert installer.stage(z, folder, "0.5.0", "## Cameras\n- Run **Install Cameras.cmd** again").cameras_changed
 
     flat = _make_zip(tmp_path / "flat.zip", {"Pixe11.exe": b"flat-exe"})
-    staged_flat = installer.stage(flat, folder, "0.5.1", installed_cameras=missing_cams)
+    staged_flat = installer.stage(flat, folder, "0.5.1")
     assert staged_flat.new_dir == folder.with_name("Pixe11.new-0.5.1")
     assert (staged_flat.new_dir / "Pixe11.exe").read_bytes() == b"flat-exe"
 
@@ -155,22 +148,21 @@ def test_stage_nested_flat_and_cameras(tmp_path):
 def test_stage_rejects_invalid_zips(tmp_path):
     folder = tmp_path / "apps" / "Pixe11"
     folder.mkdir(parents=True)
-    cams = tmp_path / "missing-cams"
 
     no_exe = _make_zip(tmp_path / "no_exe.zip", {"Pixe11/readme.txt": b"hi"})
     with pytest.raises(installer.UpdateError):
-        installer.stage(no_exe, folder, "0.5.0", installed_cameras=cams)
+        installer.stage(no_exe, folder, "0.5.0")
 
     traversal = _make_zip(tmp_path / "evil.zip", {"../evil.txt": b"boom"})
     with pytest.raises(installer.UpdateError):
-        installer.stage(traversal, folder, "0.5.0", installed_cameras=cams)
+        installer.stage(traversal, folder, "0.5.0")
     assert not (folder.parent / "evil.txt").exists()
     assert not (tmp_path / "evil.txt").exists()
 
     bad = tmp_path / "bad.zip"
     bad.write_bytes(b"not a zip")
     with pytest.raises(installer.UpdateError):
-        installer.stage(bad, folder, "0.5.0", installed_cameras=cams)
+        installer.stage(bad, folder, "0.5.0")
 
 
 def test_launch_swap_and_take_result(tmp_path):
