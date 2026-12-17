@@ -2,7 +2,7 @@
 
 The live plan: ✅ done · ❌ not done · ➖ dropped. Update the marks, and add new items and measured numbers, in the
 same change as the work. Every step and measurement up to 2026-12-16 is in `docs/roadmap-history.md` (§ numbers
-below point there).
+below point there). Current release: **v0.5.0** (2026-12-18).
 
 ## Open
 
@@ -61,7 +61,8 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
   hidden teles included (§8 A)
 - ✅ Microphone off by default on a new install; the permission asked only when it's switched on (§8 B)
 - ✅ One-click update (0.5.0, `ApkInstaller.kt`): download, size + SHA-256 check, same package + signing key + newer
-  version, then PackageInstaller (Android confirms). Checked on the Redmi: a 0.4.9 test build installed 0.5.0
+  version, then PackageInstaller (Android confirms). The Redmi runs the released 0.5.0. Checked on it: a 0.4.9
+  test build installed 0.5.0
   from a local test server and kept its settings. `UpdateCheckTest` runs on this PC (9 tests)
 
 **PC app** (Python 3.14, PySide6)
@@ -93,8 +94,9 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
 - ✅ Depth on an RTX 3080 Ti: model 5.5 ms (DirectML), pass 1.2-1.7 ms; CPU model 65 ms, blur pass 52 ms
 
 **Release and repo**
-- ✅ v0.4.0 on GitHub Releases (`Pixe11-windows.zip`, `Pixe11-android.apk`), one `VERSION` for both apps
+- ✅ v0.5.0 on GitHub Releases (2026-12-18: USB cable mode, one-click updates; before it v0.4.0 on 2026-12-12):
+  `Pixe11-windows.zip`, `Pixe11-android.apk`, one `VERSION` for both apps
   (`docs/releasing.md`); MIT licence (the packaged PC folder is GPL through FFmpeg's x264/x265), third-party
   notices, `SECURITY.md` (the stream is unencrypted on the LAN)
-- ✅ Public repo: README with screenshots and media kit, `CONTRIBUTING.md`, templates, renamed to Pixe11; CI for the PC
+- ✅ Public repo: README with screenshots (USB cable and the update bar too) and media kit, `CONTRIBUTING.md`, templates, renamed to Pixe11; CI for the PC
   and Android tests on every PR (path-filtered); rulesets protect `master` and `v*` tags
