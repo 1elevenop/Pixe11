@@ -601,6 +601,59 @@ def test_connect_to_streams_from_fake_phone(qapp, settings, fake_phone):
         win.close()
 
 
+class FakeUsb:
+    def __init__(self, on_change, port=None):
+        self.on_change, self.port, self.enabled, self.stopped = on_change, port, None, 0
+
+    def start(self):
+        pass
+
+    def set_enabled(self, enabled):
+        self.enabled = enabled
+
+    def poll_now(self):
+        pass
+
+    def port_for(self, serial):
+        return self.port if serial == "s1" else None
+
+    def ensure_forward(self, serial):
+        return self.port_for(serial)
+
+    def stop(self):
+        self.stopped += 1
+
+
+def test_usb_phones_are_listed_and_connect_through_the_forward(qapp, settings, fake_phone):
+    from phonecam.usb import UsbPhone
+
+    usbs = []
+    pipeline = Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
+    win = MainWindow(pipeline=pipeline, browser_factory=FakeBrowser, settings=settings,
+                     presets_dir=Path(settings.fileName()).parent / "presets",
+                     usb_factory=lambda cb: usbs.append(FakeUsb(cb, fake_phone.port)) or usbs[-1])
+    watcher = usbs[0]
+    try:
+        assert watcher.enabled is True  # the phone page, nothing connected
+        watcher.on_change([UsbPhone("s1", "Redmi Note 8 Pro", "device", fake_phone.port),
+                           UsbPhone("s2", "s2", "unauthorized", None)])
+        assert pump(qapp, lambda: win.phone_list.count() == 1, 2.0)
+        assert win.phone_list.item(0).text().startswith("Redmi Note 8 Pro (USB)")
+        assert "Allow" in win.usb_hint.text() and not win.usb_hint.isHidden()
+        win._on_phone_clicked(win.phone_list.item(0))
+        assert win.address_edit.text() == "usb:s1"
+        win.code_edit.setText(fake_phone.code)
+        win._connect()
+        assert pump(qapp, lambda: win.state_label.text() == "Streaming", 5.0)
+        assert watcher.enabled is True  # still watched, so a replug restores the forward
+        win._disconnect()
+        win.connect_to("usb:gone", fake_phone.code)  # not on the cable: a message, no connection
+        assert "USB" in win.message_label.text() and win.connect_button.isEnabled()
+    finally:
+        win.close()
+    assert watcher.stopped == 1
+
+
 def test_auto_rotate_defaults_on_and_is_remembered(qapp, settings):
     win, _ = make_window(settings)
     try:

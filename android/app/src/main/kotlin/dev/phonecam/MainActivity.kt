@@ -321,7 +321,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun render() {
         val s = service
-        address.text = if (s == null) "Not running" else "${s.ip ?: "No Wi-Fi"}:${StreamService.PORT}"
+        address.text = if (s == null) "Not running" else s.ip?.let { "$it:${StreamService.PORT}" } ?: "No Wi-Fi · USB cable only"
         status.text = s?.statusLine() ?: "Press Start to stream"
         codeView.text = s?.code ?: pairingCode(this)   // the service rotates it after many wrong codes
         status.compoundDrawableTintList = ColorStateList.valueOf(getColor(when (

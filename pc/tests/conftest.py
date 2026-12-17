@@ -31,6 +31,14 @@ def _no_update_check(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_usb_poll(monkeypatch):
+    """No test runs this PC's adb; test_usb.py drives UsbWatcher with a fake Adb."""
+    from phonecam import usb
+
+    monkeypatch.setattr(usb, "ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
 def _no_depth_model(monkeypatch, tmp_path):
     """The depth model's folder is an empty temporary one (this PC may have the real 50 MB model) and nothing
     is downloaded; test_depth.py's one real-model test opts back in."""

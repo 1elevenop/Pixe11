@@ -212,6 +212,14 @@
                         android:textIsSelectable="true" />
 
                     <TextView
+                        android:id="@+id/usbHint"
+                        style="@style/Px.Text.Secondary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_4"
+                        android:text="No Wi-Fi? Use a USB cable: turn on USB debugging, plug in, and pick &quot;(USB)&quot; in Pixe11 on the PC." />
+
+                    <TextView
                         style="@style/Px.Text.Eyebrow.Field"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"

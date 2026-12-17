@@ -67,7 +67,7 @@ from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
-from . import appdata, audio, depth, gpu, overlay, updates
+from . import appdata, audio, depth, gpu, overlay, updates, usb
 from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
@@ -141,6 +141,8 @@ class _Bridge(QObject):
     config = Signal(object)
     state = Signal(str)
     phones = Signal(object)
+    usb_phones = Signal(object)  # list[usb.UsbPhone] from the USB watcher
+    adb_downloaded = Signal(str)  # error text: "" = done
     colour_ready = Signal(int, object, bool)  # (request number, NV12Tables or None, failed?)
     film_ready = Signal(int, object)  # (request number, looks.LookProcessor or None)
     update_checked = Signal(object, str, bool)  # (updates.Release or None, error text, asked by the user?)
@@ -350,7 +352,7 @@ def default_presets_dir() -> Path:
 
 class MainWindow(QMainWindow):
     def __init__(self, pipeline: Pipeline | None = None, browser_factory=PhoneBrowser,
-                 settings: QSettings | None = None, presets_dir: Path | None = None):
+                 settings: QSettings | None = None, presets_dir: Path | None = None, usb_factory=None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(str(ASSETS_DIR / "pixe11-icon.png")))
@@ -536,6 +538,11 @@ class MainWindow(QMainWindow):
 
         self._browser = browser_factory(self._bridge.phones.emit)
         self._browser.start()
+        self._bridge.usb_phones.connect(self._on_usb_phones)
+        self._bridge.adb_downloaded.connect(self._on_adb_downloaded)
+        self._usb = (usb_factory or usb.UsbWatcher)(self._bridge.usb_phones.emit)
+        self._usb.start()
+        self._sync_usb()
 
         self._bridge.update_checked.connect(self._on_update_checked)
         self._update_status = ""
@@ -651,16 +658,26 @@ class MainWindow(QMainWindow):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(set_props(QLabel("Found on this network"), role="secondary"))
+        found_row = QHBoxLayout()
+        found_row.addWidget(set_props(QLabel("Found on Wi-Fi and USB"), role="secondary"), 1)
+        self.usb_button = QPushButton("USB cable…")
+        self.usb_button.setToolTip("Connect the phone over a USB cable instead of Wi-Fi")
+        self.usb_button.clicked.connect(self._show_usb_help)
+        found_row.addWidget(self.usb_button)
+        lay.addLayout(found_row)
         self.phone_list = mono(QListWidget())
         self.phone_list.setMinimumHeight(72)  # room for two phones; short, so card 02 fits without scrolling
         self.phone_list.setMaximumHeight(120)
         self.phone_list.itemClicked.connect(self._on_phone_clicked)
         self.phone_list.itemDoubleClicked.connect(lambda item: (self._on_phone_clicked(item), self._connect()))
         lay.addWidget(self.phone_list, 1)
+        self.usb_hint = set_props(QLabel(), role="secondary")
+        self.usb_hint.setWordWrap(True)
+        self.usb_hint.hide()
+        lay.addWidget(self.usb_hint)
         form = QFormLayout()
         self.address_edit = mono(QLineEdit(self._settings.value("host", "", type=str)))
-        self.address_edit.setPlaceholderText(f"IP or IP:port (port {DEFAULT_PORT})")
+        self.address_edit.setPlaceholderText(f"IP or IP:port (port {DEFAULT_PORT}), or pick a phone above")
         self.code_edit = mono(QLineEdit(self._settings.value("code", "", type=str)))
         self.code_edit.setPlaceholderText("4-digit code")
         self.code_edit.setMaxLength(4)
@@ -986,6 +1003,7 @@ class MainWindow(QMainWindow):
             self._disconnect()  # one source at a time
         self.message_label.clear()
         self._label_buttons()
+        self._sync_usb()
         self._refresh_path()
 
     def _label_buttons(self) -> None:
@@ -1047,8 +1065,16 @@ class MainWindow(QMainWindow):
                 return
             self._start_local(ImageSource(path))
             return
-        addr = parse_address(self.address_edit.text())
+        serial = usb.serial_of(self.address_edit.text())
+        addr = parse_address(self.address_edit.text()) if serial is None else None
         code = self.code_edit.text().strip()
+        if serial is not None:
+            port = self._usb.port_for(serial) or self._usb.ensure_forward(serial)
+            if port is None:
+                self._on_message("That phone isn't on the USB cable now. Plug it in, unlock it and allow "
+                                 "USB debugging, then press Start on it.")
+                return
+            addr = ("127.0.0.1", port)
         if addr is None:
             self._on_message("Enter the phone's IP address (and optionally :port).")
             return
@@ -1205,7 +1231,15 @@ class MainWindow(QMainWindow):
     def _update_buttons(self) -> None:
         self.connect_button.setEnabled(not self._connected)
         self.disconnect_button.setEnabled(self._connected)
+        self._sync_usb()
         self._refresh_path()
+
+    def _sync_usb(self) -> None:
+        """adb is polled while the phone page is shown and nothing is connected, or a USB phone is."""
+        watcher = getattr(self, "_usb", None)
+        if watcher is not None:
+            on_usb = usb.serial_of(self.address_edit.text()) is not None  # keeps the forward up through a replug
+            watcher.set_enabled(self.source_mode() == "phone" and (not self._connected or on_usb))
 
     # -- signal path: SOURCE -> PIXE11 -> OUTPUT, from real state only -------------------------
 
@@ -1350,11 +1384,68 @@ class MainWindow(QMainWindow):
             self._stop_usage()
 
     def _on_phones(self, phones: list[FoundPhone]) -> None:
+        self._wifi_phones = phones
+        self._fill_phone_list()
+
+    def _on_usb_phones(self, phones: list[usb.UsbPhone]) -> None:
+        self._usb_list = phones
+        self._fill_phone_list()
+        waiting = [p for p in phones if not p.ready and p.hint]
+        self.usb_hint.setText("\n".join(f"{p.model} on USB: {p.hint}." for p in waiting))
+        self.usb_hint.setVisible(bool(waiting))
+
+    def _fill_phone_list(self) -> None:
+        """USB phones first (no Wi-Fi needed), then the ones found on the network."""
         self.phone_list.clear()
-        for phone in phones:
+        for phone in getattr(self, "_usb_list", []):
+            if phone.ready:
+                item = QListWidgetItem(f"{phone.model} (USB)\nUSB cable")
+                item.setData(Qt.ItemDataRole.UserRole, usb.ADDRESS_PREFIX + phone.serial)
+                self.phone_list.addItem(item)
+        for phone in getattr(self, "_wifi_phones", []):
             item = QListWidgetItem(f"{phone.name}\n{phone.host}:{phone.port}")
             item.setData(Qt.ItemDataRole.UserRole, f"{phone.host}:{phone.port}")
             self.phone_list.addItem(item)
+
+    def _show_usb_help(self) -> None:
+        missing = usb.find_adb() is None
+        box = QMessageBox(self)
+        box.setWindowTitle("USB cable")
+        box.setIcon(QMessageBox.Icon.Information)
+        text = ("Plug the phone into this PC, open Pixe11 on it and press Start. It appears in the list as "
+                "\"(USB)\"; pick it, type the code and Connect. No Wi-Fi needed.\n\n" + usb.ENABLE_HINT +
+                " The first time, the phone asks to allow this PC: tap Allow.")
+        if missing:
+            text += ("\n\nPixe11 talks to the phone through Google's adb tool, which isn't on this PC. "
+                     "Download it from Google (about 7 MB, kept in Pixe11's data folder)?")
+            get = box.addButton("Download adb", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+        else:
+            get = None
+            box.addButton(QMessageBox.StandardButton.Ok)
+        box.setText(text)
+        box.exec()
+        if get is not None and box.clickedButton() is get:
+            self.usb_button.setEnabled(False)
+            self._on_message("Downloading adb from Google…")
+            threading.Thread(target=self._download_adb, name="pixe11-adb", daemon=True).start()
+        self._usb.poll_now()
+
+    def _download_adb(self) -> None:
+        try:
+            usb.download_adb()
+            error = ""
+        except (OSError, ValueError) as e:
+            error = str(e) or type(e).__name__
+        self._bridge.adb_downloaded.emit(error)
+
+    def _on_adb_downloaded(self, error: str) -> None:
+        self.usb_button.setEnabled(True)
+        if error:
+            self._on_message(f"Couldn't download adb: {error}")
+        else:
+            self._on_message("adb is ready. Plug the phone in and allow USB debugging on it.")
+            self._usb.poll_now()
 
     def _on_phone_clicked(self, item: QListWidgetItem) -> None:
         self.address_edit.setText(item.data(Qt.ItemDataRole.UserRole))
@@ -1941,6 +2032,7 @@ class MainWindow(QMainWindow):
         if self._tray is not None:
             self._tray.hide()
         self._browser.stop()
+        self._usb.stop()
         self._depth_closed = True
         self._stop_depth()
         if self._recorder.recording:  # finish the file before the app ends
