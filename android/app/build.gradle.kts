@@ -20,7 +20,13 @@ android {
         targetSdk = 34
         versionCode = appVersionCode
         versionName = appVersion
+        // -Ppixe11UpdateUrl=http://<pc>:8000/latest.json points the update check at a test server (testing
+        // the one-click installer before a release exists); normal builds leave it empty: GitHub only.
+        val updateUrl = (findProperty("pixe11UpdateUrl") as String?).orEmpty()
+        buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
+        manifestPlaceholders["cleartext"] = updateUrl.startsWith("http:").toString()  // a test server's plain http
     }
+    buildFeatures { buildConfig = true }
 
     // Release signing reads android/keystore.properties (gitignored; see docs/android-release.md).
     // Without it, assembleRelease still builds, but the APK is unsigned and will not install.

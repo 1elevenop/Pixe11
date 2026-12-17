@@ -141,7 +141,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         codeView.text = pairingCode(this)
         requestMissingPermissions()
 
-        findViewById<Button>(R.id.updateDownload).setOnClickListener { update?.let { openUrl(it.apkUrl) } }
+        findViewById<Button>(R.id.updateDownload).setOnClickListener { onUpdateNow() }
         findViewById<Button>(R.id.updateNotes).setOnClickListener { showUpdateNotes() }
         findViewById<Button>(R.id.updateSkip).setOnClickListener {
             update?.let { UpdateCheck.skip(this, it.version) }
@@ -170,8 +170,79 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         update = if (show) release else null
         findViewById<View>(R.id.updateCard).visibility = if (show) View.VISIBLE else View.GONE
         if (show) findViewById<TextView>(R.id.updateText).text =
-            "Pixe11 ${release!!.version} is out. You have $local. Download it, then open the APK to install. " +
-            "Your pairing code and settings stay."
+            "Pixe11 ${release!!.version} is out. You have $local. Update now downloads and installs it; " +
+            "your pairing code and settings stay."
+    }
+
+    // -- one-click update (ApkInstaller.kt) -------------------------------------------------------
+
+    private val updateCancel = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var updating = false
+
+    private fun setUpdating(text: String?) {
+        updating = text != null
+        findViewById<Button>(R.id.updateDownload).text = if (updating) "Cancel" else "Update now"
+        findViewById<Button>(R.id.updateSkip).isEnabled = !updating
+        if (text != null) findViewById<TextView>(R.id.updateText).text = text
+        else showUpdate(update)
+    }
+
+    private fun onUpdateNow() {
+        val r = update ?: return
+        if (updating) {
+            updateCancel.set(true)
+            return
+        }
+        if (!ApkInstaller.canInstall(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Allow Pixe11 to install its update")
+                .setMessage("Android asks once: turn on \"Allow from this source\" for Pixe11, come back, " +
+                    "and tap Update now again.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")))
+                    } catch (e: Exception) {
+                        openUrl(r.apkUrl)
+                    }
+                }
+                .setNegativeButton("Download instead") { _, _ -> openUrl(r.apkUrl) }
+                .show()
+            return
+        }
+        if (service != null) {
+            AlertDialog.Builder(this)
+                .setTitle("Update Pixe11 ${r.version}?")
+                .setMessage("Installing ends the stream to the PC. Start it again after the update.")
+                .setPositiveButton("Update") { _, _ -> startUpdate(r) }
+                .setNegativeButton("Not now", null)
+                .show()
+        } else startUpdate(r)
+    }
+
+    private fun startUpdate(r: Release) {
+        updateCancel.set(false)
+        setUpdating("Downloading…")
+        val main = android.os.Handler(mainLooper)
+        Thread({
+            val error = try {
+                val apk = ApkInstaller.download(this, r, updateCancel) { done, total ->
+                    val text = if (total > 0) "Downloading ${100 * done / total}%…" else "Downloading ${done / 1_000_000} MB…"
+                    main.post { if (updating) findViewById<TextView>(R.id.updateText).text = text }
+                }
+                ApkInstaller.check(this, apk)?.let { "Not installed: $it." } ?: run {
+                    ApkInstaller.install(this, apk)
+                    null
+                }
+            } catch (e: Exception) {
+                if (updateCancel.get()) "" else "Couldn't update: ${e.message ?: e.javaClass.simpleName}."
+            }
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                setUpdating(null)
+                if (!error.isNullOrEmpty()) Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+            }
+        }, "pixe11-apk").start()
     }
 
     private fun showUpdateNotes() {
@@ -179,7 +250,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         AlertDialog.Builder(this)
             .setTitle("What's new in ${r.version}")
             .setMessage(UpdateCheck.plainNotes(r.notes).ifEmpty { "No notes. See the release page." })
-            .setPositiveButton("Download") { _, _ -> openUrl(r.apkUrl) }
+            .setPositiveButton("Update now") { _, _ -> onUpdateNow() }
             .setNeutralButton("Release page") { _, _ -> openUrl(r.pageUrl) }
             .setNegativeButton("Close", null)
             .show()
@@ -321,7 +392,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun render() {
         val s = service
-        address.text = if (s == null) "Not running" else "${s.ip ?: "No Wi-Fi"}:${StreamService.PORT}"
+        address.text = if (s == null) "Not running" else s.ip?.let { "$it:${StreamService.PORT}" } ?: "No Wi-Fi · USB cable only"
         status.text = s?.statusLine() ?: "Press Start to stream"
         codeView.text = s?.code ?: pairingCode(this)   // the service rotates it after many wrong codes
         status.compoundDrawableTintList = ColorStateList.valueOf(getColor(when (

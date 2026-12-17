@@ -48,6 +48,15 @@ Version: the root `VERSION` file is the one source (`phonecam/version.py`; the A
 
 GitHub Release files: `pc\tools\make_release.ps1` (version from `VERSION`) builds `pc\release\Pixe11-windows.zip` (app + camera DLLs + install scripts + `Install cameras.cmd`) and the signed `Pixe11-android.apk`; then `gh release create vX.Y.Z` with both. Keep those file names: the README links `releases/latest/download/<name>`.
 
+One-click update (0.5.0): `phonecam/installer.py` (PC: download, check size + SHA-256 against the GitHub asset
+`digest`, unpack next to the app folder, a PowerShell helper swaps the folders after Pixe11 quits; only in the
+packaged app) and `ApkInstaller.kt` (phone: PackageInstaller). Test them against a local server with
+`PIXE11_UPDATE_URL` (PC) or `-Ppixe11UpdateUrl` (Android build); `docs/releasing.md` has the steps.
+
+USB cable mode: `phonecam/usb.py` polls `adb devices` and forwards a local port to the phone's 4747; card 01
+lists those phones as "(USB)" and the address field holds `usb:<serial>`. adb comes from the SDK/PATH or is
+downloaded on request into `%LOCALAPPDATA%\Pixe11\platform-tools`. Tests switch the polling off (`conftest.py`).
+
 Phone mic name: `pc\tools\rename_mic.ps1` renames VB-Cable's "CABLE Output" to "Pixe11 Microphone (VB-Audio Virtual Cable)" for every app (`-Restore` undoes it, `-List` is a dry run). Never rename "CABLE Input": the app plays into it by that name.
 
 Notes:

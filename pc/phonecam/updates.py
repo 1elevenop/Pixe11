@@ -8,6 +8,7 @@ ui.MainWindow runs `fetch_latest` on a worker thread and shows the result.
 from __future__ import annotations
 
 import json
+import os
 import re
 import urllib.request
 from dataclasses import asdict, dataclass
@@ -15,7 +16,9 @@ from dataclasses import asdict, dataclass
 from .version import __version__
 
 REPO = "1elevenop/Pixe11"
-API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+# PIXE11_UPDATE_URL points the check at another releases/latest JSON (testing the updater against a local
+# server); the installer then also accepts downloads from that server's host.
+API_URL = os.environ.get("PIXE11_UPDATE_URL") or f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 WINDOWS_ASSET = "Pixe11-windows.zip"
 CHECK_EVERY_S = 6 * 3600
@@ -30,6 +33,8 @@ class Release:
     notes: str          # the release text, Markdown
     page_url: str       # the release on GitHub
     download_url: str   # the Windows zip, or the release page when it has none
+    size: int = 0       # the zip's size in bytes (0: unknown, no zip)
+    sha256: str = ""    # the zip's SHA-256 as GitHub reports it (its asset "digest"), "" when it gives none
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
@@ -53,13 +58,17 @@ def release_from_api(data: dict) -> Release | None:
     if not isinstance(tag, str) or parse_version(tag) is None:
         return None
     page = data.get("html_url") if isinstance(data.get("html_url"), str) else RELEASES_URL
-    download = page
+    download, size, sha256 = page, 0, ""
     for asset in data.get("assets") or []:
-        if isinstance(asset, dict) and asset.get("name") == WINDOWS_ASSET:
-            download = asset.get("browser_download_url") or page
+        if isinstance(asset, dict) and asset.get("name") == WINDOWS_ASSET and asset.get("browser_download_url"):
+            download = asset["browser_download_url"]
+            size = asset.get("size") if isinstance(asset.get("size"), int) else 0
+            digest = asset.get("digest")
+            if isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+                sha256 = digest[7:].lower()
     body = data.get("body")
     return Release(version=tag.strip().lstrip("v"), notes=body if isinstance(body, str) else "",
-                   page_url=page, download_url=download)
+                   page_url=page, download_url=download, size=size, sha256=sha256)
 
 
 def fetch_latest(timeout: float = 10.0, opener=urllib.request.urlopen) -> Release | None:
@@ -81,6 +90,7 @@ def from_json(text: str) -> Release | None:
     """A Release saved by `to_json` (QSettings `updates/latest`); None if empty or unreadable."""
     try:
         data = json.loads(text) if text else None
-        return Release(**{k: str(data[k]) for k in ("version", "notes", "page_url", "download_url")})
-    except (ValueError, TypeError, KeyError):
+        return Release(**{k: str(data[k]) for k in ("version", "notes", "page_url", "download_url")},
+                       size=int(data.get("size") or 0), sha256=str(data.get("sha256") or ""))
+    except (ValueError, TypeError, KeyError, AttributeError):
         return None

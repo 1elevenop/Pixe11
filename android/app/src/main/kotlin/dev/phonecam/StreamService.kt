@@ -770,7 +770,7 @@ class StreamService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("${ip ?: "No Wi-Fi"}:$PORT  ·  code $code")
+            .setContentTitle("${ip?.let { "$it:$PORT" } ?: "USB cable only"}  ·  code $code")
             .setContentText(statusLine())
             .setOngoing(true)
             .setContentIntent(open)
