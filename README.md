@@ -37,13 +37,18 @@ then shows the result as a normal camera called **Pixe11**, so any video app can
 | **Effects** | ASCII, thermal heat, a fisheye lens, and AI depth: depth view, depth fog and background blur. |
 | **Overlays** | Logos, frames, GIFs and videos on top of the picture. Drag them on the preview; set size, rotation and opacity, a green or blue screen key, playback speed, and whether the look applies to them. |
 | **Photo and record** | F9 and F10 save a PNG or an MP4 of exactly what the camera sends, with the phone mic. |
-
-<p align="center"><img src="docs/screenshots/effects.png" alt="Card 06 Effects in its Simple view: seven sliders with a one-line hint each" width="360"></p>
 | **Framing** | Mirror, flip, rotate, zoom and pan, and aspect bars. |
 | **Fast** | NV12 end to end, colour baked into one table, GPU effects with a CPU fallback. |
 | **Wi-Fi or USB cable** | Phones on the network are found by mDNS; a phone on a USB cable is listed as "(USB)" and needs no Wi-Fi (adb forwards the port by itself). A 4-digit pairing code either way. |
 | **One-click updates** | Both apps say when a new release is out and update themselves: the PC swaps its folder and restarts, the phone hands the checked APK to Android's installer. |
 | **One design** | Midnight and Light themes, cobalt accent and Geist type on both PC and phone. |
+
+<p align="center">
+  <img src="docs/screenshots/effects.png" alt="Card 06 Effects in its Simple view: seven sliders with a one-line hint each" width="300">
+  &nbsp;
+  <img src="docs/screenshots/usb.png" alt="Card 01 Source: a Redmi on the USB cable listed as (USB) above a Galaxy on Wi-Fi, and a hint to allow USB debugging on another phone" width="300">
+</p>
+<p align="center"><img src="docs/screenshots/update.png" alt="The update bar: Pixe11 0.6.0 is out, with What's new, Update now and Skip this version" width="720"></p>
 
 ## How it works
 
@@ -73,7 +78,7 @@ Building from source instead is described below.
 
 1. Install the Pixe11 camera driver once (in the release zip: **Install cameras.cmd**; from source: [below](#install-the-pixe11-camera-once)) and, for the phone mic, [VB-Cable](https://vb-audio.com/Cable/).
 2. Install the phone app ([download](#download) or [build it](#install-the-phone-app)), open it and press **Start**. Note the 4-digit code.
-3. Run the PC app, pick the phone under "Found on Wi-Fi and USB", type the code and press **Connect**.
+3. Run the PC app, pick the phone under "Phones found", type the code and press **Connect**.
 4. In your video app, choose the camera **Pixe11** and the microphone **CABLE Output**.
 
 ## Media kit
@@ -186,7 +191,7 @@ Start / Stop (Connect / Disconnect for the phone) run the chosen source.
 ## Pair and connect
 
 1. Start streaming on the phone and note the 4-digit code.
-2. In Pixe11 choose Source "Phone", pick the phone under "Found on Wi-Fi and USB", or type its address (`host` or `host:port`).
+2. In Pixe11 choose Source "Phone", pick the phone under "Phones found", or type its address (`host` or `host:port`).
 3. Enter the 4-digit code and press Connect. A wrong code shows "Wrong code - check the code shown on the phone". The code is remembered for next time. After 5 wrong codes the phone refuses pairing for a while, and the PC says "Too many wrong codes" with the wait. Each further 5 doubles the wait, up to 1 h. After 20 wrong codes the phone shows a new code, and the phone screen counts failed attempts.
 
 ### USB cable

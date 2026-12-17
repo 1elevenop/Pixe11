@@ -1,6 +1,7 @@
 """Renders the README screenshots of the PC app without a phone or a GPU: idle in Midnight and Light, and
 "live": the mascot render (art/mascot/figure-plush.png) as a Media source through a film look, and the
-right-hand panel at card 06 Effects in its Simple view (effects.png).
+right-hand panel at card 06 Effects in its Simple view (effects.png). Then card 01 with a phone on a USB cable
+and one on Wi-Fi (usb.png), and the one-click update bar (update.png).
 
     uv run python -m tools.screenshots [OUT_DIR]    (from pc/; default: docs/screenshots)
 
@@ -49,6 +50,45 @@ class _NoBrowser:
         pass
 
 
+class _NoUsb(_NoBrowser):
+    """Stands in for the adb watcher: no adb runs while rendering."""
+
+    def set_enabled(self, enabled):
+        pass
+
+    def poll_now(self):
+        pass
+
+
+def _shoot_usb_and_update(app, tmp: str, out: Path) -> None:
+    from phonecam import updates, usb
+    from phonecam.discovery import FoundPhone
+    from phonecam.widgets import Card
+
+    settings = QSettings(str(Path(tmp) / "usb.ini"), QSettings.Format.IniFormat)
+    settings.setValue("ui/theme", "dark")
+    win = MainWindow(browser_factory=_NoBrowser, settings=settings, presets_dir=Path(tmp) / "presets",
+                     usb_factory=_NoUsb)
+    win.resize(1600, 900)
+    win.show()
+    win._on_usb_phones([usb.UsbPhone("q8rcin5h", "Redmi Note 8 Pro", "device", 52452),
+                        usb.UsbPhone("R5CY21", "SM-S938B", "unauthorized", None)])
+    win._on_phones([FoundPhone("Galaxy S25 Ultra", "192.168.1.42", 4747)])
+    win.phone_list.setCurrentRow(0)
+    win._on_phone_clicked(win.phone_list.item(0))
+    win.code_edit.setText("4821")
+    win.update_bar.set_one_click(True)
+    win.update_bar.show_release(updates.Release("0.6.0", "", updates.RELEASES_URL, updates.RELEASES_URL))
+    for _ in range(20):
+        app.processEvents()
+    card = next(c for c in win.findChildren(Card) if c.index == 1)
+    for name, widget in (("usb.png", card), ("update.png", win.update_bar)):
+        widget.grab().save(str(out / name))
+        print(out / name)
+    win.close()
+    app.processEvents()
+
+
 def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "docs" / "screenshots"
     out.mkdir(parents=True, exist_ok=True)
@@ -91,6 +131,7 @@ def main() -> int:
                 print(out / "effects.png")
             win.close()
             app.processEvents()
+        _shoot_usb_and_update(app, tmp, out)
     return 0
 
 
