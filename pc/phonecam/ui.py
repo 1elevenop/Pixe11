@@ -669,7 +669,7 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
         found_row = QHBoxLayout()
-        found_row.addWidget(set_props(QLabel("Found on Wi-Fi and USB"), role="secondary"), 1)
+        found_row.addWidget(set_props(QLabel("Phones found"), role="secondary"), 1)
         self.usb_button = QPushButton("USB cable…")
         self.usb_button.setToolTip("Connect the phone over a USB cable instead of Wi-Fi")
         self.usb_button.clicked.connect(self._show_usb_help)
