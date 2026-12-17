@@ -7,15 +7,23 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** A GitHub Release newer than this build, as the update card shows it. */
-data class Release(val version: String, val notes: String, val pageUrl: String, val apkUrl: String) {
+/**
+ * A GitHub Release newer than this build, as the update card shows it. [apkSize] and [apkSha256] come from
+ * the APK asset (GitHub's `size` and `digest`); 0 / "" when it gives none.
+ */
+data class Release(
+    val version: String, val notes: String, val pageUrl: String, val apkUrl: String,
+    val apkSize: Long = 0, val apkSha256: String = "",
+) {
     fun toJson(): String = JSONObject()
-        .put("version", version).put("notes", notes).put("pageUrl", pageUrl).put("apkUrl", apkUrl).toString()
+        .put("version", version).put("notes", notes).put("pageUrl", pageUrl).put("apkUrl", apkUrl)
+        .put("apkSize", apkSize).put("apkSha256", apkSha256).toString()
 
     companion object {
         fun fromJson(text: String?): Release? = try {
             if (text.isNullOrEmpty()) null else JSONObject(text).let {
-                Release(it.getString("version"), it.getString("notes"), it.getString("pageUrl"), it.getString("apkUrl"))
+                Release(it.getString("version"), it.getString("notes"), it.getString("pageUrl"), it.getString("apkUrl"),
+                    it.optLong("apkSize", 0), it.optString("apkSha256", ""))
             }
         } catch (e: Exception) {
             null
@@ -31,7 +39,7 @@ data class Release(val version: String, val notes: String, val pageUrl: String, 
  */
 object UpdateCheck {
     const val REPO = "1elevenop/Pixe11"
-    const val API_URL = "https://api.github.com/repos/$REPO/releases/latest"
+    val API_URL: String = BuildConfig.UPDATE_URL.ifEmpty { "https://api.github.com/repos/$REPO/releases/latest" }
     const val RELEASES_URL = "https://github.com/$REPO/releases/latest"
     const val APK_ASSET = "Pixe11-android.apk"
     const val CHECK_EVERY_MS = 6 * 3600 * 1000L
@@ -56,13 +64,20 @@ object UpdateCheck {
         if (parseVersion(tag) == null) return null
         val page = json.optString("html_url").ifEmpty { RELEASES_URL }
         var apk = page
+        var size = 0L
+        var sha = ""
         val assets = json.optJSONArray("assets")
         if (assets != null) for (i in 0 until assets.length()) {
             val a = assets.optJSONObject(i) ?: continue
-            if (a.optString("name") == APK_ASSET) apk = a.optString("browser_download_url").ifEmpty { page }
+            val url = a.optString("browser_download_url")
+            if (a.optString("name") != APK_ASSET || url.isEmpty()) continue
+            apk = url
+            size = a.optLong("size", 0)
+            sha = Regex("""sha256:([0-9a-fA-F]{64})""").matchEntire(a.optString("digest"))?.groupValues?.get(1)
+                ?.lowercase() ?: ""
         }
         val notes = if (json.isNull("body")) "" else json.optString("body")
-        return Release(tag.trim().removePrefix("v"), notes, page, apk)
+        return Release(tag.trim().removePrefix("v"), notes, page, apk, size, sha)
     }
 
     /** Markdown release notes as plain text for a dialog: headings, bullets and emphasis tidied. */

@@ -19,6 +19,8 @@ from .theme import set_props
 from .updates import Release
 from .version import __version__
 
+ONE_CLICK = ("Update now downloads the new version, closes Pixe11, swaps it in and starts it again. "
+             "Your settings and presets stay.")
 HOW_TO_UPDATE = ("Download the zip, close Pixe11, then unzip it over your Pixe11 folder. "
                  "Your settings and presets stay. If the notes say the cameras changed, "
                  "run Install cameras.cmd again.")
@@ -29,9 +31,14 @@ def open_download(release: Release) -> None:
 
 
 class UpdateBar(QFrame):
-    """Hidden until `show_release`. Skip remembers the version; × only hides it until the next start."""
+    """Hidden until `show_release`. Skip remembers the version; × only hides it until the next start.
+
+    With one-click on (the packaged app in a writable folder) the main button is "Update now" and emits
+    `install`; while that runs `set_busy` shows progress and the button emits `cancel`."""
 
     skip = Signal(str)  # the skipped version
+    install = Signal()
+    cancel = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -48,7 +55,9 @@ class UpdateBar(QFrame):
         self.notes_button.clicked.connect(self.show_notes)
         lay.addWidget(self.notes_button)
         self.download_button = set_props(QPushButton("Download"), role="primary")
-        self.download_button.clicked.connect(lambda: self.release and open_download(self.release))
+        self.download_button.clicked.connect(self._main_clicked)
+        self.one_click = False
+        self.busy = False
         lay.addWidget(self.download_button)
         self.skip_button = QPushButton("Skip this version")
         self.skip_button.clicked.connect(self._skip)
@@ -61,10 +70,35 @@ class UpdateBar(QFrame):
         lay.addWidget(self.close_button)
         self.hide()
 
+    def set_one_click(self, on: bool) -> None:
+        self.one_click = on
+        if not self.busy:
+            self.download_button.setText("Update now" if on else "Download")
+
     def show_release(self, release: Release) -> None:
         self.release = release
-        self.text.setText(f"Pixe11 {release.version} is out. You have {__version__}.")
+        if not self.busy:
+            self.text.setText(f"Pixe11 {release.version} is out. You have {__version__}.")
         self.show()
+
+    def set_busy(self, text: str | None) -> None:
+        """Progress text while a one-click update runs; None ends it."""
+        self.busy = text is not None
+        self.download_button.setText("Cancel" if self.busy else ("Update now" if self.one_click else "Download"))
+        for b in (self.notes_button, self.skip_button, self.close_button):
+            b.setEnabled(not self.busy)
+        if self.busy:
+            self.text.setText(text)
+        elif self.release is not None:
+            self.text.setText(f"Pixe11 {self.release.version} is out. You have {__version__}.")
+
+    def _main_clicked(self) -> None:
+        if self.busy:
+            self.cancel.emit()
+        elif self.one_click:
+            self.install.emit()
+        elif self.release is not None:
+            open_download(self.release)
 
     def _skip(self) -> None:
         if self.release is not None:
@@ -73,11 +107,13 @@ class UpdateBar(QFrame):
 
     def show_notes(self) -> None:
         if self.release is not None:
-            ReleaseNotesDialog(self.release, self.window()).exec()
+            dialog = ReleaseNotesDialog(self.release, self.window(), one_click=self.one_click)
+            if dialog.exec() == QDialog.DialogCode.Accepted and self.one_click:
+                self.install.emit()
 
 
 class ReleaseNotesDialog(QDialog):
-    def __init__(self, release: Release, parent: QWidget | None = None):
+    def __init__(self, release: Release, parent: QWidget | None = None, one_click: bool = False):
         super().__init__(parent)
         self.setWindowTitle(f"Pixe11 {release.version}")
         self.resize(560, 480)
@@ -88,12 +124,14 @@ class ReleaseNotesDialog(QDialog):
         self.notes.setOpenExternalLinks(True)
         self.notes.setMarkdown(release.notes or f"No notes. See [the release page]({release.page_url}).")
         lay.addWidget(self.notes, 1)
-        how = set_props(QLabel(HOW_TO_UPDATE), role="secondary")
+        how = set_props(QLabel(ONE_CLICK if one_click else HOW_TO_UPDATE), role="secondary")
         how.setWordWrap(True)
         lay.addWidget(how)
         buttons = QDialogButtonBox()
-        download = set_props(buttons.addButton("Download", QDialogButtonBox.ButtonRole.AcceptRole), role="primary")
-        download.clicked.connect(lambda: open_download(release))
+        label = "Update now" if one_click else "Download"
+        download = set_props(buttons.addButton(label, QDialogButtonBox.ButtonRole.AcceptRole), role="primary")
+        if not one_click:
+            download.clicked.connect(lambda: open_download(release))
         buttons.addButton("Close", QDialogButtonBox.ButtonRole.RejectRole)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)

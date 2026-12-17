@@ -67,7 +67,7 @@ from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
-from . import appdata, audio, depth, gpu, overlay, updates, usb
+from . import appdata, audio, depth, gpu, installer, overlay, updates, usb
 from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
@@ -146,6 +146,8 @@ class _Bridge(QObject):
     colour_ready = Signal(int, object, bool)  # (request number, NV12Tables or None, failed?)
     film_ready = Signal(int, object)  # (request number, looks.LookProcessor or None)
     update_checked = Signal(object, str, bool)  # (updates.Release or None, error text, asked by the user?)
+    update_progress = Signal(int, int)  # one-click update download: (bytes so far, total)
+    update_staged = Signal(object, str)  # (installer.Staged or None, error text: "" = ready to swap)
     photo_saved = Signal(str, str)  # (path, error text)
     recording_done = Signal(object)  # capture.RecordingResult or None
     depth_progress = Signal(int, int)  # the depth model download: (bytes so far, total)
@@ -409,6 +411,10 @@ class MainWindow(QMainWindow):
         centre.setSpacing(14)
         self.update_bar = UpdateBar()
         self.update_bar.skip.connect(lambda version: self._settings.setValue("updates/skipped", version))
+        self.update_bar.set_one_click(installer.can_update_in_place())
+        self.update_bar.install.connect(self._install_update)
+        self.update_bar.cancel.connect(lambda: self._update_cancel.set())
+        self._update_cancel = threading.Event()
         centre.addWidget(self.update_bar)
         self.signal_path = SignalPath()
         centre.addWidget(self.signal_path)
@@ -545,6 +551,10 @@ class MainWindow(QMainWindow):
         self._sync_usb()
 
         self._bridge.update_checked.connect(self._on_update_checked)
+        self._bridge.update_progress.connect(self._on_update_progress)
+        self._bridge.update_staged.connect(self._on_update_staged)
+        if installer.app_dir() is not None:
+            self._report_last_update(installer.take_result())
         self._update_status = ""
         self._show_saved_release()
         self._update_timer = QTimer(self)  # hourly; check_updates itself asks GitHub at most every 6 h
@@ -947,6 +957,81 @@ class MainWindow(QMainWindow):
             self._set_update_status(f"Pixe11 {release.version} is available (checked {stamp})")
         else:
             self._set_update_status(f"Up to date (checked {stamp})")
+
+    # -- one-click update (installer.py) ----------------------------------------------------------
+
+    def _install_update(self) -> None:
+        release, folder = self.update_bar.release, installer.app_dir()
+        if release is None or folder is None or self.update_bar.busy:
+            return
+        if self._recorder.recording:
+            self._on_message("Stop the recording before updating.")
+            return
+        size = f" ({release.size / 1e6:.0f} MB)" if release.size else ""
+        answer = QMessageBox.question(
+            self, "Update Pixe11",
+            f"Download Pixe11 {release.version}{size}, then close Pixe11, swap it in and start it again? "
+            "The camera stops for a few seconds.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._update_cancel = threading.Event()
+        cancel, bridge = self._update_cancel, self._bridge
+        self.update_bar.set_busy("Downloading…")
+
+        def work() -> None:
+            zip_path = appdata.data_dir() / "update" / f"Pixe11-{release.version}.zip"
+            try:
+                installer.download(release, zip_path, lambda d, t: bridge.update_progress.emit(d, t), cancel)
+                bridge.update_progress.emit(-1, 0)  # unpacking
+                staged, error = installer.stage(zip_path, folder, release.version), ""
+            except installer.Cancelled:
+                staged, error = None, "cancelled"
+            except (OSError, installer.UpdateError) as e:
+                staged, error = None, str(e) or type(e).__name__
+                log.warning("update failed: %s", error)
+            finally:
+                zip_path.unlink(missing_ok=True)
+            bridge.update_staged.emit(staged, error)
+
+        threading.Thread(target=work, name="pixe11-installer", daemon=True).start()
+
+    def _on_update_progress(self, done: int, total: int) -> None:
+        if not self.update_bar.busy:
+            return
+        if done < 0:
+            self.update_bar.set_busy("Unpacking…")
+        else:
+            self.update_bar.set_busy(f"Downloading {100 * done // total}%…" if total else
+                                     f"Downloading {done / 1e6:.0f} MB…")
+
+    def _on_update_staged(self, staged, error: str) -> None:
+        self.update_bar.set_busy(None)
+        if staged is None:
+            if error != "cancelled":
+                self._on_message(f"Couldn't update: {error}. Use Download on the update bar instead.")
+            return
+        release, folder = self.update_bar.release, installer.app_dir()
+        try:
+            installer.launch_swap(staged, folder, release.version)
+        except OSError as e:
+            self._on_message(f"Couldn't start the update: {e}")
+            return
+        log.info("updating to %s: quitting for the swap", release.version)
+        self.quit_app()
+
+    def _report_last_update(self, result) -> None:
+        if result is None:
+            return
+        if result.ok:
+            text = f"Updated to Pixe11 {result.version}."
+            if result.cameras_changed:
+                text += " The cameras changed too: run Install cameras.cmd in the Pixe11 folder."
+        else:
+            text = f"The update to {result.version} didn't finish ({result.detail or 'unknown error'}). " \
+                   "Pixe11 is still the old version; use Download on the update bar."
+        log.info("%s", text)
+        self._set_update_status(text)
+        self._on_message(text)
 
     def _show_saved_release(self) -> None:
         """The last release seen, so a known update shows at start without asking GitHub again."""

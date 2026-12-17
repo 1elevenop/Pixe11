@@ -58,6 +58,31 @@ class UpdateCheckTest {
         assertNull(Release.fromJson("{bad"))
     }
 
+    @Test fun readsTheApkSizeAndDigest() {
+        val sha = "ab".repeat(32)
+        val json = api().apply {
+            getJSONArray("assets").getJSONObject(1).put("size", 2614485).put("digest", "sha256:${sha.uppercase()}")
+        }
+        val r = UpdateCheck.releaseFromApi(json)!!
+        assertEquals(2614485L, r.apkSize)
+        assertEquals(sha, r.apkSha256)
+        assertEquals(r, Release.fromJson(r.toJson()))
+        assertEquals("", UpdateCheck.releaseFromApi(api())!!.apkSha256)   // no digest: no hash check
+        // a release saved by 0.4.0 (no size or hash) still loads
+        val old = JSONObject().put("version", "0.4.0").put("notes", "").put("pageUrl", "p").put("apkUrl", "a")
+        assertEquals(0L, Release.fromJson(old.toString())!!.apkSize)
+    }
+
+    @Test fun installerTrustsOnlyGitHub() {
+        assertTrue(ApkInstaller.trustedUrl("https://github.com/1elevenop/Pixe11/releases/download/v1/Pixe11-android.apk", ""))
+        assertTrue(ApkInstaller.trustedUrl("https://release-assets.githubusercontent.com/x", ""))
+        assertFalse(ApkInstaller.trustedUrl("http://github.com/x.apk", ""))
+        assertFalse(ApkInstaller.trustedUrl("https://evil.example/x.apk", ""))
+        assertFalse(ApkInstaller.trustedUrl("not a url", ""))
+        assertTrue(ApkInstaller.trustedUrl("http://192.168.1.5:8000/x.apk", "http://192.168.1.5:8000/latest.json"))
+        assertFalse(ApkInstaller.trustedUrl("http://10.0.0.9:8000/x.apk", "http://192.168.1.5:8000/latest.json"))
+    }
+
     @Test fun plainNotes() {
         assertEquals("New\n• faster", UpdateCheck.plainNotes("## New\n- **faster**"))
         assertEquals("see docs (https://x)", UpdateCheck.plainNotes("see [docs](https://x)"))
