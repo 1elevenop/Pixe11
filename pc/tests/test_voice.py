@@ -236,7 +236,7 @@ def test_on_cleans_on_its_own_thread_in_order(worker):
     assert threading.current_thread() not in heard.threads
 
 
-def test_too_slow_falls_back_to_the_normal_sound(worker):
+def test_one_stall_passes_the_normal_sound_on_and_cleaning_resumes(worker):
     cleaner = FakeCleaner()
     w, heard = started(worker, cleaner)
     w.push(piece(1))
@@ -248,10 +248,42 @@ def test_too_slow_falls_back_to_the_normal_sound(worker):
     w.push(piece(4))
     w.push(piece(5))
     assert heard.pieces == [-1, 2, 3, 4, 5]
-    assert w.problem == "Noise removal stopped: this PC is too slow"
+    assert w.problem == ""
     cleaner.gate.set()
-    time.sleep(0.05)
+    assert wait_for(lambda: w.active)
     assert heard.pieces == [-1, 2, 3, 4, 5]  # its late result is not heard
+    w.push(piece(6))
+    w.push(piece(7))
+    assert wait_for(lambda: heard.pieces == [-1, 2, 3, 4, 5, -6])
+
+
+def test_a_pc_that_is_always_too_slow_stops_and_says_so(worker):
+    cleaner = FakeCleaner()
+    work = cleaner.process
+    cleaner.process = lambda pcm, strength: (time.sleep(0.03), work(pcm, strength))[1]  # 3 x real time
+    w, heard = started(worker, cleaner)
+    n = 0
+    while not w.problem and n < 500:
+        n += 1
+        w.push(piece(n))
+        time.sleep(0.01)
+    assert w.problem == "Noise removal stopped: this PC is too slow"
+    assert [abs(v) for v in heard.pieces] == list(range(1, n + 1))  # and every piece was heard
+    assert not w.active
+
+
+def test_a_long_burst_with_real_work_does_not_stop_it(worker):
+    cleaner = FakeCleaner()
+    work = cleaner.process
+    cleaner.process = lambda pcm, strength: (time.sleep(0.003), work(pcm, strength))[1]
+    w, heard = started(worker, cleaner)
+    for n in range(1, 251):  # 2.5 seconds at once
+        w.push(piece(n))
+    time.sleep(0.25)
+    w.push(piece(251))  # the burst is still being cleaned
+    assert w.problem == ""
+    assert wait_for(lambda: w.active)
+    assert [abs(v) for v in heard.pieces] == list(range(1, 252))
 
 
 def test_a_burst_after_a_network_stall_is_not_too_slow(worker):

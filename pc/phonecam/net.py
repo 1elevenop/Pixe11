@@ -42,6 +42,8 @@ class ClientListener(Protocol):
     def on_video(self, pkt: VideoPacket) -> None: ...
     def on_audio(self, pkt: AudioPacket) -> None: ...
     def on_status(self, msg: dict) -> None: ...
+    # Optional: def on_session(self) -> None, when the phone accepted the code: a new session starts, also after an
+    # automatic reconnect; called before any of its messages.
     # Optional: def on_auth_fail(self, reason: str, retry_after_s: int | None, retrying: bool) -> None,
     # called just before the "auth_failed" / "rate_limited" state, or before "reconnecting" when a
     # lockout is waited out automatically (retrying=True).
@@ -243,6 +245,8 @@ class PhoneClient:
                     authed = True
                     self._authed_once = True
                     self._attempt = 0
+                    if hasattr(self._listener, "on_session"):
+                        self._call("on_session")
                     self._set_state("streaming")
                     continue
                 if not authed:

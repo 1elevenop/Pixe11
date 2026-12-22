@@ -235,7 +235,6 @@ class Pipeline:
             self._rx_bytes = 0
         self._status = {}
         self._phone_rotation = 0
-        self._voice.reset()
         self._depth_reset()
         self._stop.clear()
         self._thread = threading.Thread(target=self._decode_loop, name="phonecam-decode", daemon=True)
@@ -524,6 +523,9 @@ class Pipeline:
                 self._cond.notify()
         if request_key:
             self.send_control({"cmd": "keyframe"})
+
+    def on_session(self) -> None:
+        self._voice.reset()  # no sound from before a dropped connection, and noise removal gets a new try
 
     def on_audio(self, pkt: AudioPacket) -> None:
         self._voice.push(pkt.pcm)

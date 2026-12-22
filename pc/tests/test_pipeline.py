@@ -1074,3 +1074,21 @@ def test_reconnect_tries_noise_removal_again(fake_phone, make_pipeline):
     assert wait_for(lambda: rec.stats[-1]["voice_problem"] == "", 5)
     p.disconnect()
     assert "phonecam-voice" not in [t.name for t in threading.enumerate()]
+
+
+def test_automatic_reconnect_starts_noise_removal_afresh(fake_phone, make_pipeline):
+    """The client reconnects by itself, without Pipeline.connect: old sound must not come out afterwards."""
+    p, heard = voice_pipeline(make_pipeline)
+    p.set_voice(True, 0.8)
+    rec = Recorder(p)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: "streaming" in rec.states, 5)
+    resets = []
+    reset = p._voice.reset
+    p._voice.reset = lambda: (resets.append(threading.current_thread().name), reset())
+    with p._voice._cond:
+        p._voice._problem = "Noise removal stopped: this PC is too slow"
+    fake_phone._session.close()  # the connection drops
+    assert wait_for(lambda: rec.states.count("streaming") == 2, 8)
+    assert resets == ["phonecam-client"]  # on the network thread, before any new sound
+    assert p._voice.problem == ""

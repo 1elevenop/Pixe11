@@ -153,7 +153,8 @@ class VoiceWorker:
     quick and must not call back. The normal sound goes on while the model loads, and from the first sample the
     cleaner did not give back when it fails or falls behind."""
 
-    TOO_SLOW_S = 0.2  # sound may wait this long for the cleaner
+    TOO_SLOW_S = 0.2  # sound may wait this long for the cleaner; then the normal sound goes on and it starts anew
+    STALLS, STALLS_S = 3, 30.0  # this many of those within so many seconds: the PC is too slow
 
     def __init__(self, sink: Callable[[bytes], None], cleaner_factory: Callable[[], Cleaner] = Cleaner) -> None:
         self._sink = sink
@@ -162,6 +163,7 @@ class VoiceWorker:
         self._on, self._strength = False, 0.8
         self._active = False  # sound goes through the cleaner
         self._problem = ""
+        self._stalls: collections.deque[float] = collections.deque(maxlen=self.STALLS)  # when it fell behind
         self._queue: collections.deque[tuple[float, bytes]] = collections.deque()  # (when it came, sound)
         self._raw = bytearray()  # the normal sound of everything the cleaner took and did not give back yet
         self._run = 0  # changes whenever what the cleaner is working on no longer counts
@@ -181,6 +183,7 @@ class VoiceWorker:
             self._on, self._strength = on, strength
             if not on:
                 self._problem = ""  # choosing it again tries again
+                self._stalls.clear()
             self._cond.notify()
 
     def push(self, pcm: bytes) -> None:
@@ -193,7 +196,7 @@ class VoiceWorker:
                 now = time.monotonic()
                 self._queue.append((now, pcm))
                 if now - self._queue[0][0] > self.TOO_SLOW_S:
-                    self._fail("this PC is too slow")
+                    self._fell_behind(now)
                 self._cond.notify()
             else:
                 self._sink(pcm)
@@ -204,6 +207,7 @@ class VoiceWorker:
             self._raw.clear()
             self._pass_on()
             self._problem = ""
+            self._stalls.clear()
             self._cond.notify()
 
     def stop(self) -> None:
@@ -225,6 +229,14 @@ class VoiceWorker:
         self._queue.clear()
         self._active = False
         self._run += 1
+
+    def _fell_behind(self, now: float) -> None:
+        self._stalls.append(now)
+        if len(self._stalls) == self.STALLS and now - self._stalls[0] < self.STALLS_S:
+            self._fail("this PC is too slow")
+        else:  # a busy moment, or a lot of sound at once after a Wi-Fi stall
+            log.info("noise removal fell behind; starting it again")
+            self._pass_on()
 
     def _fail(self, reason: str) -> None:
         log.warning("noise removal stopped: %s", reason)
