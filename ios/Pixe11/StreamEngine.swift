@@ -40,8 +40,14 @@ final class StreamEngine {
     /// The camera runs with the present config; older frames are dropped.
     private var cameraReady = false
     private var interrupted = false
-    /// No frame left the encoder yet: since when it has been trying. Nil once it worked, or when nothing is left to try.
-    private var tryingSince: DispatchTime?
+    /// Seconds the encoder has run without giving a frame. Nil once it gave one, or when nothing is left to try.
+    /// Counted by the timer, so time in which this queue was blocked does not count.
+    private var secondsWithoutPicture: Int?
+    #if targetEnvironment(simulator)
+    private static let patience = 30   // the encoder is software there, and slow to start
+    #else
+    private static let patience = 3
+    #endif
     private lazy var controls = ControlHandler(
         caps: camera.lenses.first ?? CameraCaps(id: "0", facing: "back", label: "Back", sizes: [:]),
         lookup: { [camera] id in camera.lenses.first { $0.id == id } },
@@ -134,7 +140,7 @@ final class StreamEngine {
     func setInterrupted(_ on: Bool) {
         queue.async { [self] in
             interrupted = on
-            if tryingSince != nil { tryingSince = .now() }
+            if secondsWithoutPicture != nil { secondsWithoutPicture = 0 }
             if !on { encoder?.requestKeyframe() }   // the picture jumps: start clean
         }
     }
@@ -171,13 +177,13 @@ final class StreamEngine {
 
     /// `again`: after a failure, so the time without a picture goes on counting.
     private func startEncoder(again: Bool = false) {
-        let since = again ? tryingSince : nil
+        let seconds = again ? secondsWithoutPicture : nil
         stopEncoder()
         encoderNumber += 1
         let number = encoderNumber
         (sentFrames, sentBytes, countedSince) = (0, 0, .now())
         lastRates = (0, 0)
-        tryingSince = since ?? .now()
+        secondsWithoutPicture = seconds ?? 0
         do {
             encoder = try VideoEncoder(config) { [weak self] keyframe, ptsUs, data in
                 self?.queue.async { self?.send(keyframe, ptsUs, data, from: number) }
@@ -191,7 +197,7 @@ final class StreamEngine {
     private func stopEncoder() {
         encoder?.stop()
         encoder = nil
-        tryingSince = nil
+        secondsWithoutPicture = nil
     }
 
     /// The microphone records only while a PC is paired. The camera runs before that, for the preview.
@@ -210,7 +216,7 @@ final class StreamEngine {
                 } else if video {
                     self.cameraReady = true
                     self.encoder?.requestKeyframe()
-                    if self.tryingSince != nil { self.tryingSince = .now() }
+                    if self.secondsWithoutPicture != nil { self.secondsWithoutPicture = 0 }
                     self.report(.cameraFailed, false)
                 }
             }
@@ -264,8 +270,8 @@ final class StreamEngine {
     private func send(_ keyframe: Bool, _ ptsUs: Int64, _ data: Data, from number: Int) {
         guard encoder != nil, number == encoderNumber else { return }   // a frame of the previous encoder
         core.sendVideo(keyframe: keyframe, ptsUs: ptsUs, data)
-        if tryingSince != nil {
-            tryingSince = nil
+        if secondsWithoutPicture != nil {
+            secondsWithoutPicture = nil
             fallback.succeeded(config)
         }
         sentFrames += 1
@@ -282,8 +288,9 @@ final class StreamEngine {
     private func sendStatus(measured: Bool) {
         if measured {
             if encoder == nil, cameraReady, sending.video, core.hasClient { startEncoder(again: true) }
-            if let since = tryingSince, cameraReady, !interrupted, DispatchTime.now().uptimeNanoseconds - since.uptimeNanoseconds > 3_000_000_000 {
-                fallBack()
+            if let seconds = secondsWithoutPicture, cameraReady, !interrupted {
+                secondsWithoutPicture = seconds + 1
+                if seconds >= Self.patience { fallBack() }
             }
             let now = DispatchTime.now()
             let seconds = Double(now.uptimeNanoseconds - countedSince.uptimeNanoseconds) / 1e9

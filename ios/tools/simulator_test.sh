@@ -7,7 +7,7 @@ mkdir -p "$shots"
 
 probe() {  # probe CODE [options]: prints what the PC sees; fails when no video arrives
   uv run --no-project --python 3.14 --with av --with numpy --with pillow \
-    python -u pc/tools/probe_phone.py 127.0.0.1 "$@" 2>&1 | tee "$shots/probe.txt"
+    python -u pc/tools/probe_phone.py 127.0.0.1 --patience 20 --seconds 12 "$@" 2>&1 | tee "$shots/probe.txt"
 }
 step() { echo; echo "=== $*"; }
 fail() { echo "FAILED: $*"; exit 1; }
@@ -56,7 +56,7 @@ else
 fi
 probe $code --stream 4000x3000@30:40000 && fail "an impossible size was accepted"
 grep -q "stream request NOT applied" "$shots/probe.txt" || fail "the impossible size was not refused"
-probe $code --seconds 2 || fail "no video after a refused size"
+probe $code || fail "no video after a refused size"
 
 step "The front lens, and every control"
 probe $code --camera simulator-front --save "$shots/front-frame.png" || fail "no video from the other lens"
@@ -86,7 +86,7 @@ xcrun simctl io "$id" screenshot "$shots/background.png"
 nc -z 127.0.0.1 4747 && fail "still open in the background"
 xcrun simctl launch "$id" "$bundle"
 port_opens
-probe $code --seconds 2 || fail "no video after coming back"
+probe $code || fail "no video after coming back"
 
 step "The live screen, and dimmed"
 probe $code --seconds 90 > /dev/null &

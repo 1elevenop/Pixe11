@@ -43,6 +43,7 @@ if __package__ in (None, ""):  # run as a script: make `phonecam` importable
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from phonecam.decoder import Decoder  # noqa: E402
+from phonecam import net
 from phonecam.net import PhoneClient  # noqa: E402
 from phonecam.protocol import AudioPacket, VideoPacket  # noqa: E402
 
@@ -286,7 +287,11 @@ def main() -> int:
     ap.add_argument("--send", metavar="JSON", type=control_message, action="append", default=[],
                     help='send this CONTROL message before measuring, e.g. \'{"cmd":"zoom","ratio":2}\'; may be repeated')
     ap.add_argument("--no-video", action="store_true", help="the phone's camera is off: expect sound and no picture")
+    ap.add_argument("--patience", type=float, metavar="S",
+                    help="seconds without data before reconnecting (a slow simulator needs more than the app's 3)")
     args = ap.parse_args()
+    if args.patience:
+        net.IDLE_TIMEOUT = args.patience
     logging.basicConfig(level=logging.WARNING)
 
     probe = _Probe(want=args.stream, video=not args.no_video)
