@@ -1,7 +1,8 @@
 """Usage timer: how long the Pixe11 camera, the phone mic or both have been in use.
 
 "In use" means Pixe11 is delivering it: video into the virtual camera, phone audio into VB-Cable.
-(Whether an app is actually watching can't be told reliably: softcam's connected flag never resets.)
+(It does not ask whether an app is watching. softcam's connected flag goes off about 0.5 s after the app closes,
+but it is also on for an app that only waits for another size, and it does not cover the Windows camera or the mic.)
 A session starts when either becomes active and ends when both are inactive; it records whether
 the camera, the mic or both were used. The newest HISTORY_MAX sessions are kept, newest first.
 """
