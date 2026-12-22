@@ -169,10 +169,7 @@ final class StreamEngine {
 
     private func encode(_ buffer: CVPixelBuffer, _ time: CMTime) {
         guard cameraReady, CVPixelBufferGetWidth(buffer) == config.width, CVPixelBufferGetHeight(buffer) == config.height else { return }
-        if let encoder, !encoder.encode(buffer, time) {   // the 1 s timer makes a new one
-            encoder.stop()
-            self.encoder = nil
-        }
+        encoder?.encode(buffer, time)
     }
 
     /// `again`: after a failure, so the time without a picture goes on counting.
@@ -184,14 +181,18 @@ final class StreamEngine {
         (sentFrames, sentBytes, countedSince) = (0, 0, .now())
         lastRates = (0, 0)
         secondsWithoutPicture = seconds ?? 0
-        do {
-            encoder = try VideoEncoder(config) { [weak self] keyframe, ptsUs, data in
-                self?.queue.async { self?.send(keyframe, ptsUs, data, from: number) }
-            }
-        } catch {
-            log.error("no encoder: \(String(describing: error), privacy: .public)")
-            fallBack()
-        }
+        encoder = VideoEncoder(config, onOutput: { [weak self] keyframe, ptsUs, data in
+            self?.queue.async { self?.send(keyframe, ptsUs, data, from: number) }
+        }, onFailure: { [weak self] error, whileStarting in
+            self?.queue.async { self?.encoderFailed(error, whileStarting, number) }
+        })
+    }
+
+    private func encoderFailed(_ error: VideoEncoder.Failure, _ whileStarting: Bool, _ number: Int) {
+        guard encoder != nil, number == encoderNumber else { return }
+        log.error("encoder: \(String(describing: error), privacy: .public)")
+        encoder = nil   // the 1 s timer makes a new one
+        if whileStarting { fallBack() }
     }
 
     private func stopEncoder() {

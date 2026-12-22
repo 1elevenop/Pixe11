@@ -6,8 +6,12 @@ import os
 
 /// H.264 or HEVC in hardware, one frame in, one frame out: no reordering, a keyframe every 2 s and on request.
 ///
-/// Not thread-safe: use it on one queue. `onOutput` comes on VideoToolbox's own thread.
-final class VideoEncoder {
+/// It works on its own queue, so a slow encoder never holds up the caller. When it falls behind, frames are
+/// left out before they are encoded: the picture gets less smooth, not late.
+/// `onOutput` comes on VideoToolbox's own thread, `onFailure` on the encoder's queue.
+///
+/// Sendable by hand: `session` and `forceKeyframe` belong to `queue`, `waiting` has a lock.
+final class VideoEncoder: @unchecked Sendable {
     struct Failure: Error { let status: OSStatus }
 
     /// What this iPhone can encode.
@@ -17,16 +21,36 @@ final class VideoEncoder {
         return true
     }
 
-    private let hevc: Bool
-    private var session: VTCompressionSession?
+    /// Frames given but not yet encoded. More only add delay.
+    private static let maxWaiting = 4
+
+    private let config: StreamConfig
     private let onOutput: (_ keyframe: Bool, _ ptsUs: Int64, _ annexB: Data) -> Void
+    private let onFailure: (_ error: Failure, _ whileStarting: Bool) -> Void
+    private let queue = DispatchQueue(label: "pixe11.encoder", qos: .userInteractive)
     private let log = Logger(subsystem: "pixe11", category: "encoder")
+    private let waiting = OSAllocatedUnfairLock(initialState: 0)
+    private var session: VTCompressionSession?
     private var forceKeyframe = true
 
-    init(_ config: StreamConfig, onOutput: @escaping (_ keyframe: Bool, _ ptsUs: Int64, _ annexB: Data) -> Void) throws {
+    /// `onFailure` comes at most once, and not after `stop`: this encoder is then of no more use.
+    init(_ config: StreamConfig, onOutput: @escaping (_ keyframe: Bool, _ ptsUs: Int64, _ annexB: Data) -> Void,
+         onFailure: @escaping (_ error: Failure, _ whileStarting: Bool) -> Void) {
+        self.config = config
         self.onOutput = onOutput
-        hevc = config.codec == "hevc"
-        let made = try Self.makeSession(config)
+        self.onFailure = onFailure
+        queue.async { self.open() }
+    }
+
+    private func open() {
+        let made: VTCompressionSession
+        do {
+            made = try Self.makeSession(config)
+        } catch {
+            onFailure(error as? Failure ?? Failure(status: -1), true)
+            return
+        }
+        let hevc = config.codec == "hevc"
         let bytesPerSecond = Double(config.bitrateKbps) * 1000 / 8
         let properties: [CFString: Any] = [
             kVTCompressionPropertyKey_RealTime: true,
@@ -59,21 +83,40 @@ final class VideoEncoder {
         return made
     }
 
-    deinit { stop() }
-
     func requestKeyframe() {
-        forceKeyframe = true
+        queue.async { self.forceKeyframe = true }
     }
 
-    /// False when the encoder no longer works (iOS can take it away): make a new one.
-    func encode(_ buffer: CVPixelBuffer, _ time: CMTime) -> Bool {
-        guard let session else { return false }
+    func encode(_ buffer: CVPixelBuffer, _ time: CMTime) {
+        let taken = waiting.withLock { count in
+            guard count < Self.maxWaiting else { return false }
+            count += 1
+            return true
+        }
+        guard taken else { return }
+        queue.async { self.encodeNow(buffer, time) }
+    }
+
+    /// Ends the work soon, without waiting for it. Output that still comes must be ignored.
+    func stop() {
+        queue.async { self.close() }
+    }
+
+    private func close() {
+        guard let session else { return }
+        self.session = nil
+        VTCompressionSessionInvalidate(session)
+    }
+
+    private func encodeNow(_ buffer: CVPixelBuffer, _ time: CMTime) {
+        guard let session else { return }   // stopped, or it failed
         let options = forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
-        let onOutput = onOutput, log = log, hevc = hevc
+        let onOutput = onOutput, log = log, waiting = waiting, hevc = config.codec == "hevc"
         let status = VTCompressionSessionEncodeFrame(
             session, imageBuffer: buffer, presentationTimeStamp: time, duration: .invalid,
             frameProperties: options, infoFlagsOut: nil
         ) { status, _, sample in
+            waiting.withLock { $0 -= 1 }
             guard status == noErr, let sample else {
                 if status != noErr { log.error("frame lost: \(status)") }
                 return
@@ -84,20 +127,13 @@ final class VideoEncoder {
             }
             onOutput(keyframe, Int64((time.seconds * 1_000_000).rounded()), data)
         }
-        guard status == noErr else {
+        guard status == noErr else {   // iOS can take the encoder away
             log.error("encode failed: \(status)")
-            return false
+            close()
+            onFailure(Failure(status: status), false)
+            return
         }
         forceKeyframe = false
-        return true
-    }
-
-    /// No output after it returns.
-    func stop() {
-        guard let session else { return }
-        self.session = nil
-        VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
-        VTCompressionSessionInvalidate(session)
     }
 
     private static func unpack(_ sample: CMSampleBuffer, hevc: Bool) -> (Bool, Data)? {
