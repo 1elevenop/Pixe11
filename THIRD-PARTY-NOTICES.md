@@ -46,6 +46,14 @@ the ONNX export from https://huggingface.co/onnx-community/depth-anything-v2-sma
 `4472b7362082ad9968fee890ca0f1e5aca36b93d`, `onnx/model_fp16.onnx`, 49.6 MB, checked against its SHA-256)
 into `%LOCALAPPDATA%\Pixe11\models\`. Original model: https://github.com/DepthAnything/Depth-Anything-V2.
 
+## Voice model (bundled)
+
+Noise removal for the phone's microphone uses **DeepFilterNet3** by Hendrik Schröter and contributors, licensed under
+the **MIT License** or the Apache License 2.0; Pixe11 uses it under MIT (`pc/phonecam/assets/voice/LICENSE-MIT`).
+Source: https://github.com/Rikorose/DeepFilterNet. Changed: the ONNX files keep their weights, but the time padding is
+removed and the GRU states are inputs and outputs, so that they run one frame at a time
+(`pc/tools/make_voice_model.py` makes and checks them).
+
 ## Virtual cameras
 
 | Component | Licence | Source |
