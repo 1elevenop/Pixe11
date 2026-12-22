@@ -1619,7 +1619,7 @@ def test_the_status_message_is_shown_as_written(qapp, settings):
 
 def test_labels_with_outside_text_are_plain(qapp, settings):
     win = make_window(settings)[0]
-    labels = [win.state_label, win.image_label, win.decode_label, win.vcam_label, win.audio_label,
+    labels = [win.state_label, win.image_label, win.decode_label, win.vcam_label, win.audio_label, win.battery_label,
               win.usb_hint, win.mic_hint, win.controls.lut_name_label, win.controls.voice_hint,
               win.controls.depth_section.status, win.capture_bar.saved_label, win.settings_panel.update_status,
               *win.settings_panel.capture_rows.values()]

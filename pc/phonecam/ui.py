@@ -827,7 +827,7 @@ class MainWindow(QMainWindow):
         self.fps_label, self.mbps_label, self.decode_label = QLabel(), QLabel(), QLabel()
         self.battery_label, self.temp_label = QLabel(), QLabel()
         self.vcam_label, self.audio_label = QLabel(), QLabel()
-        for w in (self.decode_label, self.vcam_label, self.audio_label):  # source and device names, errors
+        for w in (self.decode_label, self.battery_label, self.vcam_label, self.audio_label):  # names, errors, phone values
             w.setTextFormat(Qt.TextFormat.PlainText)
         for w in (self.fps_label, self.mbps_label, self.decode_label, self.battery_label,
                   self.temp_label, self.vcam_label, self.audio_label):
