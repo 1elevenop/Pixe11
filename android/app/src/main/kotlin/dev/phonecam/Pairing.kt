@@ -55,9 +55,17 @@ fun saveWrongCode(ctx: Context, failures: Int, sharedUsed: Int, wallNow: Long): 
         .putLong(KEY_SHARED_USED_AT, wallNow)
         .commit()
 
-/** The used part of the shared limit for a run that starts at [wallNow]. Nothing saved: 0. */
-fun sharedTriesUsed(ctx: Context, wallNow: Long): Int = prefs(ctx).let {
-    AuthGate.usedAtStart(it.getInt(KEY_SHARED_USED, 0), it.getLong(KEY_SHARED_USED_AT, 0), wallNow)
+/**
+ * The used part of the shared limit for a run that starts at [wallNow]. Nothing saved: 0. When the
+ * saved time is later than [wallNow], the same used part is saved again with [wallNow].
+ */
+fun sharedTriesUsed(ctx: Context, wallNow: Long): Int {
+    val prefs = prefs(ctx)
+    val used = prefs.getInt(KEY_SHARED_USED, 0)
+    val savedAt = prefs.getLong(KEY_SHARED_USED_AT, 0)
+    val from = AuthGate.creditFrom(savedAt, wallNow)
+    if (from != savedAt) prefs.edit().putInt(KEY_SHARED_USED, used).putLong(KEY_SHARED_USED_AT, from).apply()
+    return AuthGate.usedAtStart(used, savedAt, wallNow)
 }
 
 internal fun prefs(ctx: Context) = ctx.getSharedPreferences("phonecam", Context.MODE_PRIVATE)

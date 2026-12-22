@@ -388,19 +388,29 @@ class StreamServerTest {
 
     @Test(timeout = 10000)
     fun usbAddressPairsAfterARestartWhenAnotherAddressGuessedFirst() {
-        afterRestart(used = 60, offMs = 1_440_000) { answer ->   // 2 tries came back
-            assertEquals("bad_code", JSONObject(answer("0000", "127.0.0.2").second).getString("reason"))
-            val refused = JSONObject(answer("0000", "127.0.0.2").second)   // the other try is not for this address
+        afterRestart(used = 60, offMs = 2_160_000) { answer ->   // 3 tries came back
+            repeat(2) { assertEquals("bad_code", JSONObject(answer("0000", "127.0.0.2").second).getString("reason")) }
+            val refused = JSONObject(answer("0000", "127.0.0.2").second)   // the last try is not for this address
             assertEquals("rate_limited", refused.getString("reason"))
             assertEquals(MsgType.AUTH_OK, answer("1234", "127.0.0.1").first)
         }
     }
 
     @Test(timeout = 10000)
+    fun pcWithAnOldCodeCanStillPairFromTheReserve() {
+        afterRestart(used = 55, offMs = 0) { answer ->
+            repeat(2) { assertEquals("bad_code", JSONObject(answer("0000", "127.0.0.2").second).getString("reason")) }
+            assertEquals("bad_code", JSONObject(answer("4321", "127.0.0.1").second).getString("reason"))
+            assertEquals(MsgType.AUTH_OK, answer("1234", "127.0.0.1").first)
+            assertEquals("rate_limited", JSONObject(answer("1234", "127.0.0.2").second).getString("reason"))
+        }
+    }
+
+    @Test(timeout = 10000)
     fun reportedWaitIsAtMostAnHour() {
-        afterRestart(used = 59, offMs = 0) { answer ->
+        afterRestart(used = 58, offMs = 0) { answer ->
             fun wait() = JSONObject(answer("0000", "127.0.0.2").second).optInt("retry_after_s")
-            assertEquals(0, wait())        // the last try
+            repeat(2) { assertEquals(0, wait()) }   // the last two tries
             assertEquals(3600, wait())     // the true wait is 72 minutes
             now += 3_600_000
             assertEquals(720, wait())

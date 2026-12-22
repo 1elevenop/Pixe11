@@ -12,12 +12,13 @@ import java.net.InetAddress
  *   all 10,000 codes take over 80 days for addresses that have not paired, however many they are and
  *   however often the service restarts. An address that has paired does not wait for this limit. Its
  *   wrong codes still count toward it.
- * - **Reserve:** the last [reserve] of these shared tries are for addresses without a wrong code. An
- *   address that gave one waits until more than [reserve] are left.
+ * - **Reserve:** an address with two wrong codes waits until more than [reserve] of these shared tries
+ *   are left. The last [reserve] are for the others: one wrong code, such as an old one that a PC
+ *   saved, does not close them.
  * - **New code:** every [rotateAfter] wrong codes since the last successful pairing, [failed] asks for
  *   a new pairing code. It is shown only on the phone.
  *
- * Which addresses have paired or gave a wrong code is known only for the life of this object (one run
+ * Which addresses have paired or gave wrong codes is known only for the life of this object (one run
  * of the service). Two values go on after a restart, each on its own: [initialFailures] restores
  * [failures], and [initialUsed] (from [usedAtStart]) restores [sharedUsed]. [startedAt] is the clock
  * at the start of the run: the shared limit refills from then on (null: from the first call).
@@ -39,7 +40,7 @@ class AuthGate(
     private val newThrottle: () -> AuthThrottle = { AuthThrottle() },
 ) {
     init {
-        require(reserve in 0 until burst) { "an address with a wrong code would wait forever" }
+        require(reserve in 0 until burst) { "an address with two wrong codes would wait forever" }
     }
 
     /** Wrong codes from all addresses since the last successful pairing. */
@@ -56,10 +57,11 @@ class AuthGate(
     private val throttles = LinkedHashMap<String, AuthThrottle>()   // oldest wrong code first
     private val paired = LinkedHashSet<String>()                    // oldest pairing first
 
-    // Addresses with a wrong code since they last paired, if ever. It has no size limit, so an address
-    // that leaves [throttles] is not new again. It stays small: an address that has not paired uses a
-    // shared try to get in, so that is 60 of them, then 5 an hour.
-    private val guessed = HashSet<String>()
+    // Wrong codes of each address since it last paired, if ever: 1, or [CLOSES_RESERVE] for that many or
+    // more. It has no size limit, so an address that leaves [throttles] does not start again at 0. It
+    // stays small: an address that has not paired uses a shared try to get in, so that is 60 of them,
+    // then 5 an hour.
+    private val wrongCodes = HashMap<String, Int>()
 
     /** Milliseconds until [address] may try a code: the longer of its own and the shared wait; 0 = now. */
     @Synchronized
@@ -73,7 +75,7 @@ class AuthGate(
     fun failed(address: String, now: Long): Boolean {
         refill(now)
         if (sharedUsed < burst) sharedUsed++
-        guessed.add(address)
+        wrongCodes[address] = ((wrongCodes[address] ?: 0) + 1).coerceAtMost(CLOSES_RESERVE)
         val throttle = throttles.remove(address) ?: newThrottle()
         if (throttles.size >= maxAddresses) dropOne(now)
         throttles[address] = throttle   // now the newest
@@ -89,7 +91,7 @@ class AuthGate(
     @Synchronized
     fun succeeded(address: String) {
         throttles[address]?.succeeded()
-        guessed.remove(address)
+        wrongCodes.remove(address)
         failures = 0
         paired.remove(address)
         if (paired.size >= maxAddresses) paired.remove(paired.first())
@@ -98,7 +100,7 @@ class AuthGate(
 
     private fun sharedWait(address: String, now: Long): Long {
         val since = refill(now)
-        val usable = if (address in guessed) burst - reserve else burst
+        val usable = if (wrongCodes[address] == CLOSES_RESERVE) burst - reserve else burst
         val missing = sharedUsed - usable + 1   // tries that must come back first
         return if (missing <= 0) 0 else since + missing * refillMs - now
     }
@@ -120,16 +122,24 @@ class AuthGate(
 
     companion object {
         private const val REFILL_MS = 720_000L
+        private const val CLOSES_RESERVE = 2   // wrong codes of one address
 
         /**
          * The used part of the shared limit when the service starts at [wallNow]: the saved [sharedUsed]
          * ([used]), minus one for every full 12 minutes since [savedAt]. Both are wall-clock times in ms.
-         * A clock that went back gives no credit.
+         * A clock that went back gives no credit at this start (see [creditFrom] for the next ones).
          */
         fun usedAtStart(used: Int, savedAt: Long, wallNow: Long): Int {
             val credit = ((wallNow - savedAt) / REFILL_MS).coerceAtLeast(0)
             return (used - credit).coerceAtLeast(0).toInt()
         }
+
+        /**
+         * The time that the used part counts from, for the starts after the one at [wallNow]: [savedAt],
+         * or [wallNow] when the clock was ahead at the save. Without this there would be no credit until
+         * the clock passes [savedAt].
+         */
+        fun creditFrom(savedAt: Long, wallNow: Long): Long = minOf(savedAt, wallNow)
     }
 }
 

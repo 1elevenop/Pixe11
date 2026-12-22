@@ -119,18 +119,19 @@ class AuthGateTest {
         assertEquals(1, gate.sharedUsed)
     }
 
-    // -- the reserve: the last shared tries are for addresses without a wrong code
+    // -- the reserve: the last shared tries are for addresses with fewer than two wrong codes
 
     @Test
-    fun addressWithAWrongCodeLeavesTheReserveToNewOnes() {
+    fun addressWithTwoWrongCodesLeavesTheReserveToOthers() {
         val gate = AuthGate()
-        gate.failed(stranger, 0)
-        gate.useUp(53)
+        repeat(2) { gate.failed(stranger, 0) }
+        gate.failed(owner, 0)                                          // one wrong code only
+        gate.useUp(51)
         assertEquals(0L, gate.lockoutRemaining(stranger, 0))           // 6 left
-        gate.failed(address(53), 0)
+        gate.failed(address(51), 0)
         assertEquals(720_000L, gate.lockoutRemaining(stranger, 0))     // 5 left
         assertEquals(0L, gate.lockoutRemaining(owner, 0))
-        for (n in 54..58) gate.failed(address(n), 0)
+        for (n in 52..56) gate.failed(address(n), 0)
         assertEquals(720_000L, gate.lockoutRemaining(owner, 0))        // 0 left
         assertEquals(4_320_000L, gate.lockoutRemaining(stranger, 0))   // the true wait: until 6 are left
         assertEquals(0L, gate.lockoutRemaining(owner, 720_000))
@@ -139,21 +140,42 @@ class AuthGateTest {
     }
 
     @Test
+    fun oneWrongCodeDoesNotCloseTheReserve() {
+        val end = 600_000L
+        for (used in listOf(40, 50, 54, 55)) {
+            val gate = AuthGate(initialUsed = used, startedAt = 0)
+            var now = 0L
+            while (now <= end) {   // another address guesses for 10 minutes and waits out each lock
+                gate.failed(stranger, now)
+                now += gate.lockoutRemaining(stranger, now)
+            }
+            assertEquals("$used used", 0L, gate.lockoutRemaining(owner, end))
+            gate.failed(owner, end)   // the code that the PC saved before the phone changed it
+            assertEquals("$used used", 0L, gate.lockoutRemaining(owner, end))
+            gate.succeeded(owner)
+            assertEquals(0, gate.failures)
+        }
+    }
+
+    @Test
     fun addressThatLeftTheFullMapIsNotNewAgain() {
-        val gate = AuthGate(burst = 10, maxAddresses = 2)
-        gate.failed(stranger, 0)
-        gate.useUp(4)   // 5 left; the map holds only the last two
-        assertEquals(720_000L, gate.lockoutRemaining(stranger, 0))
-        assertEquals(0L, gate.lockoutRemaining(owner, 0))
+        for (before in 1..2) {
+            val gate = AuthGate(burst = 10, maxAddresses = 2)
+            repeat(before) { gate.failed(stranger, 0) }
+            gate.useUp(3)   // the map holds only the last two
+            repeat(2 - before) { gate.failed(stranger, 0) }
+            assertEquals("$before before", 720_000L, gate.lockoutRemaining(stranger, 0))   // 5 left
+            assertEquals(0L, gate.lockoutRemaining(owner, 0))
+        }
     }
 
     @Test
     fun pairedAddressThatLeftTheListMayUseTheReserve() {
         val gate = AuthGate(burst = 10, maxAddresses = 1)
-        gate.failed(owner, 0)
+        repeat(2) { gate.failed(owner, 0) }
         gate.succeeded(owner)
         gate.succeeded("10.0.0.3")   // the list holds only the last one
-        gate.useUp(4)
+        gate.useUp(3)
         assertEquals(0L, gate.lockoutRemaining(owner, 0))
         gate.useUp(5)
         assertEquals(720_000L, gate.lockoutRemaining(owner, 0))
@@ -276,6 +298,18 @@ class AuthGateTest {
     }
 
     @Test
+    fun restartEndsTheWaitOfAnAddressWhenATryIsLeft() {
+        for (used in listOf(50, 53, 54, 55)) {
+            val before = AuthGate(initialUsed = used, startedAt = 0)
+            repeat(5) { before.failed(owner, 0) }   // its own lock, and the reserve is closed
+            assertTrue(before.lockoutRemaining(owner, 0) >= 30_000)
+            val after = AuthGate(initialUsed = usedAfter(before.sharedUsed, 0), startedAt = 0)
+            val left = 60 - after.sharedUsed
+            assertEquals("$left left", if (left > 0) 0L else 720_000L, after.lockoutRemaining(owner, 0))
+        }
+    }
+
+    @Test
     fun refillBeginsWithTheServiceNotWithTheFirstConnection() {
         for (start in listOf(0L, 5L, 864_000_000L, -864_000_000L)) {
             val gate = AuthGate(initialUsed = 60, startedAt = start)
@@ -325,9 +359,20 @@ class AuthGateTest {
     }
 
     @Test
+    fun aTimeSavedAheadOfTheClockGivesCreditFromTheStartOn() {
+        val ahead = wall + 24 * hour
+        assertEquals(60, AuthGate.usedAtStart(60, savedAt = ahead, wallNow = wall))
+        val at = AuthGate.creditFrom(savedAt = ahead, wallNow = wall)   // what the service saves at this start
+        assertEquals(wall, at)
+        assertEquals(58, AuthGate.usedAtStart(60, savedAt = at, wallNow = wall + 1_440_000))
+        // Any other time stays: starts that are less than 12 minutes apart must not lose the credit.
+        for (savedAt in listOf(0L, wall - 660_000, wall)) assertEquals(savedAt, AuthGate.creditFrom(savedAt, wall))
+    }
+
+    @Test
     fun oneAddressCannotEmptyTheLimitAfterARestart() {
-        // The used part that was saved, and the minutes until the next start. At least 2 tries are left.
-        for ((saved, minutes) in listOf(0 to 0, 25 to 0, 40 to 0, 55 to 0, 58 to 0, 59 to 12, 60 to 24)) {
+        // The used part that was saved, and the minutes until the next start. At least 3 tries are left.
+        for ((saved, minutes) in listOf(0 to 0, 25 to 0, 40 to 0, 55 to 0, 57 to 0, 58 to 12, 59 to 24, 60 to 36)) {
             val gate = AuthGate(initialFailures = saved, initialUsed = usedAfter(saved, minutes * 60_000L), startedAt = 0)
             var now = 0L
             while (now < 12 * hour) {
@@ -341,15 +386,21 @@ class AuthGateTest {
     }
 
     @Test
-    fun oneAddressCanUseTheVeryLastTryOnlyOnce() {
-        // With 1 try left the first guess of a new address may take it. The next one is for the others.
-        for ((saved, minutes) in listOf(59 to 0, 60 to 12)) {
+    fun oneAddressCanUseOnlyTwoOfTheLastTries() {
+        // With 0 to 2 left, the first two guesses of a new address may take what is left and what comes
+        // back first. After that the tries that come back are for the others.
+        for ((saved, minutes) in listOf(58 to 0, 59 to 0, 60 to 12, 60 to 0)) {
             val gate = AuthGate(initialUsed = usedAfter(saved, minutes * 60_000L), startedAt = 0)
-            assertEquals(0L, gate.lockoutRemaining(owner, 0))
-            gate.failed(stranger, 0)
-            assertEquals(720_000L, gate.lockoutRemaining(owner, 0))
-            assertEquals(4_320_000L, gate.lockoutRemaining(stranger, 0))
-            var now = 720_000L
+            val left = 60 - gate.sharedUsed
+            var now = 0L
+            repeat(2) {
+                now += gate.lockoutRemaining(stranger, now)
+                gate.failed(stranger, now)
+            }
+            assertEquals("$left left", (2 - left) * 720_000L, now)
+            assertEquals(720_000L, gate.lockoutRemaining(owner, now))
+            assertEquals(4_320_000L, gate.lockoutRemaining(stranger, now))
+            now += 720_000
             while (now < 12 * hour) {
                 assertEquals(0L, gate.lockoutRemaining(owner, now))
                 now += gate.lockoutRemaining(stranger, now)
