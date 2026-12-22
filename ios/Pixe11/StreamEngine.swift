@@ -179,7 +179,7 @@ extension StreamEngine: ServerDelegate {
             encoder?.requestKeyframe()
         case "stream":
             let wanted = config.merged(message)
-            if let problem = wanted.problem(sizes: [CameraController.size], codecs: Self.codecs) {
+            if let problem = wanted.problem(sizes: ["h264": [CameraController.size]]) {
                 log.info("can't stream \(problem, privacy: .public)")
                 sendConfig()
             } else {

@@ -26,7 +26,7 @@ final class MessagesTests: XCTestCase {
         func problem(_ change: (inout StreamConfig) -> Void) -> String? {
             var c = StreamConfig()
             change(&c)
-            return c.problem(sizes: sizes, codecs: ["h264"])
+            return c.problem(sizes: ["h264": sizes])
         }
         XCTAssertNil(problem { _ in })
         XCTAssertNil(problem { $0.bitrateKbps = 4000 })
