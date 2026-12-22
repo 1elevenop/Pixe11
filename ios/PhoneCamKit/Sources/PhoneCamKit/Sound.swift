@@ -15,6 +15,12 @@ public struct Sending: Equatable {
         let video = video ?? self.video, audio = audio ?? self.audio
         return video || audio ? Sending(video: video, audio: audio) : self
     }
+
+    /// What is left when iOS or the user refuses the camera or the microphone; nil when nothing is.
+    public func permitted(camera: Bool, mic: Bool) -> Sending? {
+        let video = video && camera, audio = audio && mic
+        return video || audio ? Sending(video: video, audio: audio) : nil
+    }
 }
 
 /// Cuts sound (s16le, mono, 48 kHz) into the protocol's 10 ms chunks, evenly spaced in time.

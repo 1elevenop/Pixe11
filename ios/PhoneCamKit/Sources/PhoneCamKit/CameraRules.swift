@@ -91,6 +91,13 @@ public final class ControlHandler {
         onSettings(settings)
     }
 
+    /// The PC left, or the stream stopped: do not leave the light on.
+    public func torchOff() {
+        guard settings.torch else { return }
+        settings.torch = false
+        onSettings(settings)
+    }
+
     /// Every command except `keyframe` and `mic`.
     public func handle(_ message: [String: Any]) {
         var s = settings
@@ -219,7 +226,7 @@ public func presetKelvin(_ mode: String) -> Int? {
 
 /// Apple's lens position for a focus distance: 1 is far, 0 the nearest. An approximation, as Apple
 /// gives the position no unit.
-public func lensPosition(diopters: Double, minDiopters: Double) -> Double {
+public func focusPosition(diopters: Double, minDiopters: Double) -> Double {
     minDiopters > 0 ? 1 - (diopters / minDiopters).clamped(to: 0...1) : 1
 }
 
@@ -234,10 +241,13 @@ public struct ManualExposure: Equatable {
 
 /// Apple sets both values together: the one the user left automatic keeps its last automatic value.
 /// Nil when both are automatic. The shutter is at most one frame long.
-public func manualExposure(_ s: CameraSettings, lastIso: Int, lastShutterNs: Int64, fps: Int, caps: CameraCaps) -> ManualExposure? {
+public func manualExposure(_ s: CameraSettings, lastIso: Int, lastShutterSeconds: Double, fps: Int, caps: CameraCaps) -> ManualExposure? {
     guard s.iso != nil || s.shutterNs != nil, let iso = caps.iso, let shutter = caps.shutterNs else { return nil }
+    let frame = 1_000_000_000 / Int64(fps)
+    // An unknown last shutter time becomes half a frame.
+    let last = lastShutterSeconds.isFinite ? Int64((lastShutterSeconds * 1e9).rounded().clamped(to: 0...1e9)) : frame / 2
     return ManualExposure(iso: (s.iso ?? lastIso).clamped(to: iso),
-                          shutterNs: min((s.shutterNs ?? lastShutterNs).clamped(to: shutter), 1_000_000_000 / Int64(fps)))
+                          shutterNs: min((s.shutterNs ?? last).clamped(to: shutter), frame))
 }
 
 /// "Back", "Front", "Ultrawide 0.5×" or "Tele 3×". The angles are horizontal, in degrees.

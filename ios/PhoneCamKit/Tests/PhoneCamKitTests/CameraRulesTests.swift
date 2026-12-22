@@ -51,7 +51,7 @@ final class CameraRulesTests: XCTestCase {
 
     func testManualExposureKeepsTheOtherValue() {
         func manual(_ s: CameraSettings, fps: Int = 30, lastIso: Int = 200) -> ManualExposure? {
-            manualExposure(s, lastIso: lastIso, lastShutterNs: 8_000_000, fps: fps, caps: back)
+            manualExposure(s, lastIso: lastIso, lastShutterSeconds: 0.008, fps: fps, caps: back)
         }
         var s = CameraSettings()
         XCTAssertNil(manual(s))
@@ -62,7 +62,7 @@ final class CameraRulesTests: XCTestCase {
         XCTAssertEqual(manual(s), ManualExposure(iso: 200, shutterNs: 30_000_000))
         XCTAssertEqual(manual(s, fps: 60), ManualExposure(iso: 200, shutterNs: 16_666_666))   // at most one frame
         XCTAssertEqual(manual(s, lastIso: 20)?.iso, 100)   // another format may have another range
-        XCTAssertNil(manualExposure(s, lastIso: 80, lastShutterNs: 1, fps: 30, caps: front))
+        XCTAssertNil(manualExposure(s, lastIso: 80, lastShutterSeconds: 0.001, fps: 30, caps: front))
     }
 
     func testFocusNullRestoresAutofocus() {
@@ -203,6 +203,25 @@ final class CameraRulesTests: XCTestCase {
         XCTAssertTrue(h.settings.torch)
     }
 
+    func testTorchGoesOutWhenThePCLeaves() {
+        let h = handler()
+        h.torchOff()
+        XCTAssertTrue(pushed.isEmpty)
+        send(h, #"{"cmd":"torch","on":true}"#)
+        send(h, #"{"cmd":"zoom","ratio":2}"#)
+        h.torchOff()
+        XCTAssertEqual(pushed.last?.torch, false)
+        XCTAssertEqual(h.settings.zoom, 2)
+    }
+
+    func testLastShutterMayBeUnknown() {
+        var s = CameraSettings()
+        s.iso = 400
+        XCTAssertEqual(manualExposure(s, lastIso: 200, lastShutterSeconds: .nan, fps: 30, caps: back)?.shutterNs, 16_666_666)
+        XCTAssertEqual(manualExposure(s, lastIso: 200, lastShutterSeconds: 0.01, fps: 30, caps: back)?.shutterNs, 10_000_000)
+        XCTAssertEqual(manualExposure(s, lastIso: 200, lastShutterSeconds: .infinity, fps: 60, caps: back)?.shutterNs, 8_333_333)
+    }
+
     func testLensLabels() {
         XCTAssertEqual(lensLabel(facing: "back", fieldOfView: 106, wideFieldOfView: 74), "Ultrawide 0.6×")
         XCTAssertEqual(lensLabel(facing: "back", fieldOfView: 74, wideFieldOfView: 74), "Back")
@@ -212,8 +231,8 @@ final class CameraRulesTests: XCTestCase {
     }
 
     func testLensPosition() {
-        XCTAssertEqual([0, 10, 5, 50, -1].map { lensPosition(diopters: $0, minDiopters: 10) }, [1, 0, 0.5, 0, 1])
-        XCTAssertEqual(lensPosition(diopters: 1, minDiopters: 0), 1)
+        XCTAssertEqual([0, 10, 5, 50, -1].map { focusPosition(diopters: $0, minDiopters: 10) }, [1, 0, 0.5, 0, 1])
+        XCTAssertEqual(focusPosition(diopters: 1, minDiopters: 0), 1)
     }
 
     func testHelloMatchesProtocol() throws {

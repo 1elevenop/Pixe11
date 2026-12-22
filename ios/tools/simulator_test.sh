@@ -55,6 +55,7 @@ else
   echo "This simulator has no HEVC encoder: HEVC is not tested"
 fi
 probe $code --stream 4000x3000@30:40000 && fail "an impossible size was accepted"
+grep -q "stream request NOT applied" "$shots/probe.txt" || fail "the impossible size was not refused"
 probe $code --seconds 2 || fail "no video after a refused size"
 
 step "The front lens, and every control"

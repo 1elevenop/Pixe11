@@ -27,6 +27,16 @@ final class SoundTests: XCTestCase {
         XCTAssertEqual(Sending().with(audio: true), Sending(video: true, audio: true))
     }
 
+    func testARefusedPermissionLeavesTheOther() {
+        let both = Sending(video: true, audio: true)
+        XCTAssertEqual(both.permitted(camera: true, mic: true), both)
+        XCTAssertEqual(both.permitted(camera: true, mic: false), Sending())   // the picture goes on without sound
+        XCTAssertEqual(both.permitted(camera: false, mic: true), Sending(video: false, audio: true))
+        XCTAssertNil(both.permitted(camera: false, mic: false))
+        XCTAssertNil(Sending().permitted(camera: false, mic: true))   // nobody asked for the microphone
+        XCTAssertNil(Sending(video: false, audio: true).permitted(camera: true, mic: false))
+    }
+
     // MARK: chunks. 96 bytes are 1 ms.
 
     private func sound(_ count: Int, _ value: UInt8 = 7) -> Data { Data(repeating: value, count: count) }

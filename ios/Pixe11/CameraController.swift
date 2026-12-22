@@ -9,11 +9,11 @@ import os
 final class CameraController: NSObject, @unchecked Sendable {
     enum Failure: Error { case noLens, noFormat, refused }
 
-    /// What runs. The camera runs only when `sending.video`, the microphone only when `sending.audio`.
+    /// What runs: the camera only with `video`, the microphone only with `audio`.
     struct Plan: Equatable {
         var lens: String
         var config: StreamConfig
-        var sending: Sending
+        var video, audio: Bool
     }
 
     let session = AVCaptureSession()
@@ -124,7 +124,7 @@ final class CameraController: NSObject, @unchecked Sendable {
     private func applySettings() {}
     #else
     private func applySettings() {
-        guard let device = videoInput?.device, session.isRunning, let plan, plan.sending.video,
+        guard let device = videoInput?.device, session.isRunning, let plan, plan.video,
               let caps = lenses.first(where: { $0.id == plan.lens }) else { return }
         do {
             try device.apply(settings, instead: applied, lastAuto: &lastAuto, fps: plan.config.fps, caps: caps)
@@ -139,11 +139,11 @@ final class CameraController: NSObject, @unchecked Sendable {
     }
 
     private func configure(_ plan: Plan) throws {
-        let lens = plan.sending.video ? devices.first { $0.caps.id == plan.lens }?.device : nil
-        if plan.sending.video, lens == nil { throw Failure.noLens }
+        let lens = plan.video ? devices.first { $0.caps.id == plan.lens }?.device : nil
+        if plan.video, lens == nil { throw Failure.noLens }
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-        setMicrophone(plan.sending.audio)
+        setMicrophone(plan.audio)
 
         if videoInput?.device != lens {
             if let videoInput { session.removeInput(videoInput) }
@@ -247,7 +247,7 @@ final class CameraController: NSObject, @unchecked Sendable {
         sessionQueue.async { [self] in
             // iOS pauses the whole session, so a call that takes the microphone also stops the picture.
             var paused: Set<Problem> = takesSound ? [.micInterrupted] : []
-            if plan?.sending.video == true { paused.insert(.cameraInterrupted) }
+            if plan?.video == true { paused.insert(.cameraInterrupted) }
             DispatchQueue.main.async { self.onInterrupted(paused) }
         }
     }
@@ -255,6 +255,10 @@ final class CameraController: NSObject, @unchecked Sendable {
     @objc private func interruptionEnded(_ note: Notification) {
         log.notice("interruption ended")
         DispatchQueue.main.async { self.onInterrupted([]) }
+        sessionQueue.async { [self] in
+            applied = nil   // the PC may have changed something meanwhile, and iOS put the torch out
+            applySettings()
+        }
     }
 
     @objc private func failed(_ note: Notification) {

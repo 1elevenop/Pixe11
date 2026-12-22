@@ -27,14 +27,14 @@ final class SimulatorCamera {
             tone?.cancel()
             (picture, tone) = (nil, nil)
             guard let plan else { return }
-            if plan.sending.video {
+            if plan.video {
                 picture = repeating(1.0 / Double(plan.config.fps)) { [weak self] in
                     guard let self, let buffer = draw(plan) else { return }
                     count += 1
                     frame(buffer, CMClockGetTime(CMClockGetHostTimeClock()))
                 }
             }
-            if plan.sending.audio {
+            if plan.audio {
                 let start = CMClockGetTime(CMClockGetHostTimeClock()).seconds
                 var sent = 0
                 tone = repeating(0.02) {

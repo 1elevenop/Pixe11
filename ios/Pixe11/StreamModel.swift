@@ -90,11 +90,19 @@ final class StreamModel: ObservableObject {
     /// The Camera and Microphone switches. The last one on stays on.
     func send(video: Bool? = nil, audio: Bool? = nil) async {
         let wanted = sending.with(video: video, audio: audio)
-        guard wanted != sending, await allowed(wanted) else { return }
+        guard wanted != sending else { return }
+        // Only for what is switched on now: a refused camera must not block the microphone.
+        if wanted.video, !sending.video {
+            guard await permission(.video) else { return }
+        }
+        if wanted.audio, !sending.audio {
+            guard await permission(.audio) else { return }
+        }
         // The other switch may have moved while iOS asked the user.
         sending = sending.with(video: video, audio: audio)
         UserDefaults.standard.set(sending.video, forKey: Self.videoKey)
         UserDefaults.standard.set(sending.audio, forKey: Self.audioKey)
+        if !sending.video { problems.subtract([.cameraDenied, .cameraInterrupted, .cameraFailed]) }
         if !sending.audio { problems.subtract([.micDenied, .micInterrupted]) }
         engine.setSending(sending)
     }
@@ -137,32 +145,26 @@ final class StreamModel: ObservableObject {
         guard running, !inBackground else { return }
         attempt += 1
         let mine = attempt
-        let allowed = await allowed(sending)
+        let camera = sending.video ? await permission(.video) : true
+        let mic = sending.audio ? await permission(.audio) : true
         guard mine == attempt else { return }
-        guard allowed else {
+        guard let permitted = sending.permitted(camera: camera, mic: mic) else {
             running = false
             return
         }
+        sending = permitted
         UIApplication.shared.isIdleTimerDisabled = true
         engine.start(sending)
     }
 
     /// Asks the user the first time. A refusal shows in the notice.
-    private func allowed(_ sending: Sending) async -> Bool {
+    private func permission(_ type: AVMediaType) async -> Bool {
         #if targetEnvironment(simulator)
         return true   // the test picture and tone need no permission
         #else
-        if sending.video {
-            let camera = await AVCaptureDevice.requestAccess(for: .video)
-            set(.cameraDenied, !camera)
-            if !camera { return false }
-        }
-        if sending.audio {
-            let mic = await AVCaptureDevice.requestAccess(for: .audio)
-            set(.micDenied, !mic)
-            if !mic { return false }
-        }
-        return true
+        let allowed = await AVCaptureDevice.requestAccess(for: type)
+        set(type == .video ? .cameraDenied : .micDenied, !allowed)
+        return allowed
         #endif
     }
 

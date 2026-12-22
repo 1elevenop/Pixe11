@@ -49,6 +49,11 @@ jobs:
           xcodebuild -version
           xcodebuild build -quiet -project ios/Pixe11.xcodeproj -scheme Pixe11 \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO
+      # The simulator build leaves out the code for the real camera and microphone.
+      - name: Build for a real iPhone
+        run: |
+          xcodebuild build -quiet -project ios/Pixe11.xcodeproj -scheme Pixe11 \
+            -destination 'generic/platform=iOS' -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO
       - uses: astral-sh/setup-uv@v6
       # The simulator has no camera, so the app sends a test picture. Everything after the camera is
       # real: encoder, network, pairing, and the PC app's own client and decoder.

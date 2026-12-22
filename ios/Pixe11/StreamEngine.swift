@@ -106,6 +106,7 @@ final class StreamEngine {
             running = false
             cameraNumber += 1   // a late answer of the camera no longer counts
             cameraReady = false
+            controls.torchOff()
             camera.run(nil)
             listener.stop()
             stopEncoder()
@@ -162,16 +163,21 @@ final class StreamEngine {
 
     private func encode(_ buffer: CVPixelBuffer, _ time: CMTime) {
         guard cameraReady, CVPixelBufferGetWidth(buffer) == config.width, CVPixelBufferGetHeight(buffer) == config.height else { return }
-        if let encoder, !encoder.encode(buffer, time) { stopEncoder() }   // the 1 s timer makes a new one
+        if let encoder, !encoder.encode(buffer, time) {   // the 1 s timer makes a new one
+            encoder.stop()
+            self.encoder = nil
+        }
     }
 
-    private func startEncoder() {
+    /// `again`: after a failure, so the time without a picture goes on counting.
+    private func startEncoder(again: Bool = false) {
+        let since = again ? tryingSince : nil
         stopEncoder()
         encoderNumber += 1
         let number = encoderNumber
         (sentFrames, sentBytes, countedSince) = (0, 0, .now())
         lastRates = (0, 0)
-        tryingSince = .now()
+        tryingSince = since ?? .now()
         do {
             encoder = try VideoEncoder(config) { [weak self] keyframe, ptsUs, data in
                 self?.queue.async { self?.send(keyframe, ptsUs, data, from: number) }
@@ -188,17 +194,20 @@ final class StreamEngine {
         tryingSince = nil
     }
 
-    private func runCamera() {
+    /// The microphone records only while a PC is paired. The camera runs before that, for the preview.
+    private func runCamera(video: Bool? = nil) {
+        let video = video ?? sending.video, audio = sending.audio && core.hasClient
+        let plan = video || audio ? CameraController.Plan(lens: lens, config: config, video: video, audio: audio) : nil
         cameraNumber += 1
         let number = cameraNumber
         cameraReady = false
-        camera.run(.init(lens: lens, config: config, sending: sending)) { [weak self] error in
+        camera.run(plan) { [weak self] error in
             self?.queue.async {
                 guard let self, number == self.cameraNumber else { return }
                 if let error {
                     self.log.error("camera: \(String(describing: error), privacy: .public)")
                     self.fallBack()
-                } else {
+                } else if video {
                     self.cameraReady = true
                     self.encoder?.requestKeyframe()
                     if self.tryingSince != nil { self.tryingSince = .now() }
@@ -243,8 +252,7 @@ final class StreamEngine {
             restart()
         } else {
             stopEncoder()
-            cameraNumber += 1
-            cameraReady = false
+            runCamera(video: false)   // do not leave the camera on
             report(.cameraFailed, true)
         }
     }
@@ -273,7 +281,7 @@ final class StreamEngine {
 
     private func sendStatus(measured: Bool) {
         if measured {
-            if encoder == nil, cameraReady, sending.video, core.hasClient { startEncoder() }   // iOS took it away: make a new one
+            if encoder == nil, cameraReady, sending.video, core.hasClient { startEncoder(again: true) }
             if let since = tryingSince, cameraReady, !interrupted, DispatchTime.now().uptimeNanoseconds - since.uptimeNanoseconds > 3_000_000_000 {
                 fallBack()
             }
@@ -304,8 +312,8 @@ extension StreamEngine: ServerDelegate {
             controls.reset(to: first)
             if lens != first.id {
                 _ = change(to: config, lens: first.id)
-            } else if !cameraReady {
-                runCamera()   // it failed for the last PC
+            } else if !cameraReady || sending.audio {
+                runCamera()   // it failed for the last PC, or the microphone joins
             }
         }
         if let encoder {
@@ -319,6 +327,8 @@ extension StreamEngine: ServerDelegate {
     func clientGone() {
         state.live = false
         stopEncoder()
+        controls.torchOff()
+        if sending.audio { runCamera() }   // the microphone leaves
     }
 
     func keyframeNeeded() {
