@@ -32,7 +32,7 @@ show "Pixe11 0.3.0 is out" + What's new + Download + Skip
 | Check now | Settings → Check now | (on each app start, max every 6 h) |
 | Offline | Nothing shown | Nothing shown |
 
-The apps do not install anything on their own. The user downloads the file and installs it.
+The apps do not install anything on their own. The user starts each update.
 
 ## Steps to publish
 

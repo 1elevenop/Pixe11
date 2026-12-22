@@ -41,7 +41,7 @@ then shows the result as a normal camera called **Pixe11**, so any video app can
 | **Framing** | Mirror, flip, rotate, zoom and pan, and aspect bars. |
 | **Fast** | NV12 end to end, colour baked into one table, GPU effects with a CPU fallback. |
 | **Wi-Fi or USB cable** | Phones on the network are found by mDNS; a phone on a USB cable is listed with "USB" and needs no Wi-Fi (USB tethering, or adb). A 4-digit pairing code either way. |
-| **One-click updates** | Both apps say when a new release is out and update themselves: the PC swaps its folder and restarts, the phone hands the checked APK to Android's installer. |
+| **One-click updates** | Both apps say when a new release is out and update themselves: the PC swaps its program files (your own files stay) and restarts, the phone hands the checked APK to Android's installer. |
 | **One design** | Midnight and Light themes, cobalt accent and Geist type on both PC and phone. |
 
 <p align="center">
@@ -66,7 +66,7 @@ Pixe11 PC app (decode -> transform -> colour -> effects)
 
 Get both apps from the [latest release](https://github.com/1elevenop/Pixe11/releases/latest):
 
-- **Windows:** [Pixe11-windows.zip](https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-windows.zip).
+- **Windows:** [Pixe11-windows-x64.zip](https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-windows-x64.zip).
   Unblock the zip (right-click > Properties > Unblock), extract it, double-click **Install cameras.cmd** once,
   then run **Pixe11.exe**. No Visual Studio or Python needed. `README.txt` in the zip has the details.
 - **Android:** [Pixe11-android.apk](https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-android.apk).

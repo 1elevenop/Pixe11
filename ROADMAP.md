@@ -60,6 +60,25 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 native Zoom and Teams apps and the Windows 10 path, an own microphone driver, a click sound for photos, and the
 idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of the UI (all still there).
 
+## 0.5.1 (built 2026-12-23, not released yet)
+
+- ✅ Updater: swaps only Pixe11's own files, so the user's files in the folder stay; puts everything back when a file
+  is locked; waits until Pixe11 has closed; a message stays on screen when an old copy is kept. The Windows zip is now
+  `Pixe11-windows-x64.zip`; a 0.5.0 PC installs it by hand once
+- ✅ Presets: an imported preset asks before it uses pictures or videos; overlays open only files on this PC
+- ✅ Camera: the call app keeps its picture when the size changes, after Disconnect / Connect and after a restart of
+  Pixe11 (black bars until the app closes the camera). On the real driver with a test reader: picture back after 0.02 s
+  (size change), 0.12 s (close and reopen), 0.07 s (restart at another size)
+- ✅ Recording: a recording cut off by a crash plays up to about 4 s before the end; sound stays in time after Wi-Fi
+  breaks and a late mic; a write error shows at once and says what is in the file
+- ✅ Pairing (phone): wrong codes count for each device, with a shared limit for all; new code after 100 wrong codes
+- ✅ A message that cannot be read leads to a reconnect
+- ✅ Android unit tests: 235 (the test that failed at random is fixed)
+- ❌ Check the update in the packaged app with a local server (`docs/releasing.md`)
+- ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on real phones
+- ❌ Publish v0.5.1
+- ❌ Encrypted pairing and stream (`SECURITY.md`: the stream is not encrypted)
+
 ## Done
 
 **Phone app** (Kotlin, Android 9+, no third-party libraries)
@@ -105,7 +124,7 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
 
 **Release and repo**
 - ✅ v0.5.0 on GitHub Releases (2026-12-18: USB cable mode, one-click updates; before it v0.4.0 on 2026-12-12):
-  `Pixe11-windows.zip`, `Pixe11-android.apk`, one `VERSION` for both apps
+  a Windows zip (named `Pixe11-windows-x64.zip` from 0.5.1) and `Pixe11-android.apk`, one `VERSION` for both apps
   (`docs/releasing.md`); MIT licence (the packaged PC folder is GPL through FFmpeg's x264/x265), third-party
   notices, `SECURITY.md` (the stream is unencrypted on the LAN)
 - ✅ Public repo: README with screenshots (USB cable and the update bar too) and media kit, `CONTRIBUTING.md`, templates, renamed to Pixe11; CI for the PC

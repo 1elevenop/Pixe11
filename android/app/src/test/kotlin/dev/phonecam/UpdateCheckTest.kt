@@ -14,7 +14,7 @@ class UpdateCheckTest {
             .put("tag_name", tag).put("draft", draft).put("prerelease", pre).put("body", "## New\n- faster")
             .put("html_url", "https://github.com/1elevenop/Pixe11/releases/tag/$tag")
             .put("assets", JSONArray().apply {
-                put(JSONObject().put("name", "Pixe11-windows.zip").put("browser_download_url", "https://x/zip"))
+                put(JSONObject().put("name", "Pixe11-windows-x64.zip").put("browser_download_url", "https://x/zip"))
                 if (apk) put(JSONObject().put("name", "Pixe11-android.apk").put("browser_download_url", "https://x/apk"))
             })
 
