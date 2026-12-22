@@ -1,10 +1,11 @@
-# Builds the GitHub Release files into pc\release: Pixe11-windows.zip and Pixe11-android.apk.
+# Builds the GitHub Release files into pc\release: Pixe11-windows-x64.zip and Pixe11-android.apk.
 # Keep those names: the README links releases/latest/download/<name>.
 #   - the zip: the packaged app (pc\dist\Pixe11), both camera DLLs in vcam\, the install scripts in tools\
 #     (install_vcam.ps1 finds ..\vcam from there), Install/Uninstall cameras.cmd and README.txt
-#     (pc\tools\release-readme.txt, with {version} filled in).
+#     (pc\tools\release-readme.txt, with {version} filled in). _internal\release-files.txt lists every
+#     file of the zip: the updater deletes an old copy only when all its files are on that list.
 #   - the APK: the signed release build. Needs android\keystore.properties (docs/android-release.md).
-# Then: gh release create v<version> pc\release\Pixe11-windows.zip pc\release\Pixe11-android.apk --notes-file <notes>
+# Then: gh release create v<version> pc\release\Pixe11-windows-x64.zip pc\release\Pixe11-android.apk --notes-file <notes>
 #
 # The version comes from the VERSION file at the repo root (both apps read it); -Version, if given,
 # must match it. The tag must be v<version>: installed apps compare it with their own version to
@@ -53,7 +54,13 @@ Set-Content (Join-Path $dir 'Uninstall cameras.cmd') "@echo off`r`n$run -Uninsta
 (Get-Content (Join-Path $PSScriptRoot 'release-readme.txt') -Raw).Replace('{version}', $Version) |
     Set-Content (Join-Path $dir 'README.txt') -Encoding utf8
 
-Compress-Archive -Path $dir -DestinationPath (Join-Path $out 'Pixe11-windows.zip') -Force
+# The list of the zip's files, itself included (made empty first, so the listing finds it).
+$list = Join-Path $dir '_internal\release-files.txt'
+Set-Content -LiteralPath $list -Value $null
+$files = Get-ChildItem -LiteralPath $dir -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($dir.Length + 1) }
+[IO.File]::WriteAllLines($list, [string[]]$files)
+
+Compress-Archive -Path $dir -DestinationPath (Join-Path $out 'Pixe11-windows-x64.zip') -Force
 Copy-Item $apk (Join-Path $out 'Pixe11-android.apk')
 Get-ChildItem $out -File | ForEach-Object { '{0}  {1:N1} MB' -f $_.FullName, ($_.Length / 1MB) }
-"Next: gh release create v$Version pc\release\Pixe11-windows.zip pc\release\Pixe11-android.apk --title `"Pixe11 $Version`" --notes-file <notes.md>"
+"Next: gh release create v$Version pc\release\Pixe11-windows-x64.zip pc\release\Pixe11-android.apk --title `"Pixe11 $Version`" --notes-file <notes.md>"

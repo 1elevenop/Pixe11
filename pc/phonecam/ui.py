@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -418,6 +419,7 @@ class MainWindow(QMainWindow):
         self.update_bar.install.connect(self._install_update)
         self.update_bar.cancel.connect(lambda: self._update_cancel.set())
         self._update_cancel = threading.Event()
+        centre.addWidget(self._build_update_notice())
         centre.addWidget(self.update_bar)
         self.signal_path = SignalPath()
         centre.addWidget(self.signal_path)
@@ -564,9 +566,9 @@ class MainWindow(QMainWindow):
         self._bridge.update_checked.connect(self._on_update_checked)
         self._bridge.update_progress.connect(self._on_update_progress)
         self._bridge.update_staged.connect(self._on_update_staged)
+        self._update_status = ""
         if installer.app_dir() is not None:
             self._report_last_update(installer.take_result())
-        self._update_status = ""
         self._show_saved_release()
         self._update_timer = QTimer(self)  # hourly; check_updates itself asks GitHub at most every 6 h
         self._update_timer.setInterval(3600 * 1000)
@@ -632,6 +634,24 @@ class MainWindow(QMainWindow):
         self._paint_logo()
         row.addStretch(1)
         return row
+
+    def _build_update_notice(self) -> QFrame:
+        """What the last one-click update did, above the update bar until ✕ or "Check now"."""
+        self.update_notice = set_props(QFrame(), role="card")
+        lay = QHBoxLayout(self.update_notice)
+        lay.setContentsMargins(16, 10, 10, 10)
+        lay.setSpacing(10)
+        self.update_notice_label = QLabel()
+        self.update_notice_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.update_notice_label.setWordWrap(True)
+        lay.addWidget(self.update_notice_label, 1)
+        self.update_notice_close = set_props(QPushButton("✕"), role="icon")
+        self.update_notice_close.setFixedSize(28, 26)
+        self.update_notice_close.setAccessibleName("Close this message")
+        self.update_notice_close.clicked.connect(self.update_notice.hide)
+        lay.addWidget(self.update_notice_close, 0, Qt.AlignmentFlag.AlignTop)
+        self.update_notice.hide()
+        return self.update_notice
 
     def _build_source(self) -> Card:
         box = Card(1, "Source")
@@ -960,6 +980,7 @@ class MainWindow(QMainWindow):
                 return
         self._settings.setValue("updates/last_check", time.time())
         if manual:
+            self.update_notice.hide()
             self._set_update_status("Checking...")
         bridge = self._bridge
         fetch = updates.fetch_latest  # looked up now: the thread may start after a test has put the real one back
@@ -1055,12 +1076,21 @@ class MainWindow(QMainWindow):
             text = f"Updated to Pixe11 {result.version}."
             if result.cameras_changed:
                 text += " The cameras changed too: run Install cameras.cmd in the Pixe11 folder."
+            if result.kept:
+                text += f" The old copy is still in {result.kept}: it may have files that are not Pixe11's own. " \
+                        "Check it, then delete it."
         else:
-            text = f"The update to {result.version} didn't finish ({result.detail or 'unknown error'}). " \
-                   "Pixe11 is still the old version; use Download on the update bar."
+            text = f"The update to {result.version} did not finish ({result.detail or 'unknown error'}). "
+            if result.kept:  # the app folder may have parts of both versions
+                text += f"The old files are in {result.kept}. Download Pixe11 again, close Pixe11, then unzip it " \
+                        "over your Pixe11 folder. The old files may include your own: check them before you " \
+                        "delete that folder."
+            else:
+                text += "Pixe11 is still the old version; use Download on the update bar."
         log.info("%s", text)
         self._set_update_status(text)
-        self._on_message(text)
+        self.update_notice_label.setText(text)
+        self.update_notice.show()
 
     def _show_saved_release(self) -> None:
         """The last release seen, so a known update shows at start without asking GitHub again."""
