@@ -378,6 +378,22 @@ def test_control_panel_mirrors_the_phones_focus_without_sending(qapp, monkeypatc
     assert panel.focus_auto.isChecked()
 
 
+def test_control_panel_takes_an_iphone_without_controls(qapp):
+    """The iPhone app's first HELLO: one camera, one size, no zoom, focus or exposure."""
+    panel = ControlPanel()
+    sent = []
+    panel.command.connect(sent.append)
+    panel.set_hello({"codecs": ["h264"], "cameras": [{
+        "id": "com.apple.avfoundation.avcapturedevice.built-in_video:0", "facing": "back", "label": "Back",
+        "sizes": [[1920, 1080, 30]], "codec_sizes": {"h264": [[1920, 1080, 30]]},
+        "zoom": [1, 1], "torch": False, "ois": False, "eis": False, "iso": None, "shutter_ns": None,
+        "focus_min_diopters": None, "ev": [0, 0], "ev_step": 0, "manual_wb": False}]})
+    assert [panel.camera_combo.itemText(i) for i in range(panel.camera_combo.count())] == ["Back"]
+    for w in (panel.torch_check, panel.focus, panel.iso_auto, panel.shutter_auto, panel.stab_check):
+        assert not w.isEnabled()
+    assert sent == []
+
+
 def test_control_panel_gates_and_sends_commands(qapp):
     panel = ControlPanel()
     sent = []

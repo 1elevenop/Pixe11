@@ -89,6 +89,7 @@ Logos, app icons, the colour and type sheets, screenshots and the social preview
 
 ## Repository layout
 
+- `ios/` - Swift iPhone app, in development (`ios/README.md`). There is no download yet.
 - `android/` - Kotlin phone app (Camera2, MediaCodec, foreground service). No third-party libraries.
 - `pc/` - Python/PySide6 Windows app (sources, decode, preview, LUT, looks, virtual camera, audio out).
 - `pc/native/pixe11-cam/` and `pc/native/pixe11-mfcam/` - the virtual camera drivers (built from softcam and VCamSample, both MIT).

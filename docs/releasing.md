@@ -37,7 +37,8 @@ The apps do not install anything on their own. The user downloads the file and i
 ## Steps to publish
 
 1. **Bump the version.** Edit `VERSION` at the repo root, for example `0.2.0` → `0.3.0`.
-   It is the only place. The PC app reads it, and the Android build makes `versionName`
+   Then copy it to `ios/Config/Version.xcconfig` (a test compares them).
+   The PC app reads `VERSION`, and the Android build makes `versionName`
    (`0.3.0`) and `versionCode` (`300`) from it. Keep minor and patch under 100.
 2. **Commit and merge** to `master`.
 3. **Build the files.** From the repo root in PowerShell:

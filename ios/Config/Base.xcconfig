@@ -1,6 +1,4 @@
 #include "Version.xcconfig"
-// Your own Apple team id: copy Signing.example.xcconfig to Signing.xcconfig (never committed).
-#include? "Signing.xcconfig"
 
 PRODUCT_NAME = Pixe11
 PRODUCT_BUNDLE_IDENTIFIER = io.github.1elevenop.pixe11
@@ -18,3 +16,6 @@ ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
 ENABLE_USER_SCRIPT_SANDBOXING = YES
 CLANG_ENABLE_MODULES = YES
+
+// Last, so it wins. Your own Apple team id: copy Signing.example.xcconfig to Signing.xcconfig (never committed).
+#include? "Signing.xcconfig"
