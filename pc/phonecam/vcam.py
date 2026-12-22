@@ -37,6 +37,9 @@ def _installed(new: Path, old: Path) -> Path:
 
 INSTALLED_DLL = _installed(_PROGRAM_FILES / "Pixe11" / "pixe11cam.dll", _PROGRAM_FILES / "EyeX1" / "eyex1cam.dll")
 NOT_INSTALLED = "Pixe11 camera is not installed (run pc\\tools\\install_vcam.ps1)"
+SWITCH_AFTER_S = 1.0  # nobody watching for this long: the camera may take a new size
+OWN_CLOSE_S = 2.0  # after our own close the driver can refuse to open for a moment
+RETRY_OWN_S = 0.1
 
 
 class VirtualCamUnavailable(Exception):
@@ -58,6 +61,9 @@ def _load_dll() -> ctypes.CDLL:
             dll.scCreateCamera.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_float]
             dll.scSendFrame.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
             dll.scDeleteCamera.argtypes = [ctypes.c_void_p]
+            if hasattr(dll, "scIsConnected"):  # not in every installed version
+                dll.scIsConnected.restype = ctypes.c_bool
+                dll.scIsConnected.argtypes = [ctypes.c_void_p]
             _dll = dll
         return _dll
 
@@ -77,6 +83,12 @@ class Pixe11Camera:
         self.width, self.height = width, height
         self.device = CAMERA_NAME
 
+    @property
+    def connected(self) -> bool:
+        """Is an app watching the camera? False when the installed DLL cannot tell."""
+        ask = getattr(self._dll, "scIsConnected", None)
+        return bool(self._handle and ask and ask(self._handle))
+
     def send(self, frame_nv12: np.ndarray) -> None:
         frame = av.VideoFrame.from_ndarray(frame_nv12, format="nv12")
         bgr = frame.reformat(format="bgr24", src_colorspace="ITU709", src_color_range="MPEG").to_ndarray()
@@ -90,9 +102,12 @@ class Pixe11Camera:
 
 
 class VirtualCamOutput:
-    """Opens the camera for the current frame size (reopening on a size change) and retries a
-    failed open at most every `retry_interval_s`. `send` and `close` may be called from
-    different threads."""
+    """Opens the camera for the current frame size and retries a failed open at most every
+    `retry_interval_s`. `send` and `close` may be called from different threads.
+
+    An app that watches the camera cannot follow a change of size: its picture freezes. So while an app
+    watches, the camera keeps its size (also over `close` and reopen) and the picture is fitted into it,
+    with black bars. It takes the new size once nobody has watched for SWITCH_AFTER_S."""
 
     def __init__(self, opener=Pixe11Camera, retry_interval_s: float = 5.0, clock=time.monotonic):
         self._opener = opener
@@ -100,7 +115,11 @@ class VirtualCamOutput:
         self._clock = clock
         self._lock = threading.Lock()
         self._cam = None
-        self._key: tuple[int, int, int] | None = None
+        self._key: tuple[int, int] | None = None  # size of the open camera
+        self._held: tuple[int, int] | None = None  # size an app watches, kept through close()
+        self._idle_since = 0.0  # when the camera was last opened or watched
+        self._closed_at: float | None = None
+        self._retry_at: float | None = None
         self._failed_at: float | None = None
         self._failure: str = ""
         self.device: str | None = None
@@ -109,44 +128,73 @@ class VirtualCamOutput:
         cw, ch = w - w % 4, h - h % 4  # the driver needs multiples of 4: crop the odd edge
         if (cw, ch) != (w, h):
             frame_nv12 = _crop_nv12(frame_nv12, w, h, cw, ch)
-        key = (cw, ch, fps)
         with self._lock:
-            if self._cam is not None and self._key != key:
-                self._close_locked()
-            if self._cam is None:
-                self._open(key)
+            if self._cam is not None:
+                self._look_locked()
+                if self._key != (cw, ch) and self._clock() - self._idle_since >= SWITCH_AFTER_S:
+                    self._close_locked()
+            if self._cam is None and not self._open(self._held or (cw, ch), fps):
+                return  # the driver is still letting go of our last camera: drop this frame
             try:
+                kw, kh = self._key
+                if (kw, kh) != (cw, ch):
+                    frame_nv12 = np.vstack(_fit_nv12(frame_nv12, cw, ch, kw, kh))
+                kept = self._held is not None and (kw, kh) != (cw, ch)
+                self.device = (f"{self._cam.device} (kept at {kw}x{kh} while an app uses it)" if kept
+                               else self._cam.device)
                 self._cam.send(frame_nv12)
             except Exception as e:
                 self._close_locked()
                 self._failed_at, self._failure = self._clock(), str(e)
                 raise VirtualCamUnavailable(self._failure) from e
 
-    def _open(self, key: tuple[int, int, int]) -> None:
+    def _look_locked(self) -> None:
+        """Note whether an app watches the open camera."""
+        now = self._clock()
+        if getattr(self._cam, "connected", False):
+            self._held, self._idle_since = self._key, now
+        elif now - self._idle_since >= SWITCH_AFTER_S:
+            self._held = None
+
+    def _open(self, size: tuple[int, int], fps: int) -> bool:
+        """False: refused just after our own close, so try again soon."""
         now = self._clock()
         if self._failed_at is not None and now - self._failed_at < self._retry_interval_s:
             raise VirtualCamUnavailable(self._failure)
-        w, h, fps = key
+        if self._retry_at is not None and now < self._retry_at:
+            return False
+        w, h = size
         try:
             cam = self._opener(width=w, height=h, fps=fps)
         except Exception as e:
+            if self._closed_at is not None and now - self._closed_at < OWN_CLOSE_S:
+                self._retry_at = now + RETRY_OWN_S
+                return False
             self._failed_at, self._failure = now, str(e)
             raise VirtualCamUnavailable(self._failure) from e
-        self._cam, self._key, self._failed_at = cam, key, None
-        self.device = cam.device
+        self._cam, self._key, self._idle_since = cam, size, now
+        self._failed_at = self._retry_at = None
         log.info("virtual camera opened: %s %dx%d @ %d fps", cam.device, w, h, fps)
+        return True
 
     def close(self) -> None:
         with self._lock:
             self._close_locked()
 
     def _close_locked(self) -> None:
+        if self._cam is None:
+            self.device = None
+            return
+        try:
+            self._look_locked()
+        except Exception:
+            pass
         cam, self._cam, self._key, self.device = self._cam, None, None, None
-        if cam is not None:
-            try:
-                cam.close()
-            except Exception:
-                pass
+        self._closed_at = self._clock()
+        try:
+            cam.close()
+        except Exception:
+            pass
 
 
 # --- Media Foundation camera (Windows 11, pc/native/pixe11-mfcam) ------------------------------------
