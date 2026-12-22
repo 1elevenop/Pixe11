@@ -178,8 +178,23 @@ def test_update_message_names_a_kept_old_folder(qapp, settings, kept):
     status = win._update_status
     assert status.startswith("Updated to Pixe11 9.1.0.")
     if kept:
-        assert status.endswith(f" The old copy is still in {kept}, because it has files that are not Pixe11's "
-                               "own. Check it, then delete it.")
+        assert status.endswith(f" The old copy is still in {kept}: it may have files that are not Pixe11's own. "
+                               "Check it, then delete it.")
     else:
         assert "old copy" not in status
+    win.close()
+
+
+@pytest.mark.parametrize("kept", ["", r"C:\Apps\Pixe11.old-0.5.1"])
+def test_message_after_an_update_that_did_not_finish(qapp, settings, kept):
+    win, _ = make_window(settings)
+    win._report_last_update(installer.Result(False, "9.1.0", False, "failed: a file is in use", kept=kept))
+    status = win._update_status
+    assert status.startswith("The update to 9.1.0 did not finish (failed: a file is in use).")
+    if kept:  # the app folder may have parts of both versions
+        assert f"The old files are in {kept}." in status
+        assert "Download Pixe11 again" in status and "unzip it over your Pixe11 folder" in status
+        assert "still the old version" not in status
+    else:
+        assert "Pixe11 is still the old version" in status
     win.close()

@@ -1049,11 +1049,16 @@ class MainWindow(QMainWindow):
             if result.cameras_changed:
                 text += " The cameras changed too: run Install cameras.cmd in the Pixe11 folder."
             if result.kept:
-                text += f" The old copy is still in {result.kept}, because it has files that are not Pixe11's " \
-                        "own. Check it, then delete it."
+                text += f" The old copy is still in {result.kept}: it may have files that are not Pixe11's own. " \
+                        "Check it, then delete it."
         else:
-            text = f"The update to {result.version} didn't finish ({result.detail or 'unknown error'}). " \
-                   "Pixe11 is still the old version; use Download on the update bar."
+            text = f"The update to {result.version} did not finish ({result.detail or 'unknown error'}). "
+            if result.kept:  # the app folder may have parts of both versions
+                text += f"The old files are in {result.kept}. Download Pixe11 again, close Pixe11, then unzip it " \
+                        "over your Pixe11 folder. The old files may include your own: check them before you " \
+                        "delete that folder."
+            else:
+                text += "Pixe11 is still the old version; use Download on the update bar."
         log.info("%s", text)
         self._set_update_status(text)
         self._on_message(text)

@@ -6,7 +6,9 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -184,13 +186,15 @@ def test_launch_swap_and_take_result(tmp_path):
     script = work / "swap.ps1"
     pending = work / "pending.json"
     assert script.is_file() and "release-files.txt" in script.read_text(encoding="utf-8-sig")
-    assert json.loads(pending.read_text(encoding="utf-8"))["version"] == "0.5.0"
+    record = json.loads(pending.read_text(encoding="utf-8"))
+    assert record["version"] == "0.5.0"
     assert len(calls) == 1
     cmd = calls[0][0]
     for flag, val in (("-File", str(script)), ("-ProcessId", "4321"),
                       ("-App", str(folder)), ("-New", str(new_dir)),
                       ("-Old", str(folder.with_name(f"Pixe11.old-{installer.updates.__version__}")))):
         assert cmd[cmd.index(flag) + 1] == val
+    assert record["old"] == cmd[cmd.index("-Old") + 1]
 
     assert installer.take_result(current="0.5.0") == installer.Result(
         ok=True, version="0.5.0", cameras_changed=True, detail="")
@@ -220,6 +224,26 @@ def test_take_result_reports_the_kept_folder(tmp_path):
         "12:00:00 kept: C:\\x\n12:00:00 done\n", encoding="utf-8-sig")
     assert installer.take_result(current="0.5.0") == installer.Result(
         ok=True, version="0.5.0", cameras_changed=False, detail="", kept=r"C:\x")
+
+
+@pytest.mark.parametrize("log, ok, named", [
+    ("", False, True),                                                 # the script was stopped early
+    ("12:00:00 not put back: C:\\x\n", False, True),                    # ... or while it put files back
+    ("12:00:00 done\n", True, True),                                   # ... or while it deleted the old folder
+    ("12:00:00 failed: a file is in use\n12:00:00 starting\n", False, False),  # it ended, and says why
+])
+def test_take_result_when_the_old_folder_still_exists(tmp_path, log, ok, named):
+    staged = installer.Staged(new_dir=tmp_path / "new", cameras_changed=False)
+    old = installer.free_old_dir(tmp_path / "Pixe11", installer.updates.__version__)
+    installer.launch_swap(staged, tmp_path / "Pixe11", "0.5.0", pid=1, popen=lambda *a, **k: None)
+    old.mkdir()
+    if log:
+        (tmp_path / "data" / "update" / "swap.log").write_text(log, encoding="utf-8-sig")
+    result = installer.take_result(current="0.5.0")  # the version alone doesn't make it a success
+    assert result.ok is ok
+    assert result.kept == (str(old) if named else "")
+    if "failed:" in log:
+        assert result.detail == "failed: a file is in use"
 
 
 # -- the real swap script, in Windows PowerShell, on a small app folder below tmp_path --------------------
@@ -255,6 +279,13 @@ def make_app(folder: Path, version: str, listed: bool = True) -> dict[str, bytes
     return files
 
 
+def wait_for(condition: Callable[[], bool]) -> None:
+    end = time.monotonic() + 30
+    while not condition():
+        assert time.monotonic() < end, "the swap script did not get there"
+        time.sleep(0.005)
+
+
 class Swap:
     def __init__(self, tmp_path: Path, monkeypatch, listed: bool = True):
         monkeypatch.setattr(installer.updates, "__version__", VERSION)
@@ -269,19 +300,32 @@ class Swap:
             (self.app / name).parent.mkdir(parents=True, exist_ok=True)
             (self.app / name).write_bytes(data)
 
-    def run(self, *extra: str) -> int:
+    def run(self, *extra: str, pid: int | None = None, meanwhile: Callable[[], None] = lambda: None) -> int:
+        """Runs the script to its end (`meanwhile` while it works); returns its exit code."""
         calls = []
-        ended = subprocess.Popen(["cmd", "/c", "exit"])
-        ended.wait()
-        installer.launch_swap(installer.Staged(self.new, False), self.app, "0.6.0", pid=ended.pid,
+        if pid is None:
+            ended = subprocess.Popen(["cmd", "/c", "exit"])
+            ended.wait()
+            pid = ended.pid
+        installer.launch_swap(installer.Staged(self.new, False), self.app, "0.6.0", pid=pid,
                               popen=lambda args, **kw: calls.append((args, kw)))
         args, kw = calls[0]
-        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}  # pytest may run in pwsh
-        return subprocess.run([*args, *extra], cwd=kw["cwd"], env=env, stdin=subprocess.DEVNULL,
-                              capture_output=True, timeout=120).returncode
+        script = subprocess.Popen([*args, *extra], cwd=kw["cwd"], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            meanwhile()
+            return script.wait(timeout=120)
+        finally:
+            script.kill()  # does nothing when it has ended
+            script.wait()
 
-    def log_text(self) -> str:
-        return self.log.read_text(encoding="utf-8-sig")
+    def notes(self) -> list[str]:
+        """The log's lines without the time."""
+        return [line.split(" ", 1)[1] for line in self.log.read_text(encoding="utf-8-sig").splitlines()]
+
+    def moved(self, name: str, folder: Path) -> bool:
+        """Whether an entry has left `folder`. It only lists the folder: opening the entry could block its move."""
+        return name not in os.listdir(folder)
 
     def folders(self) -> list[str]:
         return sorted(p.name for p in self.apps.iterdir())
@@ -296,7 +340,7 @@ def test_swap_keeps_own_files(tmp_path, monkeypatch):
     assert s.run() == 0
     assert files_in(s.app) == {**s.new_files, **OWN_FILES}
     assert s.folders() == [APP_NAME]
-    assert "kept:" not in s.log_text() and "not started:" not in s.log_text()
+    assert s.notes() == ["done", "starting"]
 
 
 @needs_powershell
@@ -308,7 +352,7 @@ def test_swap_keeps_old_copy_with_own_files_inside(tmp_path, monkeypatch):
     assert (s.old / "tools" / "mine.ps1").read_bytes() == b"my script"
     assert (s.old / "_internal" / "mine [2].txt").read_bytes() == b"mine"
     assert files_in(s.app) == {**s.new_files, **OWN_FILES}
-    assert f"kept: {s.old}" in s.log_text()
+    assert f"kept: {s.old}" in s.notes()
     assert installer.take_result(current="0.6.0").kept == str(s.old)
 
 
@@ -320,7 +364,7 @@ def test_swap_without_a_list_keeps_the_old_copy(tmp_path, monkeypatch):
     stays = f"only-{VERSION}.txt"
     assert files_in(s.app) == {**s.new_files, **OWN_FILES, stays: s.old_files[stays]}
     assert files_in(s.old) == {k: v for k, v in s.old_files.items() if k != stays}
-    assert f"kept: {s.old}" in s.log_text()
+    assert f"kept: {s.old}" in s.notes()
 
 
 @needs_powershell
@@ -331,7 +375,8 @@ def test_swap_rolls_back_when_a_file_is_locked(tmp_path, monkeypatch):
     assert files_in(s.app) == {**s.old_files, **OWN_FILES}
     assert files_in(s.new) == s.new_files
     assert not s.old.exists()
-    assert "failed:" in s.log_text() and "not started:" not in s.log_text()
+    failed, start = s.notes()
+    assert failed.startswith("failed: ") and start == "starting"
 
 
 @needs_powershell
@@ -357,7 +402,148 @@ def test_swap_keeps_the_old_copy_with_a_link_inside(tmp_path, monkeypatch):
     assert s.run() == 0
     assert files_in(target) == {"precious.txt": b"precious"}
     assert (s.old / "tools" / "link").exists()
-    assert f"kept: {s.old}" in s.log_text()
+    assert f"kept: {s.old}" in s.notes()
+
+
+@needs_powershell
+def test_swap_keeps_the_old_copy_with_an_own_empty_folder(tmp_path, monkeypatch):
+    s = Swap(tmp_path, monkeypatch)
+    (s.app / "tools" / "my [1] presets" / "later").mkdir(parents=True)
+    assert s.run() == 0
+    assert (s.old / "tools" / "my [1] presets" / "later").is_dir()
+    assert f"kept: {s.old}" in s.notes()
+
+
+@needs_powershell
+def test_swap_does_nothing_while_pixe11_still_runs(tmp_path, monkeypatch):
+    s = Swap(tmp_path, monkeypatch)
+    before = files_in(s.apps)
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL) as app:
+        try:
+            assert s.run("-WaitSeconds", "1", pid=app.pid) == 1
+            assert app.poll() is None
+        finally:
+            app.stdin.close()  # ends it
+    assert files_in(s.apps) == before
+    assert s.folders() == [APP_NAME, s.new.name]
+    assert s.notes() == ["failed: Pixe11 did not close"]  # and no "starting"
+    assert installer.take_result(current=VERSION) == installer.Result(
+        ok=False, version="0.6.0", cameras_changed=False, detail="failed: Pixe11 did not close")
+
+
+# In the next tests an open file holds an entry in place. `only-<old version>.txt` moves last, so while it is
+# held, every other entry has moved and the script waits.
+
+@needs_powershell
+@pytest.mark.parametrize("held, starts", [(r"_internal\VERSION", False), (r"tools\install.ps1", True)])
+def test_swap_names_the_old_folder_when_a_part_is_not_put_back(tmp_path, monkeypatch, held, starts):
+    s = Swap(tmp_path, monkeypatch)
+    own = {**OWN_FILES, r"_internal\mine.txt": b"mine", r"tools\mine.ps1": b"my script"}
+    for name, data in own.items():
+        (s.app / name).write_bytes(data)
+    readers = []
+
+    def hold():
+        wait_for(lambda: s.moved("tools", s.new))
+        readers.append(open(s.app / held, "rb"))
+
+    try:
+        with open(s.app / f"only-{VERSION}.txt", "rb"):
+            assert s.run("-Retries", "1", meanwhile=hold) == 1
+    finally:
+        for f in readers:
+            f.close()
+
+    part = held.split("\\")[0]
+    before = {**s.old_files, **own}
+    inside = {name for name in {**before, **s.new_files} if name.startswith(part + "\\")}
+    assert files_in(s.old) == {k: v for k, v in before.items() if k in inside}
+    assert files_in(s.app) == {**{k: v for k, v in before.items() if k not in inside},
+                               **{k: v for k, v in s.new_files.items() if k in inside}}
+    notes = s.notes()
+    assert f"not put back: {s.app / part}" in notes and f"not put back: {s.old / part}" in notes
+    assert f"kept: {s.old}" in notes
+    assert ("starting" in notes) is starts  # only when Pixe11.exe and _internal are both the old ones again
+    result = installer.take_result(current=(s.app / "_internal" / "VERSION").read_text())
+    assert not result.ok and result.kept == str(s.old) and result.detail.startswith("failed: ")
+
+
+@needs_powershell
+def test_swap_waits_for_a_busy_new_entry(tmp_path, monkeypatch):
+    s = Swap(tmp_path, monkeypatch)
+    with open(s.new / "tools" / "install.ps1", "rb") as reader:
+        def release():
+            wait_for(lambda: s.old.exists() and not s.moved("tools", s.old))
+            time.sleep(0.3)  # the first try has failed by now
+            reader.close()
+        assert s.run(meanwhile=release) == 0
+    assert files_in(s.app) == {**s.new_files, **OWN_FILES}
+    assert s.folders() == [APP_NAME]
+
+
+@needs_powershell
+def test_swap_waits_for_a_busy_entry_when_it_puts_files_back(tmp_path, monkeypatch):
+    s = Swap(tmp_path, monkeypatch)
+
+    def hold_and_release():
+        wait_for(lambda: s.moved("tools", s.new))
+        with open(s.app / "_internal" / "VERSION", "rb"):
+            wait_for(lambda: s.moved(installer.EXE_NAME, s.old))  # _internal is next, and last
+            time.sleep(0.3)
+
+    with open(s.app / f"only-{VERSION}.txt", "rb"):
+        assert s.run("-Retries", "2", meanwhile=hold_and_release) == 1
+    assert files_in(s.app) == {**s.old_files, **OWN_FILES}
+    assert files_in(s.new) == s.new_files
+    assert not s.old.exists()
+    failed, start = s.notes()
+    assert failed.startswith("failed: ") and start == "starting"
+
+
+@needs_powershell
+def test_swap_names_an_old_copy_that_it_could_not_delete(tmp_path, monkeypatch):
+    s = Swap(tmp_path, monkeypatch)
+    readers = []
+    with open(s.app / f"only-{VERSION}.txt", "rb") as last:
+        def hold():
+            wait_for(lambda: s.moved("tools", s.new))
+            readers.append(open(s.old / "tools" / "install.ps1", "rb"))
+            last.close()
+        try:
+            assert s.run(meanwhile=hold) == 0
+        finally:
+            for f in readers:
+                f.close()
+    assert files_in(s.app) == {**s.new_files, **OWN_FILES}
+    assert s.notes() == ["done", f"kept: {s.old}", "starting"]  # all of it before the new app reads the log
+    result = installer.take_result(current="0.6.0")
+    assert result.ok and result.kept == str(s.old)
+
+
+@needs_powershell
+def test_swap_leaves_an_old_folder_that_it_did_not_make(tmp_path, monkeypatch):
+    s = Swap(tmp_path, monkeypatch)
+    s.old.mkdir()
+    monkeypatch.setattr(installer, "free_old_dir", lambda *_a: s.old)
+    assert s.run() == 1
+    assert s.old.is_dir()
+    assert files_in(s.app) == {**s.old_files, **OWN_FILES}
+    failed, start = s.notes()
+    assert failed.startswith("failed: ") and start == "starting"
+    assert installer.take_result(current=VERSION).kept == ""
+
+
+@needs_powershell
+@pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell 7 is not installed")
+def test_swap_works_when_pixe11_was_started_from_powershell_7(tmp_path, monkeypatch):
+    path = subprocess.run(["pwsh", "-NoProfile", "-Command", "$env:PSModulePath"], capture_output=True,
+                          encoding="utf-8", timeout=60).stdout.strip()
+    monkeypatch.setenv("PSModulePath", path)
+    s = Swap(tmp_path, monkeypatch)
+    assert s.run() == 0
+    assert files_in(s.app) == {**s.new_files, **OWN_FILES}
+    assert s.folders() == [APP_NAME]
+    assert s.notes() == ["done", "starting"]
 
 
 def test_can_update_in_place_false_when_not_frozen(monkeypatch):

@@ -70,8 +70,10 @@ upload, so a broken or swapped file is refused.
 - **PC (the packaged app):** Update now downloads the zip and unpacks it next to the Pixe11 folder. When
   Pixe11 has closed, a small PowerShell script swaps only Pixe11's own files, then starts it again. The
   user's own files in the folder do not move. The old program files go to `Pixe11.old-<version>`. That folder
-  is deleted only when every file in it is on the old release's list (`_internal\release-files.txt`, written by
-  `make_release.ps1`); else it stays and Pixe11 says where it is. If the swap fails, the old files come back.
+  is deleted only when everything in it is on the old release's list (`_internal\release-files.txt`, written by
+  `make_release.ps1`); else it stays and Pixe11 says where it is. If the swap fails, the old files come back. If
+  one can't come back, it stays in that folder, and Pixe11 names the folder and says what to do. If Pixe11 does
+  not close in 60 seconds, nothing changes.
   Settings and presets stay (they live in the registry and `%LOCALAPPDATA%\Pixe11`). From source, or when the
   folder's parent isn't writable, the button is Download and the manual steps apply: close Pixe11, unzip over
   the old folder. **When the camera DLLs changed, write "run Install cameras.cmd" in the release notes**: the
