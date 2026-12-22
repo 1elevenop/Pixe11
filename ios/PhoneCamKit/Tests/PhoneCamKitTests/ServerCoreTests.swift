@@ -101,6 +101,17 @@ final class ServerCoreTests: XCTestCase {
         XCTAssertFalse(core.hasClient)
     }
 
+    func testAudioReachesOnlyAPairedClient() {
+        let waiting = open()
+        core.sendAudio(ptsUs: 1, Data([1, 2]))
+        XCTAssertTrue(waiting.sent.isEmpty)
+        let link = auth()
+        core.sendAudio(ptsUs: 258, Data([1, 2]))
+        XCTAssertEqual(link.types.last, .audio)
+        XCTAssertEqual(link.sent.last?.1, Data([0, 0, 0, 0, 0, 0, 1, 2, 1, 2]))
+        XCTAssertTrue(waiting.sent.isEmpty)
+    }
+
     func testWrongCode() {
         let good = auth(), bad = auth("0000")
         XCTAssertEqual(bad.types, [.authFail])

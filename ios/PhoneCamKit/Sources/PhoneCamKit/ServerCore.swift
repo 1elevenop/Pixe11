@@ -119,6 +119,11 @@ public final class ServerCore {
         pump(client)
     }
 
+    public func sendAudio(ptsUs: Int64, _ pcm: Data) {
+        guard client != nil else { return }
+        offer(Wire.frame(.audio, Wire.audio(ptsUs: ptsUs, pcm)))
+    }
+
     public func sendStatus(_ json: [String: Any]) {
         offer(Wire.json(.status, json))
     }
