@@ -1,3 +1,5 @@
+import socket
+import threading
 import time
 
 import av
@@ -220,6 +222,7 @@ def test_a_gif_set_to_play_once_stops_on_its_last_frame(tmp_path):
     ("http://host/a.png", False), (r"\\server\share\a.png", False), ("//server/share/a.png", False),
     (r"\\?\UNC\server\share\a.png", False), (r"\\.\pipe\x", False), (r"concat:C:\a.png", False),
     ("file:C:/a.png", False), ("C:a.png", False), ("a.png", False), ("", False),
+    ("C:\\a\nb.png", False), ("C:\\a\tb.png", False), ("C:\\a.png\n", False), ("C:\\\x00.png", False),
 ])
 def test_only_paths_on_a_drive_are_local(path, ok):
     assert ov.is_local_path(path) is ok
@@ -248,3 +251,25 @@ def test_overlay_files_are_read_with_the_file_protocol_only(tmp_path, monkeypatc
     media.close()
     assert len(calls) >= 2
     assert all(o == {"protocol_whitelist": "file"} for o in calls), calls
+
+
+def test_a_local_playlist_does_not_reach_a_server(tmp_path):
+    connected = []
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def serve():
+            try:
+                while True:
+                    conn, address = server.accept()
+                    connected.append(address)
+                    conn.close()  # at once: a reader that did connect fails fast and does not hang
+            except OSError:
+                pass  # the test closed the listener
+
+        threading.Thread(target=serve, daemon=True).start()
+        playlist = tmp_path / "clip.m3u8"
+        playlist.write_text("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n"
+                            f"http://127.0.0.1:{server.getsockname()[1]}/x.ts\n#EXT-X-ENDLIST\n", encoding="utf-8")
+        with pytest.raises(ov.OverlayError):
+            ov.Media(str(playlist))
+        time.sleep(0.2)
+        assert not connected

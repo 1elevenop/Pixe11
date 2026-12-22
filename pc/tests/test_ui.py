@@ -1591,6 +1591,51 @@ def test_import_asks_before_it_uses_preset_overlays(qapp, settings, monkeypatch,
     win.close()
 
 
+@pytest.mark.parametrize("count, more", [(8, 0), (11, 3)])
+def test_import_question_lists_at_most_eight_paths(qapp, settings, monkeypatch, tmp_path, count, more):
+    from phonecam.overlay import Layer
+    from phonecam.presets import Preset, to_json
+
+    paths = [rf"C:\Logos\{i}.png" for i in range(count)]
+    f = tmp_path / "shared.json"
+    f.write_text(to_json(Preset("Shared", {}, overlays=tuple(Layer(p) for p in paths))), encoding="utf-8")
+    win = make_window(settings)[0]
+    asked = []
+    monkeypatch.setattr(win, "_ask_open_path", lambda: str(f))
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: asked.append(a) or False)
+    win.controls.preset_import.emit()
+    listed = "\n".join(paths[:8]) + (f"\nand {more} more" if more else "")
+    assert f":\n\n{listed}\n\nUse them?" in asked[0][1]
+    win.close()
+
+
+def test_the_status_message_is_shown_as_written(qapp, settings):
+    win = make_window(settings)[0]
+    win._on_message('<img src="x">')
+    assert win.message_label.textFormat() == Qt.TextFormat.PlainText
+    assert win.message_label.text() == '<img src="x">'
+    win.close()
+
+
+def test_labels_with_outside_text_are_plain(qapp, settings):
+    win = make_window(settings)[0]
+    labels = [win.state_label, win.image_label, win.decode_label, win.vcam_label, win.audio_label,
+              win.usb_hint, win.mic_hint, win.controls.lut_name_label, win.controls.voice_hint,
+              win.controls.depth_section.status, win.capture_bar.saved_label, win.settings_panel.update_status,
+              *win.settings_panel.capture_rows.values()]
+    assert [lbl.textFormat() for lbl in labels] == [Qt.TextFormat.PlainText] * len(labels)
+    win.close()
+
+
+def test_release_notes_keep_the_page_address_inside_its_link(qapp):
+    from phonecam.update_bar import ReleaseNotesDialog
+    from phonecam.updates import Release
+
+    page = "https://127.0.0.1/a) <b>x</b> [y](z"
+    dialog = ReleaseNotesDialog(Release("9.0.0", "", page, page))
+    assert dialog.notes.toPlainText().strip() == "No notes. See the release page."
+
+
 def test_missing_remembered_preset(qapp, settings):
     settings.setValue("effects/preset", "Gone")
     win = make_window(settings)[0]
@@ -1942,8 +1987,6 @@ def _put_model():
 
 
 def test_effects_depth_asks_before_downloading_and_goes_back_off(qapp, settings, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
-
     made = _fake_depth(monkeypatch)
     win, _ = make_window(settings)
     c = win.controls

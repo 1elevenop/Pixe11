@@ -96,6 +96,7 @@ class CaptureBar(QWidget):
         info.setSpacing(8)
         info.addStretch(1)
         self.saved_label = set_props(QLabel(), role="hint")
+        self.saved_label.setTextFormat(Qt.TextFormat.PlainText)
         info.addWidget(self.saved_label)
         self.open_button = QPushButton("Open folder")
         self.open_button.setToolTip("Open the folder of the last photo or video")

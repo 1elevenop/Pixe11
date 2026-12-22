@@ -1,6 +1,8 @@
 """The "update available" strip above the signal path, and the What's new dialog behind it."""
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -122,7 +124,8 @@ class ReleaseNotesDialog(QDialog):
         lay.addWidget(set_props(QLabel(f"What's new in {release.version}"), role="title"))
         self.notes = QTextBrowser()
         self.notes.setOpenExternalLinks(True)
-        self.notes.setMarkdown(release.notes or f"No notes. See [the release page]({release.page_url}).")
+        page = quote(release.page_url, safe=":/?&=#%")  # encoded, so that it stays inside the link
+        self.notes.setMarkdown(release.notes or f"No notes. See [the release page]({page}).")
         lay.addWidget(self.notes, 1)
         how = set_props(QLabel(ONE_CLICK if one_click else HOW_TO_UPDATE), role="secondary")
         how.setWordWrap(True)

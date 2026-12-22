@@ -34,17 +34,20 @@ import numpy as np
 log = logging.getLogger("phonecam.overlay")
 
 ANCHORS = ("Top left", "Top", "Top right", "Left", "Centre", "Right", "Bottom left", "Bottom", "Bottom right")
-FILE_FILTER = "Pictures and videos (*.png *.jpg *.jpeg *.webp *.gif *.mp4 *.webm *.mov *.mkv)"
+MEDIA_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov", ".mkv")  # in lower case
+FILE_FILTER = f"Pictures and videos ({' '.join('*' + e for e in MEDIA_EXTENSIONS)})"
 MAX_SIDE = 1920  # a layer is decoded no bigger than this (it is scaled again to its place in the frame)
 KEYS = ("Off", "Green screen", "Blue screen")  # chroma key choices
-_DRIVE_PATH = re.compile(r"[A-Za-z]:[\\/]")
-_OPEN_OPTIONS = {"protocol_whitelist": "file"}  # FFmpeg reads files only, also for what a file refers to
+_DRIVE_PATH = re.compile(r"[A-Za-z]:[\\/][^\x00-\x1f]*")  # Windows allows no control characters
+# FFmpeg uses its file protocol only, also for what a file refers to, so no web addresses. That protocol
+# can still open a network path.
+_OPEN_OPTIONS = {"protocol_whitelist": "file"}
 
 
 def is_local_path(path: str) -> bool:
     """A full path on a drive of this PC (C:\\...). Text only: merely asking Windows about a network path
     would contact that server."""
-    return _DRIVE_PATH.match(path) is not None
+    return _DRIVE_PATH.fullmatch(path) is not None
 
 
 @dataclass(frozen=True)
@@ -405,6 +408,11 @@ class _Player:
 
     def close(self) -> None:
         self._stop.set()
+
+
+def is_media_file(path: str) -> bool:
+    """A picture, GIF or video by its extension (the types the Add dialog offers)."""
+    return os.path.splitext(path)[1].lower() in MEDIA_EXTENSIONS
 
 
 def media_key(layer: Layer) -> tuple:

@@ -263,6 +263,7 @@ class ControlPanel(QWidget):
         self.voice_strength.configure(0, 100, VOICE_STRENGTH, int, lambda v: f"{v} %")
         self.voice_hint = set_props(QLabel(), role="error")  # why it stopped
         self.voice_hint.setWordWrap(True)
+        self.voice_hint.setTextFormat(Qt.TextFormat.PlainText)
         self.voice_hint.hide()
         self.voice_combo.currentIndexChanged.connect(self._on_voice_changed)
         self.voice_strength.changed.connect(self._on_voice_changed)
@@ -411,6 +412,7 @@ class ControlPanel(QWidget):
         form.addRow(set_props(QLabel("LUT (applied before the look)"), role="section"))
         self.lut_name_label = QLabel()
         self.lut_name_label.setWordWrap(True)
+        self.lut_name_label.setTextFormat(Qt.TextFormat.PlainText)
         form.addRow(self.lut_name_label)
         self.lut_load_button = QPushButton("Load .cube...")
         self.lut_load_button.clicked.connect(self.lut_load_requested)
@@ -1255,6 +1257,7 @@ class DepthSection:
         form.addRow(self.hint)
         self.status = set_props(QLabel(""), role="hint")  # the model: downloading, starting, GPU / CPU
         self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         form.addRow(self.status)
         self.mode = Segmented()
         for label, mode in depth.MODES:

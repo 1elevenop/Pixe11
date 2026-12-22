@@ -373,3 +373,12 @@ def test_import_without_consent_keeps_colours_only(tmp_path, answer):
     stored = PresetStore(tmp_path / "store").get(imported.name)
     assert stored.values == {"contrast": 10.0}
     assert stored.overlays == () and imported.overlays == ()
+
+
+def test_import_keeps_only_picture_gif_and_video_overlays(tmp_path):
+    store = PresetStore(tmp_path / "store")
+    good = [rf"C:\Logos\a{ext}" for ext in (".PNG", ".jpg", ".jpeg", ".webp", ".gif", ".Mp4", ".webm", ".mov", ".mkv")]
+    bad = [r"C:\Logos\list.m3u8", r"C:\Logos\list.txt", r"C:\Logos\png", r"C:\Logos\a.png.m3u8"]
+    imported = store.import_file(_preset_file(tmp_path, *bad, *good), lambda layers: True)
+    assert [layer.path for layer in imported.overlays] == good
+

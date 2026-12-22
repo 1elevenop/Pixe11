@@ -660,8 +660,10 @@ class MainWindow(QMainWindow):
         self.state_dot = set_props(QLabel(), role="dot", tone="idle")
         self.state_label = set_props(QLabel(STATE_TEXT["stopped"]), role="state")
         self.state_label.setWordWrap(True)
+        self.state_label.setTextFormat(Qt.TextFormat.PlainText)  # it names the source
         self.message_label = set_props(QLabel(), role="error")
         self.message_label.setWordWrap(True)
+        self.message_label.setTextFormat(Qt.TextFormat.PlainText)  # errors and server replies
         self.phone_battery_label = mono(QLabel())  # the connected phone's battery, under the state
         self.phone_battery_label.hide()
         self.phone_battery_label.setWordWrap(True)
@@ -694,6 +696,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.phone_list, 1)
         self.usb_hint = set_props(QLabel(), role="secondary")
         self.usb_hint.setWordWrap(True)
+        self.usb_hint.setTextFormat(Qt.TextFormat.PlainText)
         self.usb_hint.hide()
         lay.addWidget(self.usb_hint)
         self.internet_hint = set_props(QLabel(
@@ -745,6 +748,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(hint)
         self.image_label = mono(QLabel())
         self.image_label.setWordWrap(True)
+        self.image_label.setTextFormat(Qt.TextFormat.PlainText)
         lay.addWidget(self.image_label)
         choose = QPushButton("Choose file...")
         choose.clicked.connect(self._choose_image)
@@ -762,6 +766,7 @@ class MainWindow(QMainWindow):
         self.mic_hint = set_props(QLabel(mic_hint(cable, audio.mic_name() if cable else None)),
                                   role="secondary" if cable else "error")
         self.mic_hint.setWordWrap(True)
+        self.mic_hint.setTextFormat(Qt.TextFormat.PlainText)
         self.mic_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         box.add(self.mic_hint)
         self.vcam_button = QPushButton()
@@ -822,6 +827,8 @@ class MainWindow(QMainWindow):
         self.fps_label, self.mbps_label, self.decode_label = QLabel(), QLabel(), QLabel()
         self.battery_label, self.temp_label = QLabel(), QLabel()
         self.vcam_label, self.audio_label = QLabel(), QLabel()
+        for w in (self.decode_label, self.vcam_label, self.audio_label):  # source and device names, errors
+            w.setTextFormat(Qt.TextFormat.PlainText)
         for w in (self.fps_label, self.mbps_label, self.decode_label, self.battery_label,
                   self.temp_label, self.vcam_label, self.audio_label):
             bar.addWidget(w)
@@ -2110,7 +2117,9 @@ class MainWindow(QMainWindow):
             return
 
         def keep_overlays(layers: tuple) -> bool:
-            paths = "\n".join(layer.path for layer in layers)
+            paths = "\n".join(layer.path for layer in layers[:8])  # a long list would push the buttons off screen
+            if len(layers) > 8:
+                paths += f"\nand {len(layers) - 8} more"
             return self._ask_yes("Import preset", "This preset puts these files from your PC on the camera:\n\n"
                                  f"{paths}\n\nUse them? No imports the colours and effects only.")
 
