@@ -1,6 +1,7 @@
 import pytest
 
-from tools.probe_phone import describe_cameras, parse_stream_spec, resolve_camera, timing_stats
+from phonecam.protocol import AudioPacket
+from tools.probe_phone import _Probe, control_message, describe_cameras, parse_stream_spec, resolve_camera, timing_stats
 
 
 def test_parse_stream_spec_full():
@@ -74,3 +75,18 @@ def test_describe_cameras_shows_per_codec_sizes_and_falls_back_to_sizes():
                         "hevc: 1920x1080@60, 3840x2160@30")
     assert lines[1] == "camera id=1 facing=front  any: 1280x720@30"
     assert describe_cameras(None) == []
+
+
+def test_control_message_needs_a_json_object_with_a_command():
+    assert control_message('{"cmd":"zoom","ratio":2}') == {"cmd": "zoom", "ratio": 2}
+    for bad in ("zoom", "[1]", '{"ratio":2}'):
+        with pytest.raises(ValueError):
+            control_message(bad)
+
+
+@pytest.mark.parametrize("video", [True, False])
+def test_sound_without_a_picture_is_counted_only_when_no_video_is_expected(video):
+    probe = _Probe(video=video)
+    probe.on_audio(AudioPacket(pts_us=1, pcm=b"\x01\x00" * 480))
+    probe.finish_decoding()
+    assert probe.audio_packets == (0 if video else 1)

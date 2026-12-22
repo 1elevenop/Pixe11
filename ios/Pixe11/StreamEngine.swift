@@ -3,8 +3,8 @@ import Foundation
 import PhoneCamKit
 import os
 
-/// Joins the server, the camera and the encoder. All its state lives on one serial queue; the
-/// encoder runs only while a PC is paired.
+/// Joins the server, the camera, the microphone and the encoder. All its state lives on one serial queue;
+/// the encoder runs only while a PC is paired.
 final class StreamEngine {
     struct State: Equatable {
         var live = false
@@ -14,10 +14,12 @@ final class StreamEngine {
 
     /// On the main queue.
     var onState: (State) -> Void = { _ in }
-    /// A server problem appeared or is gone. On the main queue.
+    /// A problem of the server or the camera appeared or is gone. On the main queue.
     var onProblem: (Problem, Bool) -> Void = { _, _ in }
 
-    private static let codecs = ["h264"]
+    /// The PC switched the microphone on, but the phone does not send it. On the main queue.
+    var onMicWanted: () -> Void = {}
+
     private static let codeKey = "pairing_code", failuresKey = "pairing_failures"
 
     private let queue = DispatchQueue(label: "pixe11.server", qos: .userInteractive)
@@ -29,6 +31,24 @@ final class StreamEngine {
         didSet { if state != oldValue { DispatchQueue.main.async { [state, onState] in onState(state) } } }
     }
     private var config = StreamConfig()
+    private var fallback = ConfigFallback()
+    private var sending = Sending()
+    private var chunker = PcmChunker()
+    /// Between `start` and `stop`.
+    private var running = false
+    private var cameraNumber = 0
+    /// The camera runs with the present config; older frames are dropped.
+    private var cameraReady = false
+    private var interrupted = false
+    /// No frame left the encoder yet: since when it has been trying. Nil once it worked, or when nothing is left to try.
+    private var tryingSince: DispatchTime?
+    private lazy var controls = ControlHandler(
+        caps: camera.lenses.first ?? CameraCaps(id: "0", facing: "back", label: "Back", sizes: [:]),
+        lookup: { [camera] id in camera.lenses.first { $0.id == id } },
+        config: { [unowned self] in config },
+        onSettings: { [camera] in camera.apply($0) },
+        restart: { [unowned self] in change(to: $0, lens: $1) })
+    private var lens = ""
     private var encoder: VideoEncoder?
     private var encoderNumber = 0
     private var timer: DispatchSourceTimer?
@@ -48,20 +68,27 @@ final class StreamEngine {
         }
         listener = StreamListener(core: core, queue: queue)
         core.delegate = self
-        listener.onProblem = { [weak self] problem, on in
-            DispatchQueue.main.async { self?.onProblem(problem, on) }
-        }
+        listener.onProblem = { [weak self] in self?.report($0, $1) }
         camera.onFrame = { [weak self] buffer, time in
             self?.queue.async { self?.encode(buffer, time) }
         }
+        camera.onSound = { [weak self] ptsUs, pcm in
+            self?.queue.async { self?.send(ptsUs, pcm) }
+        }
+        lens = camera.lenses.first?.id ?? "0"
     }
 
     var initialState: State { queue.sync { state } }
 
-    func start() {
+    func start(_ sending: Sending) {
         queue.async { [self] in
+            self.sending = sending
             guard timer == nil else { return }
+            running = true
+            interrupted = false
+            fallback.newEpisode()
             sendConfig()
+            runCamera()
             listener.start()
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + 1, repeating: 1)
@@ -76,14 +103,38 @@ final class StreamEngine {
         queue.sync {
             timer?.cancel()
             timer = nil
+            running = false
+            cameraNumber += 1   // a late answer of the camera no longer counts
+            cameraReady = false
+            camera.run(nil)
             listener.stop()
             stopEncoder()
             state.live = false
         }
     }
 
-    func requestKeyframe() {
-        queue.async { self.encoder?.requestKeyframe() }
+    /// What to send from now on. Off really stops the work.
+    func setSending(_ sending: Sending) {
+        queue.async { [self] in
+            guard sending != self.sending else { return }
+            let videoChanged = sending.video != self.sending.video
+            self.sending = sending
+            guard running else { return }
+            runCamera()
+            if videoChanged {
+                if sending.video, core.hasClient { startEncoder() } else { stopEncoder() }
+            }
+            sendStatus(measured: false)
+        }
+    }
+
+    /// iOS paused the camera, or it is back.
+    func setInterrupted(_ on: Bool) {
+        queue.async { [self] in
+            interrupted = on
+            if tryingSince != nil { tryingSince = .now() }
+            if !on { encoder?.requestKeyframe() }   // the picture jumps: start clean
+        }
     }
 
     func setBattery(percent: Int, charging: Bool) {
@@ -100,11 +151,16 @@ final class StreamEngine {
 
     // MARK: on the queue
 
+    private func report(_ problem: Problem, _ on: Bool) {
+        DispatchQueue.main.async { self.onProblem(problem, on) }
+    }
+
     private func sendConfig() {
-        core.setConfig(config.json(camera: camera.info?.id ?? "0"))
+        core.setConfig(config.json(camera: lens))
     }
 
     private func encode(_ buffer: CVPixelBuffer, _ time: CMTime) {
+        guard cameraReady, CVPixelBufferGetWidth(buffer) == config.width, CVPixelBufferGetHeight(buffer) == config.height else { return }
         if let encoder, !encoder.encode(buffer, time) { stopEncoder() }   // the 1 s timer makes a new one
     }
 
@@ -114,32 +170,112 @@ final class StreamEngine {
         let number = encoderNumber
         (sentFrames, sentBytes, countedSince) = (0, 0, .now())
         lastRates = (0, 0)
+        tryingSince = .now()
         do {
             encoder = try VideoEncoder(config) { [weak self] keyframe, ptsUs, data in
                 self?.queue.async { self?.send(keyframe, ptsUs, data, from: number) }
             }
         } catch {
             log.error("no encoder: \(String(describing: error), privacy: .public)")
+            fallBack()
         }
     }
 
     private func stopEncoder() {
         encoder?.stop()
         encoder = nil
+        tryingSince = nil
+    }
+
+    private func runCamera() {
+        cameraNumber += 1
+        let number = cameraNumber
+        cameraReady = false
+        camera.run(.init(lens: lens, config: config, sending: sending)) { [weak self] error in
+            self?.queue.async {
+                guard let self, number == self.cameraNumber else { return }
+                if let error {
+                    self.log.error("camera: \(String(describing: error), privacy: .public)")
+                    self.fallBack()
+                } else {
+                    self.cameraReady = true
+                    self.encoder?.requestKeyframe()
+                    if self.tryingSince != nil { self.tryingSince = .now() }
+                    self.report(.cameraFailed, false)
+                }
+            }
+        }
+    }
+
+    /// The PC asked for another config or lens. False when that is not possible: nothing changed.
+    private func change(to wanted: StreamConfig, lens id: String) -> Bool {
+        defer { sendConfig() }   // also after a refusal: the PC then shows what really runs
+        let sizes = sizes(of: id)
+        var next: StreamConfig? = wanted
+        if id != lens {
+            next = wanted.fitTo(sizes)   // another lens may have other sizes
+        } else if let problem = wanted.problem(sizes: sizes) {
+            log.info("can't stream \(problem, privacy: .public)")
+            next = nil
+        }
+        guard let next else { return false }
+        guard next != config || id != lens else { return true }
+        fallback.newEpisode()
+        (config, lens) = (next, id)
+        restart()
+        return true
+    }
+
+    private func restart() {
+        guard running else { return }
+        runCamera()
+        if core.hasClient, sending.video { startEncoder() }
+    }
+
+    /// The present config gives no video: try the next one.
+    private func fallBack() {
+        guard running else { return }
+        if let next = fallback.failed(config, sizes: sizes(of: lens)) {
+            log.notice("no video at \(self.config.width)x\(self.config.height) at \(self.config.fps) fps, trying \(next.width)x\(next.height) at \(next.fps) fps")
+            config = next
+            sendConfig()
+            restart()
+        } else {
+            stopEncoder()
+            cameraNumber += 1
+            cameraReady = false
+            report(.cameraFailed, true)
+        }
+    }
+
+    private func sizes(of id: String) -> [String: [SizeCap]] {
+        camera.lenses.first { $0.id == id }?.sizes ?? [:]
     }
 
     private func send(_ keyframe: Bool, _ ptsUs: Int64, _ data: Data, from number: Int) {
         guard encoder != nil, number == encoderNumber else { return }   // a frame of the previous encoder
         core.sendVideo(keyframe: keyframe, ptsUs: ptsUs, data)
+        if tryingSince != nil {
+            tryingSince = nil
+            fallback.succeeded(config)
+        }
         sentFrames += 1
         sentBytes += data.count
+    }
+
+    private func send(_ ptsUs: Int64, _ pcm: Data) {
+        guard core.hasClient, sending.audio else { return }
+        for chunk in chunker.add(pcm, ptsUs: ptsUs) { core.sendAudio(ptsUs: chunk.ptsUs, chunk.pcm) }
     }
 
     private var lastRates = (fps: 0.0, kbps: 0)
 
     private func sendStatus(measured: Bool) {
         if measured {
-            if encoder == nil, core.hasClient { startEncoder() }   // it failed before: try again
+            if encoder == nil, cameraReady, sending.video, core.hasClient { startEncoder() }   // iOS took it away: make a new one
+            if let since = tryingSince, cameraReady, !interrupted, DispatchTime.now().uptimeNanoseconds - since.uptimeNanoseconds > 3_000_000_000 {
+                fallBack()
+            }
             let now = DispatchTime.now()
             let seconds = Double(now.uptimeNanoseconds - countedSince.uptimeNanoseconds) / 1e9
             if seconds > 0.5 {
@@ -149,18 +285,33 @@ final class StreamEngine {
         }
         let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         core.sendStatus(Status(battery: battery.percent, charging: battery.charging, fps: lastRates.fps,
-                               bitrateKbps: lastRates.kbps, hot: hot, rotation: rotation, audio: false, video: true).json())
+                               bitrateKbps: lastRates.kbps, hot: hot, rotation: rotation, audio: sending.audio, video: sending.video).json())
     }
 }
 
 extension StreamEngine: ServerDelegate {
     func hello() -> [String: Any] {
-        helloJSON(cameras: camera.info.map { [$0] } ?? [], codecs: Self.codecs)
+        helloJSON(cameras: camera.lenses, codecs: VideoEncoder.codecs)
     }
 
     func clientReady() {
         state.live = true
-        startEncoder()
+        chunker = PcmChunker()   // not muted
+        fallback.newEpisode()
+        // As on Android, a new PC starts with the first lens and default settings; the size stays.
+        if let first = camera.lenses.first {
+            controls.reset(to: first)
+            if lens != first.id {
+                _ = change(to: config, lens: first.id)
+            } else if !cameraReady {
+                runCamera()   // it failed for the last PC
+            }
+        }
+        if let encoder {
+            encoder.requestKeyframe()
+        } else if sending.video {
+            startEncoder()
+        }
         sendStatus(measured: false)   // at once, so the picture is upright from the first frame
     }
 
@@ -177,21 +328,12 @@ extension StreamEngine: ServerDelegate {
         switch message["cmd"] as? String {
         case "keyframe":
             encoder?.requestKeyframe()
-        case "stream":
-            let wanted = config.merged(message)
-            if let problem = wanted.problem(sizes: ["h264": [CameraController.size]]) {
-                log.info("can't stream \(problem, privacy: .public)")
-                sendConfig()
-            } else {
-                let changed = wanted != config
-                config = wanted
-                sendConfig()
-                if changed { startEncoder() }
-            }
-        case "switch_camera":
-            sendConfig()   // there is only one camera: tell the PC which
+        case "mic":
+            guard let on = message["on"] as? Bool else { return }
+            chunker.muted = !on
+            if on, !sending.audio { DispatchQueue.main.async { self.onMicWanted() } }
         default:
-            break   // step 2 of the iPhone app
+            controls.handle(message)
         }
     }
 

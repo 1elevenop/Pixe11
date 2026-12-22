@@ -14,6 +14,9 @@ final class StreamModel: ObservableObject {
     @Published private(set) var address: String?
     @Published private(set) var failures: Int
     @Published private(set) var problems: Set<Problem> = []
+    @Published private(set) var sending: Sending
+    /// The screen is black to save power; the stream goes on.
+    @Published private(set) var dimmed = false
 
     let camera = CameraController()
     private let engine: StreamEngine
@@ -23,7 +26,13 @@ final class StreamModel: ObservableObject {
     /// Goes up at each start and stop, so a start that waited for the user knows it is out of date.
     private var attempt = 0
 
+    private var brightness: CGFloat?
+    private static let videoKey = "send_video", audioKey = "send_audio"
+
     init() {
+        let stored = UserDefaults.standard
+        stored.register(defaults: [Self.videoKey: true])
+        sending = Sending(video: stored.bool(forKey: Self.videoKey), audio: stored.bool(forKey: Self.audioKey))
         engine = StreamEngine(camera: camera)
         code = engine.initialState.code
         failures = engine.initialState.failures
@@ -32,12 +41,20 @@ final class StreamModel: ObservableObject {
             self?.code = state.code
             self?.failures = state.failures
         }
-        engine.onProblem = { [weak self] problem, on in self?.set(problem, on) }
+        engine.onProblem = { [weak self] problem, on in
+            guard let self, !on || (running && !inBackground) else { return }   // it came after Stop
+            set(problem, on)
+        }
+        engine.onMicWanted = { [weak self] in
+            guard let self, running else { return }
+            Task { await self.send(audio: true) }
+        }
         camera.onRotation = { [engine] in engine.setRotation($0) }
-        camera.onInterrupted = { [weak self] on in
-            guard let self else { return }
-            set(.cameraInterrupted, on && running && !inBackground)
-            if !on { engine.requestKeyframe() }   // the picture jumps: start clean
+        camera.onInterrupted = { [weak self] paused in
+            guard let self, running, !inBackground else { return }
+            for problem in [Problem.cameraInterrupted, .micInterrupted] { set(problem, paused.contains(problem)) }
+            if !paused.isEmpty { undim() }
+            engine.setInterrupted(!paused.isEmpty)
         }
         path.pathUpdateHandler = { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshAddress() }   // the monitor runs on the main queue
@@ -56,7 +73,7 @@ final class StreamModel: ObservableObject {
 
     var screen: ScreenState {
         ScreenState(running: running, live: live, code: code, address: address, failures: failures,
-                    notice: notice(for: problems))
+                    notice: notice(for: problems), sending: sending, dimmed: dimmed)
     }
 
     func start() async {
@@ -70,7 +87,37 @@ final class StreamModel: ObservableObject {
         close()
     }
 
+    /// The Camera and Microphone switches. The last one on stays on.
+    func send(video: Bool? = nil, audio: Bool? = nil) async {
+        let wanted = sending.with(video: video, audio: audio)
+        guard wanted != sending, await allowed(wanted) else { return }
+        // The other switch may have moved while iOS asked the user.
+        sending = sending.with(video: video, audio: audio)
+        UserDefaults.standard.set(sending.video, forKey: Self.videoKey)
+        UserDefaults.standard.set(sending.audio, forKey: Self.audioKey)
+        if !sending.audio { problems.subtract([.micDenied, .micInterrupted]) }
+        engine.setSending(sending)
+    }
+
+    func dim() {
+        guard running, !dimmed else { return }
+        dimmed = true
+        brightness = display?.brightness
+        display?.brightness = 0.01
+    }
+
+    func undim() {
+        guard dimmed else { return }
+        dimmed = false
+        if let brightness { display?.brightness = brightness }
+    }
+
+    private var display: UIScreen? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen
+    }
+
     func scenePhase(_ phase: ScenePhase) {
+        if phase != .active { undim() }
         switch phase {
         case .background:
             log.notice("in the background")
@@ -90,23 +137,33 @@ final class StreamModel: ObservableObject {
         guard running, !inBackground else { return }
         attempt += 1
         let mine = attempt
-        let allowed = await AVCaptureDevice.requestAccess(for: .video)
+        let allowed = await allowed(sending)
         guard mine == attempt else { return }
-        set(.cameraDenied, !allowed)
         guard allowed else {
             running = false
             return
         }
         UIApplication.shared.isIdleTimerDisabled = true
-        engine.start()
-        do {
-            try await camera.start()
-        } catch {
-            log.error("camera: \(String(describing: error), privacy: .public)")
-            if mine == attempt { set(.cameraFailed, true) }   // pairing still works, without a picture
+        engine.start(sending)
+    }
+
+    /// Asks the user the first time. A refusal shows in the notice.
+    private func allowed(_ sending: Sending) async -> Bool {
+        #if targetEnvironment(simulator)
+        return true   // the test picture and tone need no permission
+        #else
+        if sending.video {
+            let camera = await AVCaptureDevice.requestAccess(for: .video)
+            set(.cameraDenied, !camera)
+            if !camera { return false }
         }
-        // Stop may have come before the start was even queued: the camera must not stay on.
-        if !running || inBackground { camera.stop() }
+        if sending.audio {
+            let mic = await AVCaptureDevice.requestAccess(for: .audio)
+            set(.micDenied, !mic)
+            if !mic { return false }
+        }
+        return true
+        #endif
     }
 
     /// iOS may pause the app at once, and then the port stays open with nobody behind it: the PC
@@ -123,9 +180,9 @@ final class StreamModel: ObservableObject {
     private func close() {
         attempt += 1
         UIApplication.shared.isIdleTimerDisabled = false
-        camera.stop()
+        undim()
         engine.stop()
-        problems.subtract([.cameraFailed, .cameraInterrupted, .portInUse, .localNetworkDenied])
+        problems.subtract([.cameraFailed, .cameraInterrupted, .micInterrupted, .portInUse, .localNetworkDenied])
     }
 
     private func set(_ problem: Problem, _ on: Bool) {

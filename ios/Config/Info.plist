@@ -32,6 +32,8 @@
 	<string>Pixe11 sends the camera picture to your PC.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pixe11 sends video to your PC over your Wi-Fi.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Pixe11 sends the microphone's sound to your PC.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>GeistSans-Regular.ttf</string>
