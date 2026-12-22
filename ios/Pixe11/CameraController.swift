@@ -32,10 +32,16 @@ final class CameraController: NSObject {
     private var previewRotation: AVCaptureDevice.RotationCoordinator?
     private var previewObservation: NSKeyValueObservation?
 
-    /// Nil without a camera (the simulator).
+    #if targetEnvironment(simulator)
+    private let testPicture = SimulatorCamera()
+
+    var info: CameraInfo? { CameraInfo(id: "simulator", facing: "back", label: "Test picture", sizes: [Self.size]) }
+    #else
+    /// Nil without a camera.
     var info: CameraInfo? {
         device.map { CameraInfo(id: $0.uniqueID, facing: "back", label: "Back", sizes: [Self.size]) }
     }
+    #endif
 
     override init() {
         super.init()
@@ -47,6 +53,10 @@ final class CameraController: NSObject {
 
     /// Needs the camera permission first.
     func start() async throws {
+        #if targetEnvironment(simulator)
+        testPicture.start(on: frameQueue) { [weak self] in self?.onFrame($0, $1) }
+        await MainActor.run { onRotation(0) }
+        #else
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             sessionQueue.async { [self] in
                 do {
@@ -60,9 +70,13 @@ final class CameraController: NSObject {
             }
         }
         await MainActor.run { observeRotation() }
+        #endif
     }
 
     func stop() {
+        #if targetEnvironment(simulator)
+        testPicture.stop()
+        #endif
         sessionQueue.async { [self] in
             wanted = false
             session.stopRunning()

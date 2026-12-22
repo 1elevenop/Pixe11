@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - "ios/**"
+      - "pc/tools/probe_phone.py"
       - "protocol/**"
       - "VERSION"
       - ".github/workflows/ci-ios.yml"
@@ -12,6 +13,7 @@ on:
     branches: [master]
     paths:
       - "ios/**"
+      - "pc/tools/probe_phone.py"
       - "protocol/**"
       - "VERSION"
       - ".github/workflows/ci-ios.yml"
@@ -45,23 +47,11 @@ jobs:
           xcodebuild -version
           xcodebuild build -quiet -project ios/Pixe11.xcodeproj -scheme Pixe11 \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO
-      # The simulator has no camera, but this shows that the app starts, and how its screen looks.
-      - name: Open it and take screenshots
-        run: |
-          id=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          phones = [d for r, l in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in l if d["name"].startswith("iPhone")]
-          print(phones[-1]["udid"])')
-          xcrun simctl bootstatus "$id" -b
-          xcrun simctl install "$id" ios/build/Build/Products/Debug-iphonesimulator/Pixe11.app
-          mkdir shots
-          for look in dark light; do
-            xcrun simctl ui "$id" appearance $look
-            xcrun simctl launch --terminate-running-process "$id" io.github.1elevenop.pixe11
-            sleep 8
-            xcrun simctl io "$id" screenshot "shots/$look.png"
-          done
-          xcrun simctl spawn "$id" launchctl list | grep io.github.1elevenop.pixe11   # still running
+      - uses: astral-sh/setup-uv@v6
+      # The simulator has no camera, so the app sends a test picture. Everything after the camera is
+      # real: encoder, network, pairing, and the PC app's own client and decoder.
+      - name: Connect the PC client to the app in the simulator
+        run: ios/tools/simulator_test.sh ios/build/Build/Products/Debug-iphonesimulator/Pixe11.app shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
