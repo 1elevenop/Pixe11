@@ -213,3 +213,38 @@ def test_a_gif_set_to_play_once_stops_on_its_last_frame(tmp_path):
     stack.apply(buf, W, H)
     assert int(buf[10, 10]) < 60  # blue (Y ~ 32), the last frame
     stack.close()
+
+
+@pytest.mark.parametrize("path, ok", [
+    (r"C:\Logos\a.png", True), ("d:/logos/a.png", True),
+    ("http://host/a.png", False), (r"\\server\share\a.png", False), ("//server/share/a.png", False),
+    (r"\\?\UNC\server\share\a.png", False), (r"\\.\pipe\x", False), (r"concat:C:\a.png", False),
+    ("file:C:/a.png", False), ("C:a.png", False), ("a.png", False), ("", False),
+])
+def test_only_paths_on_a_drive_are_local(path, ok):
+    assert ov.is_local_path(path) is ok
+
+
+@pytest.mark.parametrize("path", ["http://127.0.0.1:9/a.png", r"\\127.0.0.1\x\a.png"])
+def test_media_refuses_paths_that_are_not_local(path, monkeypatch):
+    monkeypatch.setattr(ov.av, "open", lambda *a, **k: pytest.fail("the path was opened"))
+    with pytest.raises(ov.OverlayError, match="not a file on this PC"):
+        ov.Media(path)
+
+
+def test_overlay_files_are_read_with_the_file_protocol_only(tmp_path, monkeypatch):
+    gif = write_gif(tmp_path / "blink.gif", [(255, 0, 0), (0, 0, 255)])
+    calls, real = [], av.open
+
+    def spy(*args, **kwargs):
+        calls.append(kwargs.get("options"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ov.av, "open", spy)
+    media = ov.Media(gif)
+    end = time.monotonic() + 3
+    while len(calls) < 2 and time.monotonic() < end:  # the second call is the player thread's
+        time.sleep(0.01)
+    media.close()
+    assert len(calls) >= 2
+    assert all(o == {"protocol_whitelist": "file"} for o in calls), calls

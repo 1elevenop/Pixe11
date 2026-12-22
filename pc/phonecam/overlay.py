@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import math
 import time
@@ -36,6 +37,14 @@ ANCHORS = ("Top left", "Top", "Top right", "Left", "Centre", "Right", "Bottom le
 FILE_FILTER = "Pictures and videos (*.png *.jpg *.jpeg *.webp *.gif *.mp4 *.webm *.mov *.mkv)"
 MAX_SIDE = 1920  # a layer is decoded no bigger than this (it is scaled again to its place in the frame)
 KEYS = ("Off", "Green screen", "Blue screen")  # chroma key choices
+_DRIVE_PATH = re.compile(r"[A-Za-z]:[\\/]")
+_OPEN_OPTIONS = {"protocol_whitelist": "file"}  # FFmpeg reads files only, also for what a file refers to
+
+
+def is_local_path(path: str) -> bool:
+    """A full path on a drive of this PC (C:\\...). Text only: merely asking Windows about a network path
+    would contact that server."""
+    return _DRIVE_PATH.match(path) is not None
 
 
 @dataclass(frozen=True)
@@ -360,7 +369,7 @@ class _Player:
         serial = 0
         while not self._stop.is_set():
             try:
-                with av.open(self.path) as c:
+                with av.open(self.path, options=_OPEN_OPTIONS) as c:
                     stream = c.streams.video[0]
                     stream.thread_type = "AUTO"
                     start, origin = time.monotonic(), None
@@ -410,8 +419,11 @@ class Media:
     def __init__(self, path: str, speed: int = 100, loop: bool = True):
         self.path = path
         self.player: _Player | None = None
+        if not is_local_path(path):
+            raise OverlayError(f"{os.path.basename(path)} is not a file on this PC. "
+                               "Copy it to a folder on this PC and add it again.")
         try:
-            with av.open(path) as c:
+            with av.open(path, options=_OPEN_OPTIONS) as c:
                 if not c.streams.video:
                     raise OverlayError(f"{os.path.basename(path)} has no picture")
                 frames = c.decode(c.streams.video[0])

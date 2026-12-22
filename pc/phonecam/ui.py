@@ -2090,8 +2090,14 @@ class MainWindow(QMainWindow):
         path = self._ask_open_path()
         if not path:
             return
+
+        def keep_overlays(layers: tuple) -> bool:
+            paths = "\n".join(layer.path for layer in layers)
+            return self._ask_yes("Import preset", "This preset puts these files from your PC on the camera:\n\n"
+                                 f"{paths}\n\nUse them? No imports the colours and effects only.")
+
         try:
-            imported = self.presets.import_file(Path(path))
+            imported = self.presets.import_file(Path(path), keep_overlays)
         except (PresetError, OSError) as e:
             QMessageBox.warning(self, "Import preset", str(e))
             return

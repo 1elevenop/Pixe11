@@ -1,7 +1,7 @@
 """Effect presets: built-in film recipes, JSON serialization, and user preset storage (may carry overlay layers)."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 import hashlib
 import json
 import logging
@@ -243,7 +243,10 @@ class PresetStore:
             path.unlink(missing_ok=True)
         self.refresh()
 
-    def import_file(self, path: Path) -> Preset:
+    def import_file(self, path: Path,
+                    keep_overlays: Callable[[tuple[overlay.Layer, ...]], bool] = lambda layers: False) -> Preset:
+        """Store a preset file from elsewhere under a free name. Its overlay layers stay only when they are
+        files on this PC and `keep_overlays` (given just those) says yes."""
         try:
             text = Path(path).read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as exc:
@@ -256,7 +259,10 @@ class PresetStore:
             while f"{preset.name} ({n})".casefold() in existing:
                 n += 1
             name = f"{preset.name} ({n})"
-        imported = replace(preset, name=name)
+        layers = tuple(l for l in preset.overlays if overlay.is_local_path(l.path))
+        if layers and not keep_overlays(layers):
+            layers = ()
+        imported = replace(preset, name=name, overlays=layers)
         self.save(imported)
         return imported
 

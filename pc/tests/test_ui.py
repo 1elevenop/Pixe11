@@ -1488,6 +1488,27 @@ def test_export_then_import(qapp, settings, monkeypatch, tmp_path):
     win.close()
 
 
+@pytest.mark.parametrize("answer", [False, True], ids=["no", "yes"])
+def test_import_asks_before_it_uses_preset_overlays(qapp, settings, monkeypatch, tmp_path, answer):
+    from phonecam.overlay import Layer
+    from phonecam.presets import Preset, to_json
+    from test_overlay import write_png
+
+    logo = write_png(tmp_path / "logo.png", np.full((20, 40, 4), 255, np.uint8))
+    f = tmp_path / "shared.json"
+    f.write_text(to_json(Preset("Shared", {"contrast": 10.0}, overlays=(Layer(logo),))), encoding="utf-8")
+    win = make_window(settings)[0]
+    asked = []
+    monkeypatch.setattr(win, "_ask_open_path", lambda: str(f))
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: asked.append(a) or answer)
+    win.controls.preset_import.emit()
+    assert asked == [("Import preset", "This preset puts these files from your PC on the camera:\n\n"
+                      f"{logo}\n\nUse them? No imports the colours and effects only.")]
+    assert win.controls.current_preset() == "Shared"
+    assert [e.layer.path for e in win._overlays._entries] == ([logo] if answer else [])
+    win.close()
+
+
 def test_missing_remembered_preset(qapp, settings):
     settings.setValue("effects/preset", "Gone")
     win = make_window(settings)[0]
