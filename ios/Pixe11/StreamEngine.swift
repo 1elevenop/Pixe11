@@ -273,6 +273,7 @@ final class StreamEngine {
         core.sendVideo(keyframe: keyframe, ptsUs: ptsUs, data)
         if secondsWithoutPicture != nil {
             secondsWithoutPicture = nil
+            log.notice("first frame out")
             fallback.succeeded(config)
         }
         sentFrames += 1

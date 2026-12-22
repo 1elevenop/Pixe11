@@ -21,8 +21,9 @@ final class VideoEncoder: @unchecked Sendable {
         return true
     }
 
-    /// Frames given but not yet encoded. More only add delay.
-    private static let maxWaiting = 4
+    /// Frames that wait to go into the encoder; more only add delay. Frames inside it do not count: it may
+    /// collect several before the first one comes out.
+    private static let maxWaiting = 2
 
     private let config: StreamConfig
     private let onOutput: (_ keyframe: Bool, _ ptsUs: Int64, _ annexB: Data) -> Void
@@ -70,6 +71,7 @@ final class VideoEncoder: @unchecked Sendable {
         }
         VTCompressionSessionPrepareToEncodeFrames(made)
         session = made
+        log.notice("encoder ready: \(self.config.codec, privacy: .public) \(self.config.width)x\(self.config.height) at \(self.config.fps) fps")
     }
 
     private static func makeSession(_ config: StreamConfig) throws -> VTCompressionSession {
@@ -109,14 +111,14 @@ final class VideoEncoder: @unchecked Sendable {
     }
 
     private func encodeNow(_ buffer: CVPixelBuffer, _ time: CMTime) {
+        defer { waiting.withLock { $0 -= 1 } }
         guard let session else { return }   // stopped, or it failed
         let options = forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
-        let onOutput = onOutput, log = log, waiting = waiting, hevc = config.codec == "hevc"
+        let onOutput = onOutput, log = log, hevc = config.codec == "hevc"
         let status = VTCompressionSessionEncodeFrame(
             session, imageBuffer: buffer, presentationTimeStamp: time, duration: .invalid,
             frameProperties: options, infoFlagsOut: nil
         ) { status, _, sample in
-            waiting.withLock { $0 -= 1 }
             guard status == noErr, let sample else {
                 if status != noErr { log.error("frame lost: \(status)") }
                 return
