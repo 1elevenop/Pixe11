@@ -1,6 +1,6 @@
 # Pixe11 for iPhone (design)
 
-Status: **draft, waiting for the user's approval.** Route (native app) and approach A picked by the user on 2026-12-22.
+Status: **approved by the user on 2026-12-22.** Route (native app) and approach A picked by the user on 2026-12-22.
 
 ## Intent
 
