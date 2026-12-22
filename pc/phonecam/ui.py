@@ -61,7 +61,7 @@ from PySide6.QtWidgets import (
 
 from .capture import Recorder, RecordingResult, default_photos_dir, default_videos_dir, save_photo
 from .capture_bar import CaptureBar
-from .controls import ControlPanel
+from .controls import VOICE_STRENGTH, ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
 from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
@@ -447,6 +447,10 @@ class MainWindow(QMainWindow):
         self.controls.mic_check.blockSignals(True)
         self.controls.mic_check.setChecked(self._settings.value("audio/phone_mic", False, type=bool))
         self.controls.mic_check.blockSignals(False)
+        self.controls.set_voice(str(self._settings.value("audio/voice", "off")),
+                                self._settings.value("audio/voice_strength", VOICE_STRENGTH, type=int))
+        self.controls.voice_changed.connect(self._on_voice_changed)
+        self._apply_voice()
         self.controls.phone_mic_changed.connect(lambda on: self._settings.setValue("audio/phone_mic", on))
         self.controls.cable_missing.connect(self._show_cable_howto)
         # Overlays (card 07): blended after every effect; the list is remembered
@@ -1440,6 +1444,7 @@ class MainWindow(QMainWindow):
             self.temp_label.setText(f"{float(s['temp_c']):.1f} C")
         if "phone_audio" in s:
             self.controls.set_phone_audio(bool(s["phone_audio"]))
+        self.controls.set_voice_problem(s.get("voice_problem", ""))
         if "focus_diopters" in s:
             self.controls.show_phone_focus(s["focus_diopters"])
         if s.get("phone_video") is False:
@@ -1473,6 +1478,15 @@ class MainWindow(QMainWindow):
         self.controls.set_hello(hello)
         # the phone starts each session with its mic on: tell it the choice made here
         self._send_control({"cmd": "mic", "on": self.controls.mic_check.isChecked()})
+
+    def _on_voice_changed(self, voice: str, strength: int) -> None:
+        self._settings.setValue("audio/voice", voice)
+        self._settings.setValue("audio/voice_strength", strength)
+        self._apply_voice()
+
+    def _apply_voice(self) -> None:
+        c = self.controls
+        self._pipeline.set_voice(c.voice_combo.currentData() == "noise", c.voice_strength.value() / 100)
 
     def _on_config(self, cfg: dict) -> None:
         if not self._connected:

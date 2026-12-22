@@ -143,6 +143,61 @@ def test_phone_mic_is_off_by_default_remembered_and_needs_vb_cable(qapp, setting
     win2.close()
 
 
+def test_voice_is_off_by_default_and_remembered(qapp, settings):
+    win, _ = make_window(settings)
+    c, worker = win.controls, win._pipeline._voice
+    assert c.voice_combo.currentData() == "off" and c.voice_strength.value() == 80
+    assert not worker._on
+    c.voice_combo.setCurrentIndex(c.voice_combo.findData("noise"))
+    c.voice_strength.slider.setValue(60)
+    assert pump(qapp, lambda: worker._strength == 0.6, 2.0) and worker._on
+    assert settings.value("audio/voice") == "noise" and settings.value("audio/voice_strength", type=int) == 60
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.controls.voice_combo.currentData() == "noise" and win2.controls.voice_strength.value() == 60
+    assert win2._pipeline._voice._on and win2._pipeline._voice._strength == 0.6
+    assert win2._pipeline._voice._thread is None  # the model waits for the first sound
+    win2.close()
+
+    settings.setValue("audio/voice", "something newer")
+    settings.setValue("audio/voice_strength", 400)
+    win3, _ = make_window(settings)
+    assert win3.controls.voice_combo.currentData() == "off" and win3.controls.voice_strength.value() == 100
+    win3.close()
+
+
+def test_strength_is_usable_only_with_noise_removal_and_the_mic(qapp, settings):
+    win, _ = make_window(settings)
+    c = win.controls
+    c.cable_check = lambda: True
+    assert not c.voice_combo.isEnabled() and not c.voice_strength.isEnabled()
+    c.mic_check.setChecked(True)
+    assert c.voice_combo.isEnabled() and not c.voice_strength.isEnabled()
+    c.voice_combo.setCurrentIndex(c.voice_combo.findData("noise"))
+    assert c.voice_strength.isEnabled()
+    c.mic_check.setChecked(False)
+    assert not c.voice_combo.isEnabled() and not c.voice_strength.isEnabled()
+    win.close()
+
+
+def test_voice_problem_is_shown_and_cleared(qapp, settings):
+    win, _ = make_window(settings)
+    hint = win.controls.voice_hint
+    assert hint.isHidden()
+    win._connected = True
+    win._on_stats({"voice_problem": "Noise removal stopped: this PC is too slow"})
+    assert not hint.isHidden() and hint.text() == "Noise removal stopped: this PC is too slow"
+    assert hint.property("role") == "error"
+    win._on_stats({"voice_problem": ""})
+    assert hint.isHidden()
+    win._on_stats({"voice_problem": "Noise removal stopped: the model failed"})
+    win.controls.set_hello(None)  # disconnected
+    assert hint.isHidden()
+    win._connected = False
+    win.close()
+
+
 def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
     opener = Opener()
     win, browser = make_window(settings, opener)

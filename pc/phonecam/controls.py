@@ -48,6 +48,7 @@ RESOLUTIONS = [("720p", 1280, 720), ("1080p", 1920, 1080), ("2160p", 3840, 2160)
 FPS_CHOICES = [30, 60]
 CODECS = ["h264", "hevc"]
 BITRATE_RANGE = (4, 50)  # Mbit/s
+VOICE_STRENGTH = 80  # percent: noise removal at first
 DEFAULT_STREAM = {"res": "1080p", "fps": 30, "mbps": 16, "codec": "h264"}
 WB_MODES = ["auto", "daylight", "cloudy", "incandescent", "fluorescent", "manual"]
 KELVIN_RANGE = (2000, 10000)
@@ -185,6 +186,7 @@ def _set_items_enabled(combo: QComboBox | Segmented, enabled: Callable[[int], bo
 class ControlPanel(QWidget):
     command = Signal(dict)
     phone_mic_changed = Signal(bool)  # the user's "Phone microphone" choice (ui.py remembers it)
+    voice_changed = Signal(str, int)  # noise removal for that mic: "off" / "noise", strength in percent
     cable_missing = Signal()  # "Phone microphone" turned on without VB-Cable: it went back off
     transform_changed = Signal(bool, bool, int)
     auto_rotate_changed = Signal(bool)
@@ -254,6 +256,21 @@ class ControlPanel(QWidget):
         self.cable_check = lambda: True  # ui.py: is VB-Cable installed (the phone mic plays into it)
         self.mic_check.toggled.connect(self._on_mic_toggled)
         form.addRow(self.mic_check)
+        self.voice_combo = Segmented()
+        self.voice_combo.addItem("Off", "off")
+        self.voice_combo.addItem("Noise removal", "noise")
+        self.voice_strength = SliderRow()
+        self.voice_strength.configure(0, 100, VOICE_STRENGTH, int, lambda v: f"{v} %")
+        self.voice_hint = set_props(QLabel(), role="error")  # why it stopped
+        self.voice_hint.setWordWrap(True)
+        self.voice_hint.hide()
+        self.voice_combo.currentIndexChanged.connect(self._on_voice_changed)
+        self.voice_strength.changed.connect(self._on_voice_changed)
+        self.mic_check.toggled.connect(self._sync_voice)
+        form.addRow("Voice", self.voice_combo)
+        form.addRow("Strength", self.voice_strength)
+        form.addRow(self.voice_hint)
+        self._sync_voice()
         return box
 
     def _build_camera_output(self) -> Card:
@@ -803,6 +820,7 @@ class ControlPanel(QWidget):
         for w in (self.res_combo, self.fps_combo, self.bitrate_spin, self.codec_combo, self.mic_check):
             w.setEnabled(connected)
         self.mic_check.setToolTip("")
+        self.set_voice_problem("")
         self._apply_camera(self._selected_camera())
 
     def set_phone_audio(self, on: bool) -> None:
@@ -812,6 +830,27 @@ class ControlPanel(QWidget):
         self.mic_check.setToolTip(
             "Waiting for the phone: allow the microphone there" if waiting
             else "" if on else "The phone's microphone is off: tick this to switch it on")
+
+    def set_voice(self, voice: str, strength: int) -> None:
+        """Restore the remembered choice, without `voice_changed`."""
+        self.voice_combo.blockSignals(True)
+        self.voice_combo.setCurrentIndex(max(0, self.voice_combo.findData(voice)))
+        self.voice_combo.blockSignals(False)
+        self.voice_strength.set_silently(strength)  # the slider keeps it within 0..100
+        self._sync_voice()
+
+    def set_voice_problem(self, text: str) -> None:
+        self.voice_hint.setText(text)
+        self.voice_hint.setVisible(bool(text))
+
+    def _on_voice_changed(self, _=None) -> None:
+        self._sync_voice()
+        self.voice_changed.emit(self.voice_combo.currentData(), self.voice_strength.value())
+
+    def _sync_voice(self, _=None) -> None:
+        mic = self.mic_check.isChecked()
+        self.voice_combo.setEnabled(mic)
+        self.voice_strength.setEnabled(mic and self.voice_combo.currentData() == "noise")
 
     def _on_mic_toggled(self, on: bool) -> None:
         if on and not self.cable_check():
