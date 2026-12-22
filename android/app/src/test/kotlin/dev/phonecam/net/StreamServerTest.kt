@@ -12,11 +12,13 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.EOFException
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -35,15 +37,18 @@ class StreamServerTest {
         val rotatedAt = java.util.Collections.synchronizedList(mutableListOf<Int>())
         @Volatile var nextCode: String? = null
         val wrongFlags = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
-        override fun onAuthFailures(failures: Int, wrongCode: Boolean) {
+        val sharedUsed = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        override fun onAuthFailures(failures: Int, sharedUsed: Int, wrongCode: Boolean) {
             this.failures.add(failures)
+            this.sharedUsed.add(sharedUsed)
             wrongFlags.add(wrongCode)
         }
         override fun newPairingCode(): String? { rotatedAt.add(failures.size); return nextCode }  // count already reported
     }
 
-    private class TestClient(port: Int) {
-        val socket = Socket("127.0.0.1", port).also { it.soTimeout = 3000 }
+    /** A client whose connection comes [from] this address (all of 127.x.x.x is this computer). */
+    private class TestClient(port: Int, from: String = "127.0.0.1") {
+        val socket = Socket("127.0.0.1", port, InetAddress.getByName(from), 0).also { it.soTimeout = 3000 }
         private val reader = FrameReader(socket.getInputStream())
         fun send(type: MsgType, payload: ByteArray) {
             socket.getOutputStream().write(Protocol.frame(type, payload))
@@ -66,7 +71,8 @@ class StreamServerTest {
 
     private fun started() { server.start() }
 
-    private fun client(port: Int = server.localPort): TestClient = TestClient(port).also { clients.add(it) }
+    private fun client(port: Int = server.localPort, from: String = "127.0.0.1"): TestClient =
+        TestClient(port, from).also { clients.add(it) }
 
     private fun authedClient(): TestClient {
         val c = client()
@@ -303,8 +309,8 @@ class StreamServerTest {
         server.stop()   // idempotent
     }
 
-    private fun badAuth(code: String = "0000"): String {
-        val bad = client()
+    private fun badAuth(code: String = "0000", from: String = "127.0.0.1"): String {
+        val bad = client(from = from)
         bad.auth(code)
         val (t, p) = bad.read()
         assertEquals(MsgType.AUTH_FAIL, t)
@@ -327,35 +333,162 @@ class StreamServerTest {
         assertTrue(server.clientConnected)
         assertEquals(0, listener.failures.last())  // success resets the count
         assertEquals(List(5) { true } + false, listener.wrongFlags.toList())
+        assertEquals(listOf(1, 2, 3, 4, 5, 5), listener.sharedUsed.toList())   // a success gives nothing back
+    }
+
+    @Test(timeout = 10000)
+    fun wrongCodesFromOneAddressDoNotBlockAnother() {
+        started()
+        repeat(5) { assertEquals("bad_code", JSONObject(badAuth(from = "127.0.0.2")).getString("reason")) }
+        authedClient()   // from 127.0.0.1
+        val locked = JSONObject(badAuth("1234", from = "127.0.0.2"))
+        assertEquals("rate_limited", locked.getString("reason"))
+        assertEquals(30, locked.getInt("retry_after_s"))
+        assertTrue(server.clientConnected)
+    }
+
+    @Test(timeout = 20000)
+    fun pairedAddressReconnectsWhileTheSharedLimitIsUsedUp() {
+        val s2 = StreamServer(
+            port = 0, code = "1234", listener = listener, clock = { now }, gate = AuthGate(burst = 2, reserve = 0),
+        )
+        fun answer(code: String, from: String): MsgType {
+            val c = client(s2.localPort, from)
+            c.auth(code)
+            return c.read().first
+        }
+        try {
+            s2.start()
+            assertEquals(MsgType.AUTH_OK, answer("1234", "127.0.0.1"))   // its first code, with no wrong one before
+            repeat(2) { assertEquals(MsgType.AUTH_FAIL, answer("0000", "127.0.0.${it + 2}")) }
+            assertEquals(MsgType.AUTH_FAIL, answer("1234", "127.0.0.4"))   // a new address waits
+            assertEquals(MsgType.AUTH_OK, answer("1234", "127.0.0.1"))
+            now += 720_000
+            assertEquals(MsgType.AUTH_OK, answer("1234", "127.0.0.4"))
+        } finally {
+            s2.stop()
+        }
+    }
+
+    /** A server that starts [offMs] after [used] shared tries were saved. [block] gets the answer to a code. */
+    private fun afterRestart(used: Int, offMs: Long, block: ((code: String, from: String) -> Pair<MsgType, String>) -> Unit) {
+        val gate = AuthGate(initialUsed = AuthGate.usedAtStart(used, savedAt = 0, wallNow = offMs), startedAt = now)
+        val s2 = StreamServer(port = 0, code = "1234", listener = listener, clock = { now }, gate = gate)
+        try {
+            s2.start()
+            block { code, from ->
+                val c = client(s2.localPort, from)
+                c.auth(code)
+                c.read().let { (type, payload) -> type to String(payload) }
+            }
+        } finally {
+            s2.stop()
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun usbAddressPairsAfterARestartWhenAnotherAddressGuessedFirst() {
+        afterRestart(used = 60, offMs = 2_160_000) { answer ->   // 3 tries came back
+            repeat(2) { assertEquals("bad_code", JSONObject(answer("0000", "127.0.0.2").second).getString("reason")) }
+            val refused = JSONObject(answer("0000", "127.0.0.2").second)   // the last try is not for this address
+            assertEquals("rate_limited", refused.getString("reason"))
+            assertEquals(MsgType.AUTH_OK, answer("1234", "127.0.0.1").first)
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun pcWithAnOldCodeCanStillPairFromTheReserve() {
+        afterRestart(used = 55, offMs = 0) { answer ->
+            repeat(2) { assertEquals("bad_code", JSONObject(answer("0000", "127.0.0.2").second).getString("reason")) }
+            assertEquals("bad_code", JSONObject(answer("4321", "127.0.0.1").second).getString("reason"))
+            assertEquals(MsgType.AUTH_OK, answer("1234", "127.0.0.1").first)
+            assertEquals("rate_limited", JSONObject(answer("1234", "127.0.0.2").second).getString("reason"))
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun reportedWaitIsAtMostAnHour() {
+        afterRestart(used = 58, offMs = 0) { answer ->
+            fun wait() = JSONObject(answer("0000", "127.0.0.2").second).optInt("retry_after_s")
+            repeat(2) { assertEquals(0, wait()) }   // the last two tries
+            assertEquals(3600, wait())     // the true wait is 72 minutes
+            now += 3_600_000
+            assertEquals(720, wait())
+            now += 719_001
+            assertEquals(1, wait())
+            now += 999
+            assertEquals(0, wait())
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun wrongCodeIsReportedBeforeItsAnswer() {
+        // The service saves the count in this call, so nobody gets an answer to a try that is not saved.
+        val reported = CountDownLatch(1)
+        val slow = object : ServerListener by listener {
+            override fun onAuthFailures(failures: Int, sharedUsed: Int, wrongCode: Boolean) {
+                Thread.sleep(300)
+                reported.countDown()
+            }
+        }
+        val s2 = StreamServer(port = 0, code = "1234", listener = slow, clock = { now })
+        try {
+            s2.start()
+            val c = client(s2.localPort)
+            c.auth("0000")
+            assertEquals(MsgType.AUTH_FAIL, c.read().first)
+            assertEquals(0L, reported.count)
+        } finally {
+            s2.stop()
+        }
+    }
+
+    /** The AUTH_FAIL reasons that [n] wrong codes get, all sent at the same moment from one address. */
+    private fun reasonsForParallelWrongCodes(n: Int, gate: AuthGate): List<String> {
+        val wide = StreamServer(
+            port = 0, code = "1234", listener = listener, authTimeoutMs = 15_000, clock = { now },
+            gate = gate, maxPreAuthPerAddress = n,
+        )
+        wide.start()
+        try {
+            val open = List(n) { client(wide.localPort) }
+            val go = CountDownLatch(1)
+            val reasons = LinkedBlockingQueue<String>()
+            val threads = open.map { c ->
+                Thread {
+                    go.await()
+                    reasons.add(
+                        try {
+                            c.auth("0000")
+                            JSONObject(String(c.read().second)).getString("reason")
+                        } catch (e: Exception) {
+                            e.toString()
+                        }
+                    )
+                }.also { it.start() }
+            }
+            go.countDown()
+            threads.forEach { it.join() }
+            return reasons.toList()
+        } finally {
+            wide.stop()
+        }
     }
 
     @Test(timeout = 20000)
     fun concurrentWrongCodesAreReportedInOrder() {
-        // Regression: the count was reported outside the auth lock, so a slower thread could
-        // persist an older (smaller) count after a newer one.
-        val wide = StreamServer(
-            port = 0, code = "1234", listener = listener, authTimeoutMs = 2000, clock = { now },
-            throttle = AuthThrottle(failuresPerLockout = 1000, rotateAfter = 1000),
-        )
-        wide.start()
-        try {
-            val n = 16
-            val threads = List(n) {
-                Thread {
-                    val c = TestClient(wide.localPort)
-                    try { c.auth("0000"); c.read() } catch (_: Exception) {} finally { c.close() }
-                }
-            }
-            threads.forEach { it.start() }
-            threads.forEach { it.join() }
-            // Every reported count is one more than the last: never an older count after a newer one.
-            // (Not asserting all n arrived: under load a connection can be refused before its AUTH.)
-            val got = listener.failures.toList()
-            assertTrue("too few attempts reached the server: $got", got.size >= n / 2)
-            assertEquals((1..got.size).toList(), got)
-        } finally {
-            wide.stop()
-        }
+        // Every reported count is one more than the last: never an older count after a newer one.
+        val gate = AuthGate(burst = 1000, newThrottle = { AuthThrottle(failuresPerLockout = 1000) })
+        assertEquals(List(16) { "bad_code" }, reasonsForParallelWrongCodes(16, gate))
+        assertEquals((1..16).toList(), listener.failures.toList())
+        assertEquals((1..16).toList(), listener.sharedUsed.toList())
+    }
+
+    @Test(timeout = 20000)
+    fun parallelConnectionsGetNoExtraTries() {
+        val reasons = reasonsForParallelWrongCodes(16, AuthGate())
+        assertEquals(mapOf("bad_code" to 5, "rate_limited" to 11), reasons.groupingBy { it }.eachCount())
+        assertEquals((1..5).toList(), listener.failures.toList())
     }
 
     @Test(timeout = 10000)
@@ -376,27 +509,100 @@ class StreamServerTest {
     @Test(timeout = 20000)
     fun codeRotatesAfterTwentyFailures() {
         listener.nextCode = "5678"
-        started()
-        repeat(4) {
-            repeat(5) { badAuth() }
-            now += 3_600_000   // sit out each lockout
+        val s2 = StreamServer(
+            port = 0, code = "1234", listener = listener, clock = { now }, gate = AuthGate(rotateAfter = 20),
+        )
+        fun answer(code: String): Pair<MsgType, String> {
+            val c = client(s2.localPort)
+            c.auth(code)
+            return c.read().let { (type, payload) -> type to String(payload) }
         }
-        assertEquals(listOf(20), listener.rotatedAt)
-        assertEquals("5678", server.code)
-        assertEquals("bad_code", JSONObject(badAuth("1234")).getString("reason"))   // old code is dead
-        val c = client()
-        c.auth("5678")
-        assertEquals(MsgType.AUTH_OK, c.read().first)
+        try {
+            s2.start()
+            repeat(4) {
+                repeat(5) { assertEquals(MsgType.AUTH_FAIL, answer("0000").first) }
+                now += 3_600_000   // sit out each lockout
+            }
+            assertEquals(listOf(20), listener.rotatedAt)
+            assertEquals("5678", s2.code)
+            assertEquals("bad_code", JSONObject(answer("1234").second).getString("reason"))   // old code is dead
+            assertEquals(MsgType.AUTH_OK, answer("5678").first)
+        } finally {
+            s2.stop()
+        }
     }
 
     @Test(timeout = 10000)
-    fun fifthConcurrentUnauthenticatedSocketIsClosed() {
-        val s2 = StreamServer(port = 0, code = "1234", listener = listener, authTimeoutMs = 5000)
+    fun oldCodeDoesNotPairWhileTheCodeChanges() {
+        val changing = CountDownLatch(1)
+        val slow = object : ServerListener by listener {
+            override fun newPairingCode(): String {
+                changing.countDown()
+                Thread.sleep(300)
+                return "5678"
+            }
+        }
+        val s2 = StreamServer(port = 0, code = "1234", listener = slow, clock = { now }, gate = AuthGate(rotateAfter = 1))
         try {
             s2.start()
-            repeat(4) { client(s2.localPort) }
-            val fifth = client(s2.localPort)
-            assertEof(fifth)
+            client(s2.localPort).auth("0000")
+            assertTrue(changing.await(3, TimeUnit.SECONDS))
+            val c = client(s2.localPort, "127.0.0.2")   // while the code changes
+            c.auth("1234")
+            val (type, payload) = c.read()
+            assertEquals(MsgType.AUTH_FAIL, type)
+            assertEquals("bad_code", JSONObject(String(payload)).getString("reason"))
+        } finally {
+            s2.stop()
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun silentConnectionsFromOneAddressDoNotBlockAnother() {
+        val s2 = StreamServer(port = 0, code = "1234", listener = listener, authTimeoutMs = 8000)
+        try {
+            s2.start()
+            repeat(2) { client(s2.localPort, "127.0.0.2") }
+            assertEof(client(s2.localPort, "127.0.0.2"))
+            val c = client(s2.localPort)
+            c.auth("1234")
+            assertEquals(MsgType.AUTH_OK, c.read().first)
+        } finally {
+            s2.stop()
+        }
+    }
+
+    @Test(timeout = 20000)
+    fun answeredConnectionFreesItsPlaceBeforeTheAnswer() {
+        val s2 = StreamServer(
+            port = 0, code = "1234", listener = listener, clock = { now }, maxPreAuthPerAddress = 1,
+            gate = AuthGate(burst = 1000, newThrottle = { AuthThrottle(failuresPerLockout = 1000) }),
+        )
+        try {
+            s2.start()
+            repeat(300) {   // each one connects as soon as the last one has its answer
+                val c = client(s2.localPort)
+                c.auth("0000")
+                assertEquals(MsgType.AUTH_FAIL, c.read().first)
+            }
+        } finally {
+            s2.stop()
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun seventeenthSilentConnectionIsClosed() {
+        val s2 = StreamServer(port = 0, code = "1234", listener = listener, authTimeoutMs = 8000)
+        try {
+            s2.start()
+            val silent = List(16) { client(s2.localPort, "127.0.0.${it / 2 + 2}") }
+            assertEof(client(s2.localPort))
+            silent[0].auth("1234")   // a pairing frees its place
+            assertEquals(MsgType.AUTH_OK, silent[0].read().first)
+            silent[0].close()
+            val c = client(s2.localPort)
+            c.auth("1234")
+            assertEquals(MsgType.AUTH_OK, c.read().first)
         } finally {
             s2.stop()
         }

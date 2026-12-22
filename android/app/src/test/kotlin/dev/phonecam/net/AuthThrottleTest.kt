@@ -1,7 +1,6 @@
 package dev.phonecam.net
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -9,7 +8,7 @@ class AuthThrottleTest {
     @Test
     fun fourTyposAreFreeAndTheFifthCostsThirtySeconds() {
         val t = AuthThrottle()
-        repeat(4) { assertFalse(t.failed(0)); assertEquals(0, t.lockoutRemaining(0)) }
+        repeat(4) { t.failed(0); assertEquals(0, t.lockoutRemaining(0)) }
         t.failed(0)
         assertEquals(30_000, t.lockoutRemaining(0))
         assertEquals(1, t.lockoutRemaining(29_999))
@@ -44,14 +43,7 @@ class AuthThrottleTest {
     }
 
     @Test
-    fun codeRotatesEveryTwentyFailures() {
-        val t = AuthThrottle()
-        val rotations = (1..60).filter { t.failed(it.toLong() * 10_000_000) }
-        assertEquals(listOf(20, 40, 60), rotations)
-    }
-
-    @Test
-    fun successResetsEscalationAndRotationCount() {
+    fun successResetsEscalation() {
         val t = AuthThrottle()
         repeat(19) { t.failed(0) }
         t.succeeded()
@@ -59,17 +51,8 @@ class AuthThrottleTest {
         assertEquals(0, t.lockoutRemaining(0))
         repeat(4) { t.failed(0) }
         assertEquals(0, t.lockoutRemaining(0))
-        assertFalse(t.failed(0))
+        t.failed(0)
         assertEquals(30_000, t.lockoutRemaining(0))   // back to the first, shortest lockout
-    }
-
-    @Test
-    fun persistedCountKeepsEscalationAfterRestart() {
-        val t = AuthThrottle(initialFailures = 35)
-        assertEquals(0, t.lockoutRemaining(0))   // the lockout end itself is not persisted
-        repeat(4) { t.failed(0) }
-        assertTrue(t.failed(0))                  // 40th failure: rotate too (20, 40, ...)
-        assertEquals(3_600_000, t.lockoutRemaining(0))
     }
 
     @Test
