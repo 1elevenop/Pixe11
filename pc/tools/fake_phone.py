@@ -156,7 +156,11 @@ class _Session:
         try:
             if not self._authenticate():
                 return
-            self._send(encode_json(MsgType.HELLO, {"cameras": [{"id": "0", "facing": "back"}]}))
+            hello, self._phone.first_hello = self._phone.first_hello, None
+            if hello is None:
+                self._send(encode_json(MsgType.HELLO, {"cameras": [{"id": "0", "facing": "back"}]}))
+            else:
+                self._send(encode(MsgType.HELLO, hello))
             width, height, fps = self._phone.width, self._phone.height, self._phone.fps
             bitrate = 4000
             encoder = _Encoder(width, height, fps, bitrate)
@@ -235,6 +239,7 @@ class FakePhone:
         self.connections = 0
         self.auth_fail: dict = {"reason": "bad_code"}  # AUTH_FAIL payload for a wrong code
         self.rotation: int | None = None  # STATUS "rotation" (None: omitted, like an old phone)
+        self.first_hello: bytes | None = None  # raw HELLO payload for the next session only
         self._listener: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
         self._session: _Session | None = None
