@@ -117,6 +117,11 @@ stripes.
 - The CPU path (`_effects`, integer maths, striped) and the GPU path (`gpu.py`, two GLSL 3.3 fragment shaders through PySide6's QtOpenGL) both consume `frame_params`, and must stay within ~3 code values of each other; `test_gpu.py` checks it.
 - Grain and vignette textures live in shared module caches. `ui._update_film` builds and `warm()`s a new processor off the video thread, so the first frame after a change doesn't stall.
 
+**Voice** (`voice.py`, no Qt): noise removal for the phone mic, DeepFilterNet3 on the CPU.
+- `Pipeline.on_audio` -> `VoiceWorker.push` -> `Pipeline._sound` (VB-Cable and the recorder). Off = the same bytes on the network thread; on = cleaned on the `phonecam-voice` thread.
+- `Cleaner` gives back exactly as many samples as it took, `DELAY` (30 ms) later. The worker keeps the normal sound of what is still inside, so a failure, a slow PC or switching off never leaves a gap. The recorder places sound by its sample count, so keep that rule.
+- `tools/make_voice_model.py` makes the files in `assets/voice` from the official export and checks that both give the same output.
+
 **GPU rules**:
 - `gpu.prepare()` runs once on the GUI thread (offscreen surface plus a probe context).
 - Each worker thread creates its own `GpuEffects` (GL contexts are per thread) and releases it when the thread ends (`Pipeline._gpu_release`).

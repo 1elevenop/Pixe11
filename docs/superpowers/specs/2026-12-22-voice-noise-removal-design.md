@@ -50,7 +50,7 @@ network thread ── pcm ──> queue ──> voice thread: 480-sample frames 
 - The output is aligned by sample count: the first 1440 output samples (silence) are left out when cleaning starts, and
   the tail is flushed when it ends. So the recorder, which places sound by its sample count, stays in sync.
 - Strength mixes the untouched sound back in at the same time position: `out = s * clean + (1 - s) * original`.
-- Too slow: more than 200 ms of sound waiting. Failure: any exception. Both switch to the normal sound until the user
+- Too slow: sound waited more than 200 ms for the cleaner. Failure: any exception. Both switch to the normal sound until the user
   picks Voice again, or connects again.
 
 ## My calls (not discussed)

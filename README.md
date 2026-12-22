@@ -36,6 +36,7 @@ then shows the result as a normal camera called **Pixe11**, so any video app can
 | **Looks and grading** | 11 film looks and 3D LUTs (`.cube`). A short Simple set of sliders (Brightness, Contrast, Warmth, Colour, Sharpen, Vignette, Zoom), with every other one behind Advanced. Presets you can export, and they can carry your overlays. Changes ease in. |
 | **Effects** | ASCII, thermal heat, a fisheye lens, and AI depth: depth view, depth fog and background blur. |
 | **Overlays** | Logos, frames, GIFs and videos on top of the picture. Drag them on the preview; set size, rotation and opacity, a green or blue screen key, playback speed, and whether the look applies to them. |
+| **Noise removal** | Card 02 → Voice takes fan and keyboard noise out of the phone mic, for calls and recordings. It runs on this PC, with or without an NVIDIA card. |
 | **Photo and record** | F9 and F10 save a PNG or an MP4 of exactly what the camera sends, with the phone mic. |
 | **Framing** | Mirror, flip, rotate, zoom and pan, and aspect bars. |
 | **Fast** | NV12 end to end, colour baked into one table, GPU effects with a CPU fallback. |

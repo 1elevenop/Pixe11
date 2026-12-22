@@ -35,14 +35,15 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 - ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 over the cable (the S25 Ultra too)
 
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)
-- ❌ NVIDIA GPU: NVIDIA Maxine Audio Effects SDK. Find which effects ship (noise removal, dereverb, studio voice) and
-  which GPUs it needs; check whether its runtime and models may be bundled and how big they are; hook it in (Python
-  binding or a small native DLL), measure the delay, keep audio and video in sync; test fan, keyboard and echo
-- ❌ Without an NVIDIA GPU: a CPU fallback (RNNoise: light, noise only; DeepFilterNet: better, heavier), licences
-  checked against MIT/GPL; picked automatically, the status bar says which runs; measure CPU load and delay on a
-  slower PC; compare with Maxine on the same clips
-- ❌ PC card 02: one "Voice" choice (Off / Noise removal / Noise + echo removal) and a Strength slider, greyed out with
-  a reason when nothing supported is there; tests, screenshots, README table
+- ✅ 2026-12-22: noise removal on every PC with DeepFilterNet3 (`phonecam/voice.py`, 8.6 MB, bundled, MIT; design in
+  `docs/superpowers/specs/2026-12-22-voice-noise-removal-design.md`). Card 02: Voice (Off / Noise removal) and Strength
+  (80 % at first). 30 ms delay; 1.05 ms of work per 10 ms of sound (one core, Linux test machine). A test clip with
+  white noise 10 dB below the voice: 44 dB less noise at 100 %, 14 dB at 80 %, voice level within 0.3 dB. When it
+  fails or falls behind, the normal sound goes on and card 02 says why
+- ❌ Check on the user's PC with real fan, keyboard and echo clips: does it sound natural, is 80 % the right default, and
+  does the phone's own noise filter plus this one make the voice thin
+- ❌ Measure the load on a slower PC, with the video effects running
+- ❌ NVIDIA Maxine for "Noise + echo removal": only if it is clearly better on the same clips and its licence lets us ship it
 
 **iPhone app** (requested 2026-12-22, paused the same day; not in this tree)
 - ❌ Steps 1 and 2 are written and passed the iPhone simulator test, never a real iPhone. The code, design and plans are
