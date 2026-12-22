@@ -1048,6 +1048,9 @@ class MainWindow(QMainWindow):
             text = f"Updated to Pixe11 {result.version}."
             if result.cameras_changed:
                 text += " The cameras changed too: run Install cameras.cmd in the Pixe11 folder."
+            if result.kept:
+                text += f" The old copy is still in {result.kept}, because it has files that are not Pixe11's " \
+                        "own. Check it, then delete it."
         else:
             text = f"The update to {result.version} didn't finish ({result.detail or 'unknown error'}). " \
                    "Pixe11 is still the old version; use Download on the update bar."

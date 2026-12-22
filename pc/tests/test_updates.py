@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
 
-from phonecam import updates  # noqa: E402
+from phonecam import installer, updates  # noqa: E402
 from phonecam.updates import Release  # noqa: E402
 from phonecam.version import __version__  # noqa: E402
 from test_ui import make_window, pump, qapp, settings  # noqa: E402,F401
@@ -18,7 +18,7 @@ API_JSON = {
     "tag_name": "v9.1.0", "draft": False, "prerelease": False, "body": "## New\n- faster",
     "html_url": "https://github.com/1elevenop/Pixe11/releases/tag/v9.1.0",
     "assets": [{"name": "Pixe11-android.apk", "browser_download_url": "https://x/apk"},
-               {"name": "Pixe11-windows.zip", "browser_download_url": "https://x/zip"}],
+               {"name": "Pixe11-windows-x64.zip", "browser_download_url": "https://x/zip"}],
 }
 NEWER = Release("9.1.0", "notes", "https://x/page", "https://x/zip")
 
@@ -50,6 +50,10 @@ def test_is_newer_compares_numbers_not_text():
 def test_release_from_api_picks_the_windows_zip():
     r = updates.release_from_api(API_JSON)
     assert r == Release("9.1.0", "## New\n- faster", API_JSON["html_url"], "https://x/zip")
+
+
+def test_the_windows_zip_name():
+    assert updates.WINDOWS_ASSET == "Pixe11-windows-x64.zip"
 
 
 def test_release_without_zip_links_the_page_and_drafts_are_ignored():
@@ -164,4 +168,18 @@ def test_auto_check_can_be_switched_off(qapp, settings, checking):
     win.settings_panel.check_button.click()  # "Check now" still works
     assert pump(qapp, lambda: calls == [1] and win.update_bar.isVisible(), 5)
     win.settings_panel.hide()
+    win.close()
+
+
+@pytest.mark.parametrize("kept", ["", r"C:\Apps\Pixe11.old-0.5.1"])
+def test_update_message_names_a_kept_old_folder(qapp, settings, kept):
+    win, _ = make_window(settings)
+    win._report_last_update(installer.Result(True, "9.1.0", False, "", kept=kept))
+    status = win._update_status
+    assert status.startswith("Updated to Pixe11 9.1.0.")
+    if kept:
+        assert status.endswith(f" The old copy is still in {kept}, because it has files that are not Pixe11's "
+                               "own. Check it, then delete it.")
+    else:
+        assert "old copy" not in status
     win.close()

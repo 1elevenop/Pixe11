@@ -20,7 +20,7 @@ REPO = "1elevenop/Pixe11"
 # server); the installer then also accepts downloads from that server's host.
 API_URL = os.environ.get("PIXE11_UPDATE_URL") or f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
-WINDOWS_ASSET = "Pixe11-windows.zip"
+WINDOWS_ASSET = "Pixe11-windows-x64.zip"
 CHECK_EVERY_S = 6 * 3600
 ENABLED = True  # tests switch the network check off (conftest.py)
 

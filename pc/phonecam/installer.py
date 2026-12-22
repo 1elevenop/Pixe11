@@ -1,9 +1,12 @@
-"""One-click update of the packaged PC app: download the release zip, check it, swap the app folder, restart.
+"""One-click update of the packaged PC app: download the release zip, check it, swap the program files, restart.
 
-A running exe can't replace its own folder, so the swap is done by a small PowerShell script started just
-before Pixe11 quits (`HELPER`). It waits for Pixe11 to end, renames the app folder aside, renames the new
-one (unpacked next to it, so on the same drive) into its place, starts Pixe11 again and deletes the old one.
-If any rename fails it puts the old folder back. Settings (registry) and presets, models and adb
+The app can't replace its own files while it runs, so the swap is done by a small PowerShell script started
+just before Pixe11 quits (`HELPER`). It waits for Pixe11 to end, then moves Pixe11's own entries one by one:
+each old one into `<app folder>.old-<version>`, each new one (unpacked next to the app folder, so on the same
+drive) into its place. Pixe11's own entries are the ones in the new release and in the old release's list
+(`RELEASE_FILES`). Anything else in the app folder never moves. The old folder is deleted only when every file
+in it is on that list; otherwise it stays and `take_result` names it. If a move fails, the script puts the old
+entries back. Then it starts Pixe11 again. Settings (registry) and presets, models and adb
 (%LOCALAPPDATA%\\Pixe11) live outside the app folder, so they stay.
 
 `pending.json` in the data folder records what was started; the next start reads it (`take_result`) to say
@@ -34,6 +37,8 @@ EXE_NAME = "Pixe11.exe"
 CAMERAS_NOTE = "install cameras.cmd"
 TRUSTED_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 CHUNK = 1 << 20
+# The files of a release, inside it (pc/tools/make_release.ps1 writes it): UTF-8, one path per line, with `\`.
+RELEASE_FILES = r"_internal\release-files.txt"
 
 
 class UpdateError(RuntimeError):
@@ -141,32 +146,82 @@ def stage(zip_path: Path, folder: Path, version: str, notes: str = "") -> Staged
 
 
 HELPER = r"""
-param([int]$ProcessId, [string]$App, [string]$New, [string]$Exe, [string]$Log)
+param([int]$ProcessId, [string]$App, [string]$New, [string]$Old, [string]$Exe, [string]$Log, [int]$Retries = 30)
 $ErrorActionPreference = 'Stop'
-function Note($t) { Add-Content -LiteralPath $Log -Value ("{0:HH:mm:ss} {1}" -f (Get-Date), $t) -Encoding utf8 }
+function Note($t) {
+    try { Add-Content -LiteralPath $Log -Value ("{0:HH:mm:ss} {1}" -f (Get-Date), $t) -Encoding utf8 } catch {}
+}
+# Not Start-Process: it reads [ ] in the working folder as wildcards.
+function Start-App {
+    try {
+        $i = New-Object Diagnostics.ProcessStartInfo
+        $i.FileName = Join-Path $App $Exe
+        $i.WorkingDirectory = $App
+        [void][Diagnostics.Process]::Start($i)
+    } catch { Note "not started: $($_.Exception.Message)" }
+}
 try { Wait-Process -Id $ProcessId -Timeout 60 -ErrorAction SilentlyContinue } catch {}
-Get-Process adb -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$App\*" } | Stop-Process -Force
-$old = "$App.old"
-if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
-$moved = $false
-for ($i = 0; $i -lt 30 -and -not $moved; $i++) {
-    try { Rename-Item -LiteralPath $App -NewName (Split-Path $old -Leaf); $moved = $true }
-    catch { Start-Sleep -Milliseconds 1000 }
-}
-if (-not $moved) { Note "failed: the Pixe11 folder is in use"; Start-Process -FilePath (Join-Path $App $Exe) -WorkingDirectory $App; exit 1 }
 try {
-    Rename-Item -LiteralPath $New -NewName (Split-Path $App -Leaf)
+    Get-Process adb -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith("$App\", [StringComparison]::OrdinalIgnoreCase) } |
+        Stop-Process -Force
+} catch {}
+$listed = @{}
+$done = New-Object System.Collections.Stack
+try {
+    $list = Join-Path $App '_internal\release-files.txt'
+    if (Test-Path -LiteralPath $list) { Get-Content -LiteralPath $list -Encoding utf8 | ForEach-Object { $listed[$_] = 1 } }
+    # _internal first: it can't move while Pixe11 still runs, so nothing else moves before it has ended.
+    $names = @('_internal', $Exe) + @(Get-ChildItem -LiteralPath $New -Force | ForEach-Object Name) +
+             @($listed.Keys | ForEach-Object { $_.Split('\')[0] })
+    $seen = @{}   # names compare without case, as Windows does
+    [void](New-Item -ItemType Directory -Path $Old)
+    foreach ($n in $names) {
+        if (-not $n -or $seen.ContainsKey($n)) { continue }
+        $seen[$n] = 1
+        $a = Join-Path $App $n; $o = Join-Path $Old $n; $w = Join-Path $New $n
+        if (Test-Path -LiteralPath $a) {
+            for ($i = 0; ; $i++) {
+                try { [IO.Directory]::Move($a, $o); break }   # a rename, for files and folders
+                catch { if ($i -ge $Retries) { throw }; Start-Sleep -Seconds 1 }
+            }
+            $done.Push(@($o, $a))
+        }
+        if (Test-Path -LiteralPath $w) { [IO.Directory]::Move($w, $a); $done.Push(@($a, $w)) }
+    }
 } catch {
-    Rename-Item -LiteralPath $old -NewName (Split-Path $App -Leaf)
-    Note "failed: $($_.Exception.Message)"
-    Start-Process -FilePath (Join-Path $App $Exe) -WorkingDirectory $App
-    exit 1
+    $why = $_.Exception.Message
+    while ($done.Count) {
+        $m = $done.Pop()
+        try { [IO.Directory]::Move($m[0], $m[1]) } catch { Note "not put back: $($m[0])" }
+    }
+    try { [IO.Directory]::Delete($Old) } catch {}   # only when empty
+    Note "failed: $why"; Start-App; exit 1
 }
+# Keep the old folder unless every file in it is on the old release's list. A link, or anything that can't
+# be read, keeps it too.
+try {
+    $extra = @(Get-ChildItem -LiteralPath $Old -Recurse -Force | Where-Object {
+        ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (-not $_.PSIsContainer -and -not $listed.ContainsKey($_.FullName.Substring($Old.Length + 1)))
+    }).Count -gt 0
+} catch { $extra = $true }
+if ($extra) { Note "kept: $Old" }
 Note "done"
-Start-Process -FilePath (Join-Path $App $Exe) -WorkingDirectory $App
-Start-Sleep -Seconds 3
-Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+Start-App
+Remove-Item -LiteralPath $New -Recurse -Force -ErrorAction SilentlyContinue
+if (-not $extra) { Remove-Item -LiteralPath $Old -Recurse -Force -ErrorAction SilentlyContinue }
 """
+
+
+def free_old_dir(folder: Path, version: str) -> Path:
+    """Where the replaced program files go: `<folder>.old-<version>`, or `-2`, `-3`, ... if that exists."""
+    old = folder.with_name(f"{folder.name}.old-{version}")
+    n = 2
+    while os.path.lexists(old):
+        old = folder.with_name(f"{folder.name}.old-{version}-{n}")
+        n += 1
+    return old
 
 
 def _pending_file() -> Path:
@@ -192,9 +247,9 @@ def launch_swap(staged: Staged, folder: Path, version: str, pid: int | None = No
     breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
     args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File",
             str(script), "-ProcessId", str(pid or os.getpid()), "-App", str(folder), "-New", str(staged.new_dir),
-            "-Exe", EXE_NAME, "-Log", str(log)]
-    # cwd: not the app folder (Pixe11's own working directory when started by a double-click), which a
-    # process sitting in it would keep from being renamed.
+            "-Old", str(free_old_dir(folder, updates.__version__)), "-Exe", EXE_NAME, "-Log", str(log)]
+    # cwd: not inside the app folder (Pixe11's own working directory when started by a double-click), which a
+    # process sitting in it would keep from being moved.
     io = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
               cwd=str(work))
     try:
@@ -211,6 +266,7 @@ class Result:
     version: str
     cameras_changed: bool
     detail: str  # the helper's last log line when it failed
+    kept: str = ""  # the old program folder, when it was not deleted
 
 
 def take_result(current: str = updates.__version__) -> Result | None:
@@ -223,11 +279,11 @@ def take_result(current: str = updates.__version__) -> Result | None:
     pending.unlink(missing_ok=True)
     version = str(data.get("version", ""))
     ok = version == current
-    detail = ""
-    if not ok:
-        try:
-            lines = (pending.parent / "swap.log").read_text(encoding="utf-8-sig").strip().splitlines()
-            detail = lines[-1].split(" ", 1)[-1] if lines else ""
-        except OSError:
-            pass
-    return Result(ok, version, bool(data.get("cameras_changed")), detail)
+    try:
+        lines = (pending.parent / "swap.log").read_text(encoding="utf-8-sig").strip().splitlines()
+    except (OSError, ValueError):
+        lines = []
+    notes = [line.split(" ", 1)[-1] for line in lines]  # each line: the time, a space, the note
+    detail = "" if ok or not notes else notes[-1]
+    kept = next((n.removeprefix("kept: ") for n in notes if n.startswith("kept: ")), "")
+    return Result(ok, version, bool(data.get("cameras_changed")), detail, kept)
