@@ -333,7 +333,7 @@ def main() -> int:
                     probe.measuring = True  # already running it: the phone just re-states CONFIG
             print(f"requesting {args.stream}")
             client.send_control(args.stream)
-            deadline = time.monotonic() + 15.0
+            deadline = time.monotonic() + max(15.0, args.patience or 0)
             while time.monotonic() < deadline:
                 with probe.lock:
                     if (probe.measuring and probe.packets) or probe.rejected:

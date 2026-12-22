@@ -10,7 +10,7 @@ import os
 /// left out before they are encoded: the picture gets less smooth, not late.
 /// `onOutput` comes on VideoToolbox's own thread, `onFailure` on the encoder's queue.
 ///
-/// Sendable by hand: `session` and `forceKeyframe` belong to `queue`, `waiting` has a lock.
+/// Sendable by hand: `session` and `forceKeyframe` belong to `queue`, `counts` has a lock.
 final class VideoEncoder: @unchecked Sendable {
     struct Failure: Error { let status: OSStatus }
 
@@ -25,12 +25,17 @@ final class VideoEncoder: @unchecked Sendable {
     /// collect several before the first one comes out.
     private static let maxWaiting = 2
 
+    /// For the log line at the end: it tells a slow camera from a slow encoder.
+    private struct Counts {
+        var waiting = 0, encoded = 0, leftOut = 0, out = 0, slowestMs = 0
+    }
+
     private let config: StreamConfig
     private let onOutput: (_ keyframe: Bool, _ ptsUs: Int64, _ annexB: Data) -> Void
     private let onFailure: (_ error: Failure, _ whileStarting: Bool) -> Void
     private let queue = DispatchQueue(label: "pixe11.encoder", qos: .userInteractive)
     private let log = Logger(subsystem: "pixe11", category: "encoder")
-    private let waiting = OSAllocatedUnfairLock(initialState: 0)
+    private let counts = OSAllocatedUnfairLock(initialState: Counts())
     private var session: VTCompressionSession?
     private var forceKeyframe = true
 
@@ -90,9 +95,12 @@ final class VideoEncoder: @unchecked Sendable {
     }
 
     func encode(_ buffer: CVPixelBuffer, _ time: CMTime) {
-        let taken = waiting.withLock { count in
-            guard count < Self.maxWaiting else { return false }
-            count += 1
+        let taken = counts.withLock { counts in
+            guard counts.waiting < Self.maxWaiting else {
+                counts.leftOut += 1
+                return false
+            }
+            counts.waiting += 1
             return true
         }
         guard taken else { return }
@@ -108,13 +116,16 @@ final class VideoEncoder: @unchecked Sendable {
         guard let session else { return }
         self.session = nil
         VTCompressionSessionInvalidate(session)
+        let c = counts.withLock { $0 }
+        log.notice("encoder closed: \(self.config.height)p, \(c.encoded) frames in, \(c.out) out, \(c.leftOut) left out, slowest call \(c.slowestMs) ms")
     }
 
     private func encodeNow(_ buffer: CVPixelBuffer, _ time: CMTime) {
-        defer { waiting.withLock { $0 -= 1 } }
+        defer { counts.withLock { $0.waiting -= 1 } }
         guard let session else { return }   // stopped, or it failed
         let options = forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
-        let onOutput = onOutput, log = log, hevc = config.codec == "hevc"
+        let onOutput = onOutput, log = log, counts = counts, hevc = config.codec == "hevc"
+        let began = DispatchTime.now().uptimeNanoseconds
         let status = VTCompressionSessionEncodeFrame(
             session, imageBuffer: buffer, presentationTimeStamp: time, duration: .invalid,
             frameProperties: options, infoFlagsOut: nil
@@ -127,7 +138,13 @@ final class VideoEncoder: @unchecked Sendable {
                 log.error("the encoder gave a frame that can't be read")
                 return
             }
+            counts.withLock { $0.out += 1 }
             onOutput(keyframe, Int64((time.seconds * 1_000_000).rounded()), data)
+        }
+        let ms = Int((DispatchTime.now().uptimeNanoseconds - began) / 1_000_000)
+        counts.withLock {
+            $0.encoded += 1
+            $0.slowestMs = max($0.slowestMs, ms)
         }
         guard status == noErr else {   // iOS can take the encoder away
             log.error("encode failed: \(status)")

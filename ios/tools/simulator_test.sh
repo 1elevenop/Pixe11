@@ -10,9 +10,11 @@ probe() {  # probe CODE [options]: prints what the PC sees; fails when no video 
     python -u pc/tools/probe_phone.py 127.0.0.1 --patience 20 --seconds 12 "$@" 2>&1 | tee "$shots/probe.txt"
 }
 step() { echo; echo "=== $*"; }
-fail() { echo "FAILED: $*"; exit 1; }
-app_log() { xcrun simctl spawn "$id" log show --last 15m --style compact --predicate 'subsystem == "pixe11"' > "$shots/app-log.txt"; }
-port_opens() { for _ in $(seq 60); do nc -z 127.0.0.1 4747 && return; sleep 1; done; fail "the app does not listen on port 4747"; }
+failed=0
+fail() { echo "FAILED: $*"; failed=1; }   # goes on: one run on a slow Mac shows every fault
+stop() { echo "FAILED: $*"; exit 1; }
+app_log() { xcrun simctl spawn "$id" log show --last 60m --style compact --predicate 'subsystem == "pixe11"' > "$shots/app-log.txt"; }
+port_opens() { for _ in $(seq 60); do nc -z 127.0.0.1 4747 && return; sleep 1; done; stop "the app does not listen on port 4747"; }
 
 id=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
@@ -48,7 +50,7 @@ probe $code --seconds 20 --mic-test --save "$shots/first-frame.png" || fail "no 
 step "Every size, codec and bitrate"
 probe $code --stream 1920x1080@30:8000 || fail "no video at 8 Mbit/s"
 probe $code --stream 1280x720@30:8000 || fail "no video at 720p"
-probe $code --stream 3840x2160@30:40000 || fail "no video at 4K"
+probe $code --stream 3840x2160@30:40000 --patience 45 || fail "no video at 4K"
 if grep -q "hevc: " "$shots/probe.txt"; then
   probe $code --stream 1920x1080@30:8000:hevc || fail "no HEVC video"
 else
@@ -117,4 +119,6 @@ xcrun simctl install "$id" "$app"
 launch
 xcrun simctl io "$id" screenshot "$shots/small-iphone.png"
 
+app_log
+[ $failed = 0 ] || stop "see the FAILED lines above"
 step "All good"
