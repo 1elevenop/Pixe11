@@ -1,6 +1,8 @@
 """Noise removal for the phone's microphone (phonecam/voice.py)."""
 from __future__ import annotations
 
+import threading
+import time
 import wave
 from pathlib import Path
 
@@ -125,3 +127,216 @@ def test_silence_and_full_scale_stay_valid(cleaner_class):
     square = np.where(np.arange(RATE // 2) // 100 % 2, 32767, -32768).astype(np.int16)
     out = clean(cleaner_class(), square, 0.0)
     assert (np.sign(out) == np.sign(square)).all()  # clipped, never wrapped around
+
+
+# -- the worker ------------------------------------------------------------------------------------
+
+def piece(n: int, samples: int = 480) -> bytes:
+    return np.full(samples, n, np.int16).tobytes()
+
+
+class FakeCleaner:
+    """Marks cleaned sound by its sign and keeps one 10 ms piece back, as the real one keeps its delay."""
+
+    def __init__(self):
+        self.kept = b""
+        self.gate = threading.Event()
+        self.gate.set()
+        self.error: Exception | None = None
+
+    def reset(self):
+        self.kept = b""
+
+    def process(self, pcm, strength):
+        self.gate.wait(5)
+        if self.error:
+            raise self.error
+        data = self.kept + pcm
+        self.kept = data[-960:]
+        return (-np.frombuffer(data[:-960], np.int16)).tobytes()
+
+    def flush(self, strength):
+        out, self.kept = (-np.frombuffer(self.kept, np.int16)).tobytes(), b""
+        return out
+
+
+class Heard:
+    def __init__(self):
+        self.pcm, self.threads = b"", set()
+
+    def __call__(self, pcm):
+        self.pcm += pcm
+        self.threads.add(threading.current_thread())
+
+    @property
+    def pieces(self) -> list[int]:
+        """The number of each 10 ms piece heard; below 0 = cleaned."""
+        return [int(v) for v in np.frombuffer(self.pcm, np.int16)[::480]]
+
+
+def wait_for(cond, timeout=5.0):
+    end = time.monotonic() + timeout
+    while not cond() and time.monotonic() < end:
+        time.sleep(0.005)
+    return cond()
+
+
+@pytest.fixture
+def worker():
+    from phonecam.voice import VoiceWorker
+    made = []
+
+    def make(factory):
+        heard = Heard()
+        w = VoiceWorker(heard, factory)
+        made.append(w)
+        return w, heard
+
+    yield make
+    for w in made:
+        w.stop()
+
+
+def started(make, cleaner):
+    """A worker whose cleaner is running; pieces heard until then are 1s."""
+    w, heard = make(lambda: cleaner)
+    w.set(True, 0.8)
+    w.push(piece(1))
+    assert wait_for(lambda: w.active)
+    heard.pcm = b""
+    heard.threads.clear()
+    return w, heard
+
+
+def test_off_passes_the_same_bytes_on_the_callers_thread(worker):
+    made = []
+    w, heard = worker(lambda: made.append(1))
+    w.push(b"\x01\x02\x03\x04")
+    assert heard.pcm == b"\x01\x02\x03\x04" and heard.threads == {threading.current_thread()}
+    assert not made
+
+
+def test_the_model_loads_while_the_normal_sound_goes_on(worker):
+    gate, cleaner = threading.Event(), FakeCleaner()
+    w, heard = worker(lambda: gate.wait(5) and cleaner)
+    w.set(True, 0.8)
+    for n in (1, 2, 3):
+        w.push(piece(n))
+    assert heard.pieces == [1, 2, 3]
+    gate.set()
+    assert wait_for(lambda: w.active)
+
+
+def test_on_cleans_on_its_own_thread_in_order(worker):
+    w, heard = started(worker, FakeCleaner())
+    for n in range(1, 21):
+        w.push(piece(n))
+    assert wait_for(lambda: len(heard.pieces) == 19)
+    assert heard.pieces == [-n for n in range(1, 20)]
+    assert threading.current_thread() not in heard.threads
+
+
+def test_too_slow_falls_back_to_the_normal_sound(worker):
+    cleaner = FakeCleaner()
+    w, heard = started(worker, cleaner)
+    w.push(piece(1))
+    w.push(piece(2))
+    assert wait_for(lambda: heard.pieces == [-1])
+    cleaner.gate.clear()  # stuck from here on
+    w.push(piece(3))
+    time.sleep(0.25)
+    w.push(piece(4))
+    w.push(piece(5))
+    assert heard.pieces == [-1, 2, 3, 4, 5]
+    assert w.problem == "Noise removal stopped: this PC is too slow"
+    cleaner.gate.set()
+    time.sleep(0.05)
+    assert heard.pieces == [-1, 2, 3, 4, 5]  # its late result is not heard
+
+
+def test_a_burst_after_a_network_stall_is_not_too_slow(worker):
+    w, heard = started(worker, FakeCleaner())
+    for n in range(1, 101):  # one second at once
+        w.push(piece(n))
+    assert wait_for(lambda: len(heard.pieces) == 99)
+    assert w.problem == ""
+
+
+def test_an_error_falls_back_and_says_why(worker):
+    cleaner = FakeCleaner()
+    w, heard = started(worker, cleaner)
+    w.push(piece(1))
+    w.push(piece(2))
+    assert wait_for(lambda: heard.pieces == [-1])
+    cleaner.error = RuntimeError("boom")
+    w.push(piece(3))
+    assert wait_for(lambda: w.problem)
+    w.push(piece(4))
+    assert heard.pieces == [-1, 2, 3, 4]
+    assert w.problem == "Noise removal stopped: the model failed"
+
+
+def test_a_missing_model_is_reported_and_the_sound_goes_on(worker, tmp_path):
+    pytest.importorskip("onnxruntime")
+    from phonecam.voice import Cleaner
+    w, heard = worker(lambda: Cleaner(tmp_path))
+    w.set(True, 0.8)
+    w.push(piece(1))
+    assert wait_for(lambda: w.problem)
+    w.push(piece(2))
+    assert heard.pieces == [1, 2]
+    assert w.problem == "Noise removal stopped: the model can't be opened"
+
+
+def test_choosing_it_again_tries_again(worker):
+    cleaner = FakeCleaner()
+    cleaner.error = RuntimeError("boom")
+    w, heard = started(worker, cleaner)
+    w.push(piece(1))
+    assert wait_for(lambda: w.problem)
+    cleaner.error = None
+    w.set(True, 0.5)  # only the strength moved: still off
+    w.push(piece(2))
+    assert w.problem and not w.active
+    w.set(False, 0.5)
+    assert w.problem == ""
+    w.set(True, 0.5)
+    w.push(piece(3))
+    assert wait_for(lambda: w.active)
+
+
+def test_switching_keeps_every_sample(worker):
+    w, heard = started(worker, FakeCleaner())
+    for n in range(1, 11):
+        w.push(piece(n))
+    w.set(False, 0.8)
+    for n in range(11, 16):
+        w.push(piece(n))
+    assert wait_for(lambda: not w.active)
+    w.push(piece(16))
+    assert [abs(n) for n in heard.pieces] == list(range(1, 17))
+    assert heard.pieces[0] == -1 and heard.pieces[-1] == 16
+
+
+def test_reset_drops_waiting_sound(worker):
+    cleaner = FakeCleaner()
+    w, heard = started(worker, cleaner)
+    cleaner.gate.clear()
+    w.push(piece(1))
+    w.push(piece(2))
+    w.reset()
+    cleaner.gate.set()
+    w.push(piece(7))
+    assert wait_for(lambda: w.active)
+    w.push(piece(8))
+    w.push(piece(9))
+    assert wait_for(lambda: -8 in heard.pieces)
+    assert heard.pieces == [7, -8]
+
+
+def test_stop_ends_the_thread_and_it_can_start_again(worker):
+    w, heard = started(worker, FakeCleaner())
+    w.stop()
+    assert not [t for t in threading.enumerate() if t.name == "phonecam-voice"]
+    w.push(piece(1))
+    assert wait_for(lambda: w.active)

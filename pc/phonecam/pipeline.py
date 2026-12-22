@@ -27,7 +27,7 @@ import numpy as np
 
 from .audio import MIC_FALLBACK, AudioOut
 from .decoder import Decoder
-from . import depth, gpu, lens, peaking
+from . import depth, gpu, lens, peaking, voice
 from .lut import NV12Tables
 from .net import PhoneClient
 from .protocol import AudioPacket, VideoPacket
@@ -162,6 +162,7 @@ class Pipeline:
     ) -> None:
         self._vcam = vcam if vcam is not None else default_output()
         self._audio = audio if audio is not None else AudioOut(AUDIO_DEVICE)
+        self._voice = voice.VoiceWorker(self._sound)  # noise removal for the phone's mic
         self._decoder_factory = decoder_factory
         self._gpu_local = threading.local()  # each worker thread's gpu.GpuEffects (GL contexts are per thread)
         self._gpu_failed = False  # a GL error switches the look effects to the CPU for this session
@@ -203,6 +204,7 @@ class Pipeline:
         self._peaking: tuple[int, int, int] | None = None  # focus peaking colour on the preview (set_peaking)
         self._source = None  # the running local source (sources.py), if any
         self._recorder = None  # capture.Recorder: output frames (and the phone's mic) while it records
+        self._recorder_skip = 0  # bytes of sound the recorder must not get (set_recorder)
         self._photo = None  # a callback(nv12, w, h) waiting for the next output frame (take_photo)
 
         # queue shared by the reader thread (producer) and the decode thread (consumer)
@@ -233,6 +235,7 @@ class Pipeline:
             self._rx_bytes = 0
         self._status = {}
         self._phone_rotation = 0
+        self._voice.reset()
         self._depth_reset()
         self._stop.clear()
         self._thread = threading.Thread(target=self._decode_loop, name="phonecam-decode", daemon=True)
@@ -247,6 +250,7 @@ class Pipeline:
         client, self._client = self._client, None
         if client is not None:
             client.stop()
+        self._voice.stop()
         thread, self._thread = self._thread, None
         if thread is not None:
             self._stop.set()
@@ -307,7 +311,13 @@ class Pipeline:
     def set_recorder(self, recorder) -> None:
         """Hand every output frame (what the camera gets) and the phone's mic to `recorder`
         (capture.Recorder, add_frame / add_audio) until set back to None."""
+        # Cleaned sound comes voice.DELAY later: its first part was said before the recording began
+        self._recorder_skip = 2 * voice.DELAY if recorder is not None and self._voice.active else 0
         self._recorder = recorder
+
+    def set_voice(self, on: bool, strength: float) -> None:
+        """Noise removal for the phone's mic (camera output and recordings); `strength` 0..1."""
+        self._voice.set(on, strength)
 
     def take_photo(self, callback: Callable[[np.ndarray, int, int], None]) -> None:
         """Call `callback(nv12 copy, w, h)` with the next output frame, on the worker thread."""
@@ -516,11 +526,18 @@ class Pipeline:
             self.send_control({"cmd": "keyframe"})
 
     def on_audio(self, pkt: AudioPacket) -> None:
+        self._voice.push(pkt.pcm)
+
+    def _sound(self, pcm: bytes) -> None:
+        """The phone's sound after noise removal (voice.VoiceWorker's sink: quick, never blocks)."""
         if self._audio_ok:
-            self._audio.push(pkt.pcm)
+            self._audio.push(pcm)
         rec = self._recorder
         if rec is not None:
-            rec.add_audio(pkt.pcm)
+            skip = min(self._recorder_skip, len(pcm))
+            self._recorder_skip -= skip
+            if skip < len(pcm):
+                rec.add_audio(pcm[skip:])
 
     def on_status(self, msg: dict) -> None:
         video_off = msg.get("video") is False
@@ -905,6 +922,7 @@ class Pipeline:
         }
         if self._depth_shown:
             stats["depth"] = self._depth_shown  # where the depth model ran for the frames shown now
+        stats["voice_problem"] = self._voice.problem
         if self._source is not None:
             stats["source"] = self._source.name
         if status:  # the phone's STATUS: what it sends (its card 02) and its battery

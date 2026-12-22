@@ -2,12 +2,20 @@
 
 The model looks two frames ahead and the overlap of the frames costs one more, so cleaned sound comes DELAY samples
 (30 ms) later. `Cleaner` hides that: its output has the same samples as its input, only later in time.
+`VoiceWorker` runs it on its own thread, and passes the normal sound on whenever the cleaner can't keep up or fails.
 The model files are made by tools/make_voice_model.py. No Qt here."""
 from __future__ import annotations
 
+import collections
+import logging
+import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
+
+log = logging.getLogger("phonecam.voice")
 
 FRAME = 480  # 10 ms at 48 kHz
 DELAY = 3 * FRAME
@@ -136,3 +144,136 @@ class Cleaner:
         out = wave[:FRAME] + self._tail
         self._tail = wave[FRAME:]
         return out
+
+
+class VoiceWorker:
+    """Hands the phone's sound to `sink`: as it comes, or cleaned on this worker's thread.
+
+    `push` comes from one thread. `sink` is called with the lock held, which keeps the sound in order; it must be
+    quick and must not call back. The normal sound goes on while the model loads, and from the first sample the
+    cleaner did not give back when it fails or falls behind."""
+
+    TOO_SLOW_S = 0.2  # sound may wait this long for the cleaner
+
+    def __init__(self, sink: Callable[[bytes], None], cleaner_factory: Callable[[], Cleaner] = Cleaner) -> None:
+        self._sink = sink
+        self._factory = cleaner_factory
+        self._cond = threading.Condition()  # guards everything below
+        self._on, self._strength = False, 0.8
+        self._active = False  # sound goes through the cleaner
+        self._problem = ""
+        self._queue: collections.deque[tuple[float, bytes]] = collections.deque()  # (when it came, sound)
+        self._raw = bytearray()  # the normal sound of everything the cleaner took and did not give back yet
+        self._run = 0  # changes whenever what the cleaner is working on no longer counts
+        self._thread: threading.Thread | None = None
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    @property
+    def problem(self) -> str:
+        """Why noise removal is chosen but not running ("" = no problem)."""
+        return self._problem
+
+    def set(self, on: bool, strength: float) -> None:
+        with self._cond:
+            self._on, self._strength = on, strength
+            if not on:
+                self._problem = ""  # choosing it again tries again
+            self._cond.notify()
+
+    def push(self, pcm: bytes) -> None:
+        with self._cond:
+            if self._on and not self._problem and self._thread is None:
+                self._thread = threading.Thread(target=self._loop, name="phonecam-voice", daemon=True)
+                self._thread.start()
+            if self._active:
+                self._raw += pcm
+                now = time.monotonic()
+                self._queue.append((now, pcm))
+                if now - self._queue[0][0] > self.TOO_SLOW_S:
+                    self._fail("this PC is too slow")
+                self._cond.notify()
+            else:
+                self._sink(pcm)
+
+    def reset(self) -> None:
+        """A new connection: drop the sound still waiting, and try again after a problem."""
+        with self._cond:
+            self._raw.clear()
+            self._pass_on()
+            self._problem = ""
+            self._cond.notify()
+
+    def stop(self) -> None:
+        with self._cond:
+            thread, self._thread = self._thread, None
+            self._raw.clear()
+            self._pass_on()
+            self._cond.notify()
+        if thread is not None:
+            thread.join(timeout=2.0)
+
+    # -- with the lock held --
+
+    def _pass_on(self) -> None:
+        """From here on the normal sound, without a gap."""
+        if self._raw:
+            self._sink(bytes(self._raw))
+            self._raw.clear()
+        self._queue.clear()
+        self._active = False
+        self._run += 1
+
+    def _fail(self, reason: str) -> None:
+        log.warning("noise removal stopped: %s", reason)
+        self._problem = f"Noise removal stopped: {reason}"
+        self._pass_on()
+
+    # -- worker thread --
+
+    def _loop(self) -> None:
+        me, cleaner = threading.current_thread(), None
+
+        def work() -> bool:
+            return self._active and (bool(self._queue) or not self._on)
+
+        def wanted() -> bool:
+            return self._on and not self._active and not self._problem
+
+        while True:
+            with self._cond:
+                self._cond.wait_for(lambda: self._thread is not me or work() or wanted())
+                if self._thread is not me:
+                    return
+                run, strength, active = self._run, self._strength, self._active
+                pcm = self._queue[0][1] if self._queue else None  # stays there until it is done: its age counts
+            try:
+                if not active:
+                    cleaner = cleaner or self._factory()
+                    cleaner.reset()
+                elif pcm is not None:
+                    out = cleaner.process(pcm, strength)
+                else:
+                    out = cleaner.flush(strength)
+            except Exception:
+                log.exception("noise removal")
+                cleaner = None
+                with self._cond:
+                    if run == self._run and self._thread is me:
+                        self._fail("the model failed" if active else "the model can't be opened")
+                continue
+            with self._cond:
+                if run != self._run or self._thread is not me:
+                    continue
+                if not active:
+                    self._active = self._on
+                    continue
+                del self._raw[:len(out)]
+                if out:
+                    self._sink(out)
+                if pcm is not None:
+                    self._queue.popleft()
+                else:
+                    self._pass_on()
