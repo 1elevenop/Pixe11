@@ -73,9 +73,11 @@ final class StreamModel: ObservableObject {
     func scenePhase(_ phase: ScenePhase) {
         switch phase {
         case .background:
+            log.notice("in the background")
             inBackground = true
-            if running { close() }
+            if running { closeInBackground() }
         case .active where inBackground:
+            log.notice("back in front")
             inBackground = false
             refreshAddress()
             if running { Task { await open() } }
@@ -105,6 +107,17 @@ final class StreamModel: ObservableObject {
         }
         // Stop may have come before the start was even queued: the camera must not stay on.
         if !running || inBackground { camera.stop() }
+    }
+
+    /// iOS may pause the app at once, and then the port stays open with nobody behind it: the PC
+    /// would wait instead of trying again. So ask for the moment it takes to really close.
+    private func closeInBackground() {
+        let task = UIApplication.shared.beginBackgroundTask(withName: "close the server")
+        close()
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            UIApplication.shared.endBackgroundTask(task)
+        }
     }
 
     private func close() {

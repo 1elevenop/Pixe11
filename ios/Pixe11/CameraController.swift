@@ -4,8 +4,8 @@ import os
 
 /// The back camera: raw 1080p30 frames for the encoder, and the session for the preview.
 ///
-/// The session is set up and run on its own queue. Set the callbacks before `start`.
-final class CameraController: NSObject {
+/// Sendable by hand: the session is set up and run on its own queue. Set the callbacks before `start`.
+final class CameraController: NSObject, @unchecked Sendable {
     enum Failure: Error { case noCamera, noFormat }
 
     static let size = SizeCap(width: 1920, height: 1080, maxFps: 30)

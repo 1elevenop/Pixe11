@@ -50,7 +50,9 @@ final class StreamListener {
     }
 
     private func close() {
-        listener?.stateUpdateHandler = nil
+        listener?.stateUpdateHandler = { [log] state in
+            if case .cancelled = state { log.notice("port closed") }
+        }
         listener?.newConnectionHandler = nil
         listener?.cancel()
         listener = nil
@@ -79,6 +81,7 @@ final class StreamListener {
         switch state {
         case .ready:
             waited = nil
+            log.notice("port open")
             onProblem(.portInUse, false)
             onProblem(.localNetworkDenied, false)
         case .waiting(let error):

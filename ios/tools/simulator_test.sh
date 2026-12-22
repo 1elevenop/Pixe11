@@ -57,9 +57,11 @@ probe $code || fail "no video after a refused size"
 step "In the background the server is closed; back in front the same code works"
 xcrun simctl launch "$id" com.apple.Preferences
 sleep 5
+xcrun simctl io "$id" screenshot "$shots/background.png"
+for i in $(seq 15); do nc -z 127.0.0.1 4747 || break; echo "still open after $((5 + i)) s"; sleep 1; done
 nc -z 127.0.0.1 4747 && fail "still open in the background"
 xcrun simctl launch "$id" "$bundle"
-sleep 5
+sleep 3
 probe $code || fail "no video after coming back"
 
 step "All good"

@@ -43,7 +43,7 @@ drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.
   (`docs/android-release.md`). The user's phones run the release build: install the release APK over it to keep
   the pairing code and settings; a debug APK has a different signature and needs an uninstall first (resets them).
 
-iPhone (from the repo root): `swift test --package-path ios/PhoneCamKit` runs on Linux and on a Mac. The app itself compiles only with Xcode; GitHub builds it (`ci-ios.yml`) and keeps simulator screenshots.
+iPhone (from the repo root): `swift test --package-path ios/PhoneCamKit` runs on Linux and on a Mac. The app itself compiles only with Xcode; GitHub builds it (`ci-ios.yml`), runs it in the simulator with a test picture and connects `probe_phone.py` to it (`ios/tools/simulator_test.sh`).
 
 Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (one UAC prompt; `-Uninstall` removes both). On Windows 11 they also build and install the Media Foundation camera (`build_mfcam.ps1`, `install_mfcam.ps1`); `-WindowsCameraOnly` installs it alone (Windows serves a virtual camera to one app at a time, so the DirectShow camera stays by default). Installing stops Frame Server, which interrupts any camera in use. Installing also lists "Pixe11" in Windows' installed apps (HKLM `...\Uninstall\Pixe11`, scripts copied to `C:\Program Files\Pixe11\uninstall`); its Uninstall removes the cameras and the listing, not the portable app folder.
 
