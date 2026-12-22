@@ -1,0 +1,3 @@
+// Copy this file to Signing.xcconfig and put in your team id (10 characters).
+// Xcode: Settings > Accounts > your Apple account. Or developer.apple.com > Membership details.
+DEVELOPMENT_TEAM = XXXXXXXXXX

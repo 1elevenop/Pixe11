@@ -16,6 +16,7 @@ Writes:
   16-256 px), mascot-figure.png (transparent, for empty states)
 - android res: launcher foreground/monochrome per density, the in-app mark, the notification icon and
   the mascot figure
+- ios: the app icon (1024 px, square and opaque, as Apple wants; iOS rounds it)
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "art" / "mascot"
 PC_ASSETS = ROOT / "pc" / "phonecam" / "assets"
 RES = ROOT / "android" / "app" / "src" / "main" / "res"
+IOS_ICON = ROOT / "ios" / "Pixe11" / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon.png"
 DENSITIES = {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4.0}
 
 
@@ -204,6 +206,9 @@ def main() -> None:
     save(rounded(scaled(head, 192, 192)), RES / "drawable-nodpi" / "ic_pixe11_logo.png")
     save(fig.scaledToHeight(360, Qt.TransformationMode.SmoothTransformation),
          RES / "drawable-nodpi" / "mascot_figure.png")
+
+    print("iPhone")
+    save(scaled(head, 1024, 1024).convertToFormat(QImage.Format.Format_RGB888), IOS_ICON)
 
 
 def scaled_np(a: np.ndarray, size: int) -> np.ndarray:
