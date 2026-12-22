@@ -1816,6 +1816,55 @@ def test_photo_and_recording_from_the_capture_bar(qapp, settings, fake_phone, tm
         win.close()
 
 
+def test_a_recording_that_fails_stops_and_says_why(qapp, settings, fake_phone, tmp_path):
+    settings.setValue("capture/videos_dir", str(tmp_path / "videos"))
+    win, _ = make_window(settings)
+    bar = win.capture_bar
+    try:
+        win.connect_to(f"127.0.0.1:{fake_phone.port}", fake_phone.code)
+        assert pump(qapp, bar.photo_button.isEnabled, 5.0)
+        win.toggle_recording()
+        pump(qapp, lambda: False, 1.0)
+        win._rec_tick.start(60_000)  # this test calls the tick itself
+        win._show_recording()
+        assert win._rec_tick.isActive() and bar.record_button.recording  # all is well: it goes on
+        win._recorder.failed = "No space left on device"
+        win._show_recording()
+        assert not win._rec_tick.isActive() and not bar.record_button.recording
+        assert pump(qapp, lambda: not win._saving_video, 10.0)
+        [video] = list((tmp_path / "videos").glob("*.mp4"))
+        assert bar.saved_label.text() == (
+            f"Recording stopped: No space left on device. The part before that is in {video.name}.")
+        assert bar.saved_label.property("role") == "error"
+        assert bar.open_button.isVisibleTo(win) and win._last_capture == video
+        assert not win._recorder.recording and bar.record_button.isEnabled()  # a new one can start
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize("at_stop, start", [(False, "Recording stopped"), (True, "The recording could not be finished")])
+@pytest.mark.parametrize("playable, kept, end", [
+    (True, True, "The part before that is in a.mp4."),
+    (False, True, "a.mp4 may not play."),
+    (False, False, "Nothing could be saved."),
+])
+def test_a_recording_error_says_what_is_left(qapp, settings, tmp_path, at_stop, start, playable, kept, end):
+    from phonecam.capture import RecordingResult
+
+    win, _ = make_window(settings)
+    bar, photo, video = win.capture_bar, tmp_path / "photo.png", tmp_path / "a.mp4"
+    try:
+        win._on_photo_saved(str(photo), "")  # an earlier capture, with its folder button
+        win._on_recording_done(RecordingResult(video, 1.0, 30, 0, "libx264", "No space left on device",
+                                               at_stop=at_stop, playable=playable, kept=kept))
+        assert bar.saved_label.text() == f"{start}: No space left on device. {end}"
+        assert bar.saved_label.property("role") == "error"
+        assert bar.open_button.isVisibleTo(win) == kept
+        assert win._last_capture == (video if kept else photo)
+    finally:
+        win.close()
+
+
 def test_capture_folders_default_to_pictures_and_videos(qapp, settings, tmp_path):
     from phonecam import capture
 
