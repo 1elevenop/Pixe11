@@ -1311,14 +1311,13 @@ class MainWindow(QMainWindow):
         self._update_capture()
         if result is None:
             return
-        if result.error and not result.frames:
-            self.capture_bar.show_saved(f"Video not saved properly: {result.error}", error=True)
-            return
-        self._last_capture = result.path
+        if result.kept:
+            self._last_capture = result.path
         if result.error:
-            self.capture_bar.show_saved(
-                f"Recording stopped: {result.error}. The part before that is in {result.path.name}.", error=True)
-            self.capture_bar.open_button.show()
+            start = "The recording could not be finished" if result.at_stop else "Recording stopped"
+            end = (f"The part before that is in {result.path.name}." if result.playable
+                   else f"{result.path.name} may not play." if result.kept else "Nothing could be saved.")
+            self.capture_bar.show_saved(f"{start}: {result.error}. {end}", error=True, openable=result.kept)
             return
         dropped = f" · {result.dropped} frames dropped" if result.dropped else ""
         self.capture_bar.show_saved(f"Saved {result.path.name} · {format_duration(result.seconds)}{dropped}",

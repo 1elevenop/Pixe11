@@ -6,13 +6,15 @@
   pipeline's worker thread and audio from the network thread; both only queue, and one encoder thread does
   the work, so recording never slows the live camera. When the encoder can't keep up, frames are dropped
   from the recording (counted), never from the camera. The file is written in parts of about 1 s, so it
-  opens even when the app ends in the middle of a recording; `stop` makes it an ordinary MP4.
+  opens even when the app ends in the middle of a recording; `stop` makes it an ordinary MP4. After an
+  error `check_after_error` finds out what the file still has.
 - `SoundTrack` puts the sound at its place in the video: silence where the mic was off.
 
 No Qt here; the UI picks the folders (`default_photos_dir` / `default_videos_dir`).
 """
 from __future__ import annotations
 
+import io
 import logging
 import os
 import queue
@@ -32,7 +34,8 @@ AUDIO_RATE = 48000  # the phone's mic: 48 kHz mono s16 (audio.RATE)
 VIDEO_QUEUE = 8  # output frames waiting for the encoder before new ones are dropped from the recording
 SOUND_WAITING = 6000  # chunks of sound (the phone sends 10 ms each) that wait at most; then the oldest go
 PAUSE_S = 0.5  # no new frame for this long: the sound is written without one
-FAILED_WAIT_S = 5.0  # stop() after an error: how long the file may take to close
+FAILED_WAIT_S = 5.0  # stop() after an error: how long the file may take to close and to be checked
+EMPTY_BYTES = 4096  # check_after_error never deletes a file of this size or more
 # FFmpeg writes a file that is complete after every part of 1 s, and makes it an ordinary MP4 at the end.
 # flush_packets: each part goes to the disk at once (a still picture would stay in FFmpeg's buffer for long).
 FILE_OPTIONS = {"movflags": "+hybrid_fragmented", "frag_duration": "1000000", "flush_packets": "1"}
@@ -115,6 +118,50 @@ class RecordingResult:
     dropped: int  # frames the encoder couldn't keep up with (left out of the file, not the camera)
     encoder: str
     error: str = ""
+    at_stop: bool = False  # the error came while stop() finished the file, not before
+    playable: bool = True  # after an error: a picture could be read from the file
+    kept: bool = True  # False: the error left nothing in the file, and it was deleted
+
+
+def check_after_error(path: Path) -> tuple[bool, bool]:
+    """What an error left of the recording `path`: (playable, kept) of RecordingResult. A file with nothing in
+    it is deleted, but only a small one whose own bytes say so. Even 1 s of a still picture is a small file,
+    so when the check itself fails (a virus scanner holds the file, the drive is gone) the file stays."""
+    try:
+        size = path.stat().st_size
+        if size >= EMPTY_BYTES:
+            return _has_picture(str(path)), True
+        with open(path, "rb", buffering=0) as f:
+            data = f.read(size)
+        if len(data) < size:
+            raise OSError("the file could not be read to its end")
+        if _has_picture(io.BytesIO(data)):  # from memory: here only the content can make it fail
+            return True, True
+    except FileNotFoundError:
+        return False, not path.parent.exists()  # with its folder gone too, the file may be on the lost drive
+    except Exception as e:
+        log.warning("%s could not be checked (%s)", path, e)
+        return False, True
+    try:
+        path.unlink()
+    except OSError as e:
+        log.info("%s is empty and could not be deleted (%s)", path, e)
+    return False, False
+
+
+def _has_picture(file) -> bool:
+    """Whether the first picture of a video (a path or a file object) can be decoded. Reads only the start of
+    the file (ignidx: FFmpeg does not look for all its parts). Raises when the file can't be read."""
+    try:
+        with av.open(file, options={"fflags": "+ignidx"}) as c:
+            return next(c.decode(video=0), None) is not None
+    except (av.InvalidDataError, av.EOFError):
+        return False
+
+
+def _reason(e: Exception) -> str:
+    """Why it failed, in short: "No space left on device", without the number and the path."""
+    return getattr(e, "strerror", None) or str(e) or type(e).__name__
 
 
 class SoundTrack:
@@ -186,7 +233,8 @@ class Recorder:
         self._lock = threading.Lock()
         self._q: queue.Queue | None = None
         self._thread: threading.Thread | None = None
-        # (time it came, PCM) waiting for the encoder thread, also before the first frame (guarded by _lock)
+        # (time it came, PCM) waiting for the encoder thread, also before the first frame (guarded by _lock).
+        # Each recording has its own, like _q: a thread that stop() gave up on can't take a later one's sound.
         self._audio: deque[tuple[float, bytes]] = deque(maxlen=SOUND_WAITING)
         self._result: RecordingResult | None = None
         self._dropped = 0
@@ -227,8 +275,8 @@ class Recorder:
             self._audio = deque(maxlen=SOUND_WAITING)
         self._q = queue.Queue(VIDEO_QUEUE)
         self.started_at = time.monotonic()
-        self._thread = threading.Thread(target=self._run, args=(container, vstream, astream, w, h, self._q),
-                                        name="phonecam-recorder", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="phonecam-recorder", daemon=True,
+                                        args=(path, container, vstream, astream, w, h, self._q, self._audio))
         self._thread.start()
         log.info("recording %dx%d @ %d fps with %s%s to %s", w, h, fps, name, " + AAC" if audio else "", path)
         return path
@@ -272,6 +320,7 @@ class Recorder:
         q, thread = self._q, self._thread
         if q is None or thread is None:
             return None
+        at_stop = not self.failed  # else the recording had ended before
         while thread.is_alive():  # the end marker; the queue may be full while the encoder drains it
             try:
                 q.put(None, timeout=0.2)
@@ -280,9 +329,13 @@ class Recorder:
                 if self.failed:  # nothing is taken from the queue any more
                     break
         thread.join(timeout=FAILED_WAIT_S if self.failed else 30)
-        self._q = self._thread = None
-        result = self._result or RecordingResult(self.path, 0.0, 0, self._dropped, self.encoder,
-                                                 self.failed or "the encoder did not finish")
+        with self._lock:
+            self._q = self._thread = None
+            result = self._result
+        if result is None:  # the thread hangs, so nobody knows what is in the file
+            result = RecordingResult(self.path, 0.0, 0, self._dropped, self.encoder,
+                                     self.failed or "the encoder did not finish", playable=False)
+        result.at_stop = at_stop and bool(result.error)
         self._dropped = 0
         log.info("recording finished: %s, %.1f s, %d frames, %d dropped%s", result.path, result.seconds,
                  result.frames, result.dropped, f", error: {result.error}" if result.error else "")
@@ -290,7 +343,8 @@ class Recorder:
 
     # -- encoder thread ------------------------------------------------------
 
-    def _run(self, container, vstream, astream, w: int, h: int, q: queue.Queue) -> None:
+    def _run(self, path: Path, container, vstream, astream, w: int, h: int, q: queue.Queue,
+             audio: deque[tuple[float, bytes]]) -> None:
         frames, last_pts, t0, error = 0, -1, None, ""
         t, sound, samples = 0.0, None, 0  # the last frame's time, SoundTrack, audio samples written
         pix = vstream.codec_context.pix_fmt
@@ -299,8 +353,8 @@ class Recorder:
                 try:
                     item = q.get(timeout=PAUSE_S)
                 except queue.Empty:
-                    if sound is not None and self._audio:  # the video pauses, the sound goes on
-                        samples = self._write_audio(container, astream, sound, samples, time.monotonic())
+                    if sound is not None and audio:  # the video pauses, the sound goes on
+                        samples = self._write_audio(container, astream, audio, sound, samples, time.monotonic())
                     continue
                 if item is None:
                     break
@@ -320,38 +374,43 @@ class Recorder:
                     container.mux(packet)
                 frames += 1
                 if sound is not None:
-                    samples = self._write_audio(container, astream, sound, samples, t)
+                    samples = self._write_audio(container, astream, audio, sound, samples, t)
             for packet in vstream.encode(None):
                 container.mux(packet)
             if sound is not None:
-                self._write_audio(container, astream, sound, samples, t, final=True)
+                self._write_audio(container, astream, audio, sound, samples, t, final=True)
                 for packet in astream.encode(None):
                     container.mux(packet)
         except Exception as e:
             log.exception("recording failed")
             # Before the file is closed, which can take long on a drive that has a problem
-            error = getattr(e, "strerror", None) or str(e) or type(e).__name__
+            error = _reason(e)
             if self._thread is threading.current_thread():
                 self.failed = error
         finally:
             try:
                 container.close()
             except Exception as e:
-                error = error or f"could not finish the file ({e})"
+                log.warning("could not finish %s (%s)", path, e)
+                error = error or _reason(e)
         if self._thread is not threading.current_thread():
             return  # stop() gave up on this file: the fields may belong to a newer recording
         error = self.failed or error
         if frames == 0 and not error:
             error = "no video arrived while recording"
-            Path(self.path).unlink(missing_ok=True)
-        seconds = max(last_pts, 0) / 1000
-        self._result = RecordingResult(self.path, seconds, frames, self._dropped, self.encoder, error)
+        playable, kept = check_after_error(path) if error else (True, True)
+        result = RecordingResult(path, max(last_pts, 0) / 1000, frames, self._dropped, self.encoder, error,
+                                 playable=playable, kept=kept)
+        with self._lock:
+            if self._thread is threading.current_thread():  # stop() did not give up during the check
+                self._result = result
 
-    def _write_audio(self, container, astream, sound: SoundTrack, samples: int, now: float,
-                     final: bool = False) -> int:
+    def _write_audio(self, container, astream, audio: deque[tuple[float, bytes]], sound: SoundTrack, samples: int,
+                     now: float, final: bool = False) -> int:
         """Write the sound that is due at `now`, after the `samples` written so far; returns the new count."""
         with self._lock:
-            chunks, self._audio = self._audio, deque(maxlen=SOUND_WAITING)
+            chunks = list(audio)
+            audio.clear()
         for t, pcm in chunks:
             sound.add(t, pcm)
         for piece in sound.take(now, final):

@@ -121,10 +121,10 @@ class CaptureBar(QWidget):
         set_props(self.time_label, role="error" if on else "")
 
     def show_saved(self, text: str, error: bool = False, openable: bool = False) -> None:
-        """A line under the buttons; `openable` (a file was saved) shows Open folder beside it."""
+        """A line under the buttons; `openable` (there is a file to see, also after an error) shows Open folder."""
         set_props(self.saved_label, role="error" if error else "hint")
         self.saved_label.setText(text)
-        self.open_button.setVisible(openable and not error)
+        self.open_button.setVisible(openable)
 
     def refresh_art(self) -> None:
         self.photo_button.update()

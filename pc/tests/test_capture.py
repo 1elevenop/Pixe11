@@ -1,3 +1,4 @@
+import io
 import os
 import random
 import subprocess
@@ -63,6 +64,7 @@ def test_recording_writes_h264_and_aac(tmp_path):
     rec, path, res = record(tmp_path, ("libx264",), [(320, 180)])
     assert not rec.recording
     assert res.error == "" and res.path == path and res.encoder == "libx264"
+    assert res.playable and res.kept and not res.at_stop
     assert res.frames >= 10 and res.dropped == 0
     with av.open(str(path)) as c:
         v, a = c.streams.video[0], c.streams.audio[0]
@@ -119,7 +121,8 @@ def test_a_recording_without_frames_is_an_error_not_an_empty_file(tmp_path):
     rec = capture.Recorder(("libx264",))
     path = rec.start(tmp_path, 160, 90, 30, audio=False)
     res = rec.stop()
-    assert res.error and res.frames == 0 and not path.exists()
+    assert res.error == "no video arrived while recording" and res.frames == 0
+    assert not res.playable and not res.kept and not path.exists()
 
 
 # -- a crash, and a disk error -----------------------------------------------
@@ -184,7 +187,7 @@ def seconds_that_play(path):
 
 @pytest.mark.parametrize("mic", ["no mic", "sound", "silent mic"])
 def test_killed_recording_opens(killed_recordings, mic):
-    assert seconds_that_play(killed_recordings[mic]) >= 3.0
+    assert seconds_that_play(killed_recordings[mic]) >= 4.5  # of 9: with a silent mic about 5.1
 
 
 def mp4_boxes(path):
@@ -249,6 +252,7 @@ def test_a_write_error_shows_at_once(tmp_path, monkeypatch):
     res = rec.stop()
     assert time.monotonic() - t < 2.0
     assert res.error == "No space left on device" and res.frames >= 30 and not rec.recording
+    assert res.playable and not res.at_stop
     assert seconds_that_play(path) > 0  # the part before the error is there
 
     rec.start(tmp_path, 160, 90, 30, audio=False)
@@ -257,13 +261,21 @@ def test_a_write_error_shows_at_once(tmp_path, monkeypatch):
     assert rec.stop().error == ""
 
 
-def test_stop_does_not_wait_for_a_disk_that_hangs(tmp_path, monkeypatch):
+@pytest.mark.parametrize("hangs_in", ["close", "check"])
+def test_stop_does_not_wait_for_a_disk_that_hangs(tmp_path, monkeypatch, hangs_in):
     class HangingDisk(FullDisk):
         def close(self):
-            closing.wait(20)
+            if hangs_in == "close":
+                closing.wait(20)
             self._container.close()
 
-    closing, real_open = threading.Event(), av.open
+    def check(path):
+        if hangs_in == "check":
+            closing.wait(20)
+        return real_check(path)
+
+    closing, real_open, real_check = threading.Event(), av.open, capture.check_after_error
+    monkeypatch.setattr(capture, "check_after_error", check)
     monkeypatch.setattr(capture, "FAILED_WAIT_S", 0.3)
     rec = capture.Recorder(("libx264",))
     with monkeypatch.context() as m:
@@ -280,6 +292,7 @@ def test_stop_does_not_wait_for_a_disk_that_hangs(tmp_path, monkeypatch):
     try:
         assert time.monotonic() - t < 2.0
         assert res.error == "No space left on device" and not rec.recording
+        assert not res.playable and res.kept  # nobody could look into the file
 
         path = rec.start(tmp_path, 160, 90, 30, audio=False)  # the old file closes while a new one is recorded
         closing.set()
@@ -310,7 +323,8 @@ def test_an_error_after_stop_gave_up_is_not_the_next_recordings_error(tmp_path, 
     rec._q.put(None)
     assert writing.wait(5)
     monkeypatch.setattr(thread, "join", lambda timeout=None: None)  # as if stop() had waited its 30 s
-    assert rec.stop().error == "the encoder did not finish"
+    res = rec.stop()
+    assert res.error == "the encoder did not finish" and res.at_stop and not res.playable and res.kept
     try:
         path = rec.start(tmp_path, 160, 90, 30, audio=False)
         answer.set()
@@ -321,6 +335,162 @@ def test_an_error_after_stop_gave_up_is_not_the_next_recordings_error(tmp_path, 
         assert (res.path, res.frames, res.error) == (path, 1, "")
     finally:
         answer.set()
+
+
+def test_sound_goes_into_its_own_recording_only(tmp_path, monkeypatch):
+    class WaitingDisk(FullDisk):
+        def mux(self, packet):
+            writing.set()
+            answer.wait(20)
+            self._container.mux(packet)
+
+    writing, answer, real_open = threading.Event(), threading.Event(), av.open
+    rec = capture.Recorder(("libx264",))
+    with monkeypatch.context() as m:
+        m.setattr(capture.av, "open", lambda *a, **k: WaitingDisk(real_open(*a, **k), 0))
+        rec.start(tmp_path, 160, 90, 30, audio=True)
+    rec.add_frame(grey_nv12(160, 90), 160, 90)
+    thread = rec._thread
+    rec._q.put(None)
+    assert writing.wait(5)
+    monkeypatch.setattr(thread, "join", lambda timeout=None: None)  # as if stop() had waited its 30 s
+    rec.stop()
+    try:
+        rec.start(tmp_path, 160, 90, 30, audio=True)
+        for _ in range(50):
+            rec.add_audio(LOUD)
+        answer.set()  # the drive answers: the first recording is written to its end
+        threading.Thread.join(thread, 10)
+        assert not thread.is_alive() and len(rec._audio) == 50
+        rec.add_frame(grey_nv12(160, 90), 160, 90)
+        assert rec.stop().error == ""
+    finally:
+        answer.set()
+
+
+class SmallDisk(io.FileIO):
+    """The file of a recording on a disk with `room` bytes: then it can't grow, only what is there can change."""
+
+    def __init__(self, path, room):
+        super().__init__(path, "w")
+        self.room = room
+
+    def write(self, data):
+        if self.tell() + len(data) > self.room:
+            raise OSError(28, "No space left on device")
+        return super().write(data)
+
+
+class OnSmallDisk:
+    """A container that writes to a SmallDisk and closes it at its end, like a file that FFmpeg opened."""
+
+    def __init__(self, container, disk):
+        self._container, self._disk = container, disk
+
+    def __getattr__(self, name):
+        return getattr(self._container, name)
+
+    def close(self):
+        try:
+            self._container.close()
+        finally:
+            self._disk.close()
+
+
+def start_on_small_disk(monkeypatch, rec, folder, room, audio=False):
+    """rec.start(); FFmpeg itself meets the full disk, while it writes. Returns the path and the SmallDisk."""
+    real_open, disks = av.open, []
+
+    def open_on_disk(path, mode, options):
+        disks.append(SmallDisk(path, room))
+        return OnSmallDisk(real_open(disks[0], mode, format="mp4", options=options), disks[0])
+
+    with monkeypatch.context() as m:
+        m.setattr(capture.av, "open", open_on_disk)
+        path = rec.start(folder, 160, 90, 30, audio=audio)
+    return path, disks[0]
+
+
+@pytest.mark.parametrize("audio, room, plays", [
+    pytest.param(False, 1000, False, id="before the first part"),
+    pytest.param(True, 1000, False, id="before the first part, silent mic"),
+    pytest.param(False, 5000, True, id="after some parts"),
+])
+def test_after_a_write_error_the_result_says_what_is_left(tmp_path, monkeypatch, audio, room, plays):
+    rec = capture.Recorder(("libx264",))
+    path, _disk = start_on_small_disk(monkeypatch, rec, tmp_path, room, audio)
+    record_live(rec, 12.0)
+    assert rec.failed == "No space left on device"
+    res = rec.stop()
+    assert res.error == "No space left on device" and res.frames > 0 and not res.at_stop
+    assert (res.playable, res.kept, path.exists()) == (plays, plays, plays)
+    if plays:
+        assert seconds_that_play(path) > 0.8
+
+
+@pytest.mark.parametrize("seconds, plays", [
+    pytest.param(0.5, False, id="in the first part"),
+    pytest.param(1.2, False, id="in the encoder's last pictures"),  # they come at stop(), and end the first part
+    pytest.param(3.0, True, id="after some parts"),
+])
+def test_an_error_at_stop_has_a_short_reason(tmp_path, monkeypatch, seconds, plays):
+    rec = capture.Recorder(("libx264",))
+    path, disk = start_on_small_disk(monkeypatch, rec, tmp_path, 1 << 40)
+    record_live(rec, seconds)
+    disk.room = max(1000, path.stat().st_size)
+    res = rec.stop()
+    assert res.error == "No space left on device" and res.at_stop
+    assert (res.playable, res.kept, path.exists()) == (plays, plays, plays)
+    if plays:
+        assert seconds_that_play(path) > 0.8
+
+
+def test_a_file_that_was_never_made_is_not_kept(tmp_path):
+    assert capture.check_after_error(tmp_path / "a.mp4") == (False, False)
+    assert capture.check_after_error(tmp_path / "no such drive" / "a.mp4") == (False, True)  # nobody knows
+
+
+@pytest.mark.parametrize("size, kept", [(0, False), (4095, False), (4096, True), (100_000, True)])
+def test_only_a_small_file_with_nothing_in_it_is_deleted(tmp_path, size, kept):
+    path = tmp_path / "a.mp4"
+    path.write_bytes(bytes(size))
+    assert capture.check_after_error(path) == (False, kept) and path.exists() == kept
+
+
+def test_a_small_recording_that_can_not_be_read_now_is_kept(tmp_path):
+    import _winapi
+    import msvcrt
+
+    _rec, path, _res = record(tmp_path, ("libx264",), [(160, 90)], audio=False)
+    assert path.stat().st_size < 4096
+    # Another program reads the file, as a virus scanner does: it could be deleted, but not read
+    handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ | _winapi.GENERIC_WRITE, 7, 0,  # 7: share all
+                                _winapi.OPEN_EXISTING, 0, 0)
+    with open(msvcrt.open_osfhandle(handle, os.O_RDWR), "r+b", buffering=0) as scanner:
+        msvcrt.locking(scanner.fileno(), msvcrt.LK_NBLCK, 4096)
+        assert capture.check_after_error(path) == (False, True)
+        msvcrt.locking(scanner.fileno(), msvcrt.LK_UNLCK, 4096)
+    assert capture.check_after_error(path) == (True, True) and seconds_that_play(path) > 0
+
+
+def test_the_check_reads_only_the_start_of_a_long_recording(tmp_path, monkeypatch):
+    class CountedFile(io.FileIO):
+        def read(self, size=-1):
+            data = super().read(size)
+            was_read.append(len(data))
+            return data
+
+    rec, real_open, was_read = capture.Recorder(("libx264",)), av.open, []
+    monkeypatch.setitem(capture.FILE_OPTIONS, "frag_duration", "20000")  # many parts, like a long recording
+    path, disk = start_on_small_disk(monkeypatch, rec, tmp_path, 1 << 40)
+    record_live(rec, 3.0)
+    disk.room = path.stat().st_size
+    assert rec.stop().playable
+    with open(path, "ab") as f:
+        f.write(path.read_bytes()[-20_000:] * 200)
+    monkeypatch.setattr(capture.av, "open", lambda file, **k: real_open(CountedFile(file), **k))
+    assert capture.check_after_error(path) == (True, True)
+    assert 0 < sum(was_read) < 500_000 < path.stat().st_size
 
 
 # -- the sound's place in the video ------------------------------------------
@@ -455,9 +625,10 @@ LOUD = (8000 * np.sin(2 * np.pi * 1000 * np.arange(CHUNK) / 48000)).astype(np.in
 
 
 def record_live(rec, seconds, video=lambda t: True, mic=lambda t: None):
-    """Give `rec` 30 frames and 100 chunks a second in real time; `video(t)` / `mic(t)` say what there is at t."""
+    """Give `rec` 30 frames and 100 chunks a second in real time; `video(t)` / `mic(t)` say what there is at t. It ends
+    when the recording fails."""
     start, frames, chunks = time.monotonic(), 0, 0
-    while (t := time.monotonic() - start) < seconds:
+    while (t := time.monotonic() - start) < seconds and not rec.failed:
         if frames <= t * 30:
             frames += 1
             if video(t):

@@ -1695,14 +1695,25 @@ def test_a_recording_that_fails_stops_and_says_why(qapp, settings, fake_phone, t
         win.close()
 
 
-def test_a_recording_that_fails_before_the_first_frame_offers_no_file(qapp, settings, tmp_path):
+@pytest.mark.parametrize("at_stop, start", [(False, "Recording stopped"), (True, "The recording could not be finished")])
+@pytest.mark.parametrize("playable, kept, end", [
+    (True, True, "The part before that is in a.mp4."),
+    (False, True, "a.mp4 may not play."),
+    (False, False, "Nothing could be saved."),
+])
+def test_a_recording_error_says_what_is_left(qapp, settings, tmp_path, at_stop, start, playable, kept, end):
     from phonecam.capture import RecordingResult
 
     win, _ = make_window(settings)
+    bar, photo, video = win.capture_bar, tmp_path / "photo.png", tmp_path / "a.mp4"
     try:
-        win._on_recording_done(RecordingResult(tmp_path / "a.mp4", 0.0, 0, 0, "libx264", "No space left on device"))
-        assert win.capture_bar.saved_label.text() == "Video not saved properly: No space left on device"
-        assert not win.capture_bar.open_button.isVisibleTo(win) and win._last_capture is None
+        win._on_photo_saved(str(photo), "")  # an earlier capture, with its folder button
+        win._on_recording_done(RecordingResult(video, 1.0, 30, 0, "libx264", "No space left on device",
+                                               at_stop=at_stop, playable=playable, kept=kept))
+        assert bar.saved_label.text() == f"{start}: No space left on device. {end}"
+        assert bar.saved_label.property("role") == "error"
+        assert bar.open_button.isVisibleTo(win) == kept
+        assert win._last_capture == (video if kept else photo)
     finally:
         win.close()
 
