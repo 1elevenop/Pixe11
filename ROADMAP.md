@@ -44,6 +44,11 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 - ❌ PC card 02: one "Voice" choice (Off / Noise removal / Noise + echo removal) and a Strength slider, greyed out with
   a reason when nothing supported is there; tests, screenshots, README table
 
+**iPhone app** (requested 2026-12-22; design: `docs/superpowers/specs/2026-12-22-ios-app-design.md`, plain Swift)
+- ❌ Step 1: Wi-Fi video with pairing, 1080p30
+- ❌ Step 2: mic, lenses, camera controls, HEVC, 4K and 60 fps
+- ❌ Step 3: USB cable on the PC, TestFlight and the App Store
+
 **Smaller**
 - ❌ Re-upload `docs/media-kit/social/social-preview.jpg` as the repo's social preview if it should match the current
   render exactly (GitHub has no API for it)
