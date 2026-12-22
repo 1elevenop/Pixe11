@@ -6,13 +6,6 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 
 ## Open
 
-**Needs the phones**
-- ❌ **Battery saving with the mic off** (§8 B; the feature itself is built, checked on the Redmi): 30 min of
-  1080p30 with and without the mic on the S25 Ultra and the Redmi, battery charged and unplugged. "Without the mic"
-  means the phone's own Microphone switch (card 02 "Send to PC", STATUS `audio:false`), not the PC's
-  `mic{on:false}`, which only sends silence. The S25 reports `current now` (uA) and voltage in `dumpsys battery`;
-  its charge counter moves in 1% steps, so sample the current every few seconds
-
 **Needs a decision from you**
 - ❌ Keep or remove `docs/superpowers/` and `CLAUDE.md` in the public repo (it is already public; removing them now
   doesn't take them out of the history)
@@ -30,8 +23,18 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 - ✅ Route 1, USB tethering (no developer mode), built 2026-12-22, `pc/phonecam/tether.py`: card 01 lists the phone as
   "Phone (USB tethering)" from Windows' adapter list, warns when Windows sends the PC's internet through the phone,
   and **Keep internet on Wi-Fi** raises that adapter's metric (one UAC prompt). The phone shows its USB address
-- ❌ Check route 1 on Windows with the Redmi and the S25 Ultra: listed with USB debugging off, streams, the warning
-  shows and clears, a replug is found again, the phone shows its address
+- ✅ Route 1 on the user's PC, 2026-12-22 (Ethernet, not Wi-Fi). Redmi, USB debugging off: listed, 1080p30 streams, the
+  metric change holds through a replug, and the video is back by itself 10 s after tethering is on again (same address).
+  Samsung phone: listed, streams, the warning shows and clears
+- ✅ Two faults found there and fixed: the PC's IPv6 internet stayed on the Samsung with no warning (Ethernet had no IPv6,
+  so the metric could not help); and a new phone was not listed while Pixe11 was reconnecting to another one
+- ✅ Phone card 01: **Turn on USB tethering** opens Android's page while a PC is on the cable (Android turns tethering off
+  at every unplug, and an app may not turn it on)
+- ✅ Checked on the S25 Ultra, 2026-12-22: that button opens the right page; the phone shows its USB address with Wi-Fi off;
+  after **Keep internet on Wi-Fi** Windows uses the phone for neither IPv4 nor IPv6 (the IPv6 route stays listed, but
+  ignored); after a replug those settings hold and the 1080p30 video is back by itself 5 s after tethering is on again
+- ✅ Checked on the Redmi, 2026-12-22: that button opens the right page, the phone shows its USB address with Wi-Fi off, and
+  the PC lists it while Pixe11 is reconnecting to the S25 Ultra
 - ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 over the cable (the S25 Ultra too)
 
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)

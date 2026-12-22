@@ -25,6 +25,8 @@ import android.widget.TextView
 import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
+import dev.phonecam.net.UsbCableWatcher
+import dev.phonecam.net.openTetherSettings
 import dev.phonecam.ui.AspectSurfaceView
 import dev.phonecam.ui.CornerBracketsDrawable
 import dev.phonecam.ui.DotGridDrawable
@@ -46,6 +48,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var previewPath: TextView
     private lateinit var previewCover: View
     private lateinit var address: TextView
+    private lateinit var tether: Button
     private lateinit var codeView: TextView
     private lateinit var status: TextView
     private lateinit var dimOverlay: View
@@ -76,6 +79,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         render()
     }
 
+    private val usbCable by lazy { UsbCableWatcher(this) { render() } }
     private var service: StreamService? = null
     private var bound = false
     private var surfaceReady = false
@@ -115,6 +119,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         paintBackdrop()
         previewCover = findViewById(R.id.previewCover)
         address = findViewById(R.id.address)
+        tether = findViewById(R.id.tether)
+        tether.setOnClickListener {
+            if (!openTetherSettings(this))
+                Toast.makeText(this, "Open Settings and search for USB tethering", Toast.LENGTH_LONG).show()
+        }
         codeView = findViewById(R.id.code)
         status = findViewById(R.id.status)
         dimOverlay = findViewById(R.id.dimOverlay)
@@ -267,6 +276,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     override fun onStart() {
         super.onStart()
         bind()
+        usbCable.start()
         render()
         main.post(usageTick)
     }
@@ -278,6 +288,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onStop() {
         main.removeCallbacks(usageTick)
+        usbCable.stop()
         detach()
         unbind()
         super.onStop()
@@ -393,6 +404,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun render() {
         val s = service
         address.text = if (s == null) "Not running" else s.address ?: "No Wi-Fi · USB cable only"
+        tether.visibility = if (usbCable.offer) View.VISIBLE else View.GONE
         status.text = s?.statusLine() ?: "Press Start to stream"
         codeView.text = s?.code ?: pairingCode(this)   // the service rotates it after many wrong codes
         status.compoundDrawableTintList = ColorStateList.valueOf(getColor(when (

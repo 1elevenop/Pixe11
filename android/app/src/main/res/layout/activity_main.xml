@@ -219,6 +219,16 @@
                         android:layout_marginTop="@dimen/space_4"
                         android:text="No Wi-Fi? Plug in a USB cable, turn on USB tethering (or USB debugging), and pick the phone marked USB in Pixe11 on the PC." />
 
+                    <!-- Shown by MainActivity while a PC is on the cable and tethering is off -->
+                    <Button
+                        android:id="@+id/tether"
+                        style="@style/Px.Button.Secondary"
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/touch_target"
+                        android:layout_marginTop="@dimen/space_12"
+                        android:text="Turn on USB tethering"
+                        android:visibility="gone" />
+
                     <TextView
                         style="@style/Px.Text.Eyebrow.Field"
                         android:layout_width="wrap_content"
