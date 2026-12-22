@@ -391,6 +391,33 @@ def test_overlay_layer_settings_drag_and_presets(qapp, settings, tmp_path, monke
     win.close()
 
 
+def test_the_overlay_error_label_is_plain_text(qapp):
+    _box, panel = _overlay_panel()  # keep the box: it owns the widgets
+    assert panel.error.textFormat() == Qt.TextFormat.PlainText
+
+
+@pytest.mark.parametrize("path", ['C:\\a & b\\<img src="x">.png', "C:\\Me & you\\logo  (2) [final] &amp;.png"])
+def test_the_overlay_tooltip_shows_the_path_as_written(qapp, path):
+    from PySide6.QtGui import QTextDocument, Qt as GuiQt
+    from phonecam.overlay import Layer
+
+    _form, panel = _overlay_panel()
+    panel.set_layers([Layer(path)])
+    tip = panel.list.item(0).toolTip()
+    assert GuiQt.mightBeRichText(tip)  # Qt draws it as rich text, so the escapes are never shown
+    doc = QTextDocument()
+    doc.setHtml(tip)
+    assert doc.toPlainText() == path
+
+
+def _overlay_panel():
+    from PySide6.QtWidgets import QFormLayout, QWidget
+    from phonecam.overlay_panel import OverlayPanel
+
+    box = QWidget()
+    return box, OverlayPanel(QFormLayout(box), parent=box)
+
+
 def test_focus_peaking_while_the_focus_slider_moves(qapp, settings):
     win, _ = make_window(settings)
     assert win._pipeline._peaking is None

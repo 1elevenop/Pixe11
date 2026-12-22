@@ -11,6 +11,7 @@ loaded (it uses its SliderRow).
 from __future__ import annotations
 
 from dataclasses import replace
+from html import escape
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QListWidget,
@@ -96,6 +97,7 @@ class OverlayPanel(QObject):
         form.addRow(checks)
         self._form = form
         self.error = set_props(QLabel(""), role="error")
+        self.error.setTextFormat(Qt.TextFormat.PlainText)  # it quotes file names
         self.error.setWordWrap(True)
         form.addRow(self.error)
         self._show_selected()
@@ -153,7 +155,8 @@ class OverlayPanel(QObject):
             self.list.clear()
             for layer in reversed(self._layers):  # the top layer first, as it is seen
                 item = QListWidgetItem(layer.name)
-                item.setToolTip(layer.path)
+                # the tag makes Qt read it as rich text, so the escapes are undone; pre-wrap keeps every space
+                item.setToolTip(f'<p style="white-space:pre-wrap">{escape(layer.path)}</p>')
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(Qt.CheckState.Checked if layer.visible else Qt.CheckState.Unchecked)
                 self.list.addItem(item)
