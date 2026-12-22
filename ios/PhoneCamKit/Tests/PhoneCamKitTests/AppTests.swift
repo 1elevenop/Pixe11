@@ -7,6 +7,7 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(notice(for: [.noWiFi, .cameraDenied]), notice(for: [.cameraDenied]))
         XCTAssertEqual(notice(for: Set(Problem.allCases)), notice(for: [.cameraDenied]))
         XCTAssertEqual(notice(for: [.cameraInterrupted, .localNetworkDenied]), notice(for: [.localNetworkDenied]))
+        XCTAssertEqual(notice(for: [.noWiFi, .cameraFailed, .cameraInterrupted]), notice(for: [.cameraFailed]))
         XCTAssertEqual(Problem.allCases.filter { notice(for: [$0])!.opensSettings }, [.cameraDenied, .localNetworkDenied])
         XCTAssertEqual(Set(Problem.allCases.map { notice(for: [$0])!.text }).count, Problem.allCases.count)
     }

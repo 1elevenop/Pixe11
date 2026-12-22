@@ -2,7 +2,7 @@ import Foundation
 
 /// What can stop the phone from streaming, the most important first.
 public enum Problem: CaseIterable {
-    case cameraDenied, localNetworkDenied, portInUse, cameraInterrupted, noWiFi
+    case cameraDenied, localNetworkDenied, portInUse, cameraFailed, cameraInterrupted, noWiFi
 }
 
 public struct Notice: Equatable {
@@ -20,6 +20,8 @@ public func notice(for problems: Set<Problem>) -> Notice? {
         return Notice(text: "The PC can't reach this iPhone. Turn Local Network on in Settings.", opensSettings: true)
     case .portInUse:
         return Notice(text: "Another app uses port 4747. Close it; Pixe11 tries again by itself.", opensSettings: false)
+    case .cameraFailed:
+        return Notice(text: "The camera did not start. Press Stop, then Start.", opensSettings: false)
     case .cameraInterrupted:
         return Notice(text: "The camera is paused: a call or another app is using it.", opensSettings: false)
     case .noWiFi:

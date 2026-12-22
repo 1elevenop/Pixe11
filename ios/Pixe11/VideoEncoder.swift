@@ -50,8 +50,9 @@ final class VideoEncoder {
         forceKeyframe = true
     }
 
-    func encode(_ buffer: CVPixelBuffer, _ time: CMTime) {
-        guard let session else { return }
+    /// False when the encoder no longer works (iOS can take it away): make a new one.
+    func encode(_ buffer: CVPixelBuffer, _ time: CMTime) -> Bool {
+        guard let session else { return false }
         let options = forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
         let onOutput = onOutput, log = log
         let status = VTCompressionSessionEncodeFrame(
@@ -68,11 +69,12 @@ final class VideoEncoder {
             }
             onOutput(keyframe, Int64((time.seconds * 1_000_000).rounded()), data)
         }
-        if status == noErr {
-            forceKeyframe = false
-        } else {
+        guard status == noErr else {
             log.error("encode failed: \(status)")
+            return false
         }
+        forceKeyframe = false
+        return true
     }
 
     /// No output after it returns.

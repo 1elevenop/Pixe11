@@ -16,6 +16,8 @@ final class StreamListener {
     private let log = Logger(subsystem: "pixe11", category: "listener")
     private var listener: NWListener?
     private var timer: DispatchSourceTimer?
+    /// Seconds the listener could not open, for example until the user allows the local network.
+    private var waited: Int?
 
     init(core: ServerCore, queue: DispatchQueue) {
         self.core = core
@@ -29,6 +31,10 @@ final class StreamListener {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             core.tick()
+            if let seconds = waited {
+                waited = seconds + 1
+                if seconds >= 3 { close() }   // do not rely on iOS to try again after "Allow"
+            }
             if listener == nil { listen() }   // the port was in use, or the network failed: try again
         }
         timer.resume()
@@ -48,6 +54,7 @@ final class StreamListener {
         listener?.newConnectionHandler = nil
         listener?.cancel()
         listener = nil
+        waited = nil
     }
 
     private func listen() {
@@ -64,16 +71,18 @@ final class StreamListener {
             listener.start(queue: queue)
             self.listener = listener
         } catch {
-            log.error("no listener: \(error, privacy: .public)")
+            log.error("no listener: \(String(describing: error), privacy: .public)")
         }
     }
 
     private func changed(_ state: NWListener.State) {
         switch state {
         case .ready:
+            waited = nil
             onProblem(.portInUse, false)
             onProblem(.localNetworkDenied, false)
         case .waiting(let error):
+            if waited == nil { waited = 0 }
             report(error)
         case .failed(let error):
             report(error)
@@ -84,7 +93,7 @@ final class StreamListener {
     }
 
     private func report(_ error: NWError) {
-        log.error("listener: \(error, privacy: .public)")
+        log.error("listener: \(String(describing: error), privacy: .public)")
         switch error {
         case .dns(let code) where code == DNSServiceErrorType(kDNSServiceErr_PolicyDenied):
             onProblem(.localNetworkDenied, true)

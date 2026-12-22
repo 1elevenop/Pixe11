@@ -52,7 +52,7 @@ final class StreamEngine {
             DispatchQueue.main.async { self?.onProblem(problem, on) }
         }
         camera.onFrame = { [weak self] buffer, time in
-            self?.queue.async { self?.encoder?.encode(buffer, time) }
+            self?.queue.async { self?.encode(buffer, time) }
         }
     }
 
@@ -104,17 +104,22 @@ final class StreamEngine {
         core.setConfig(config.json(camera: camera.info?.id ?? "0"))
     }
 
+    private func encode(_ buffer: CVPixelBuffer, _ time: CMTime) {
+        if let encoder, !encoder.encode(buffer, time) { stopEncoder() }   // the 1 s timer makes a new one
+    }
+
     private func startEncoder() {
         stopEncoder()
         encoderNumber += 1
         let number = encoderNumber
         (sentFrames, sentBytes, countedSince) = (0, 0, .now())
+        lastRates = (0, 0)
         do {
             encoder = try VideoEncoder(config) { [weak self] keyframe, ptsUs, data in
                 self?.queue.async { self?.send(keyframe, ptsUs, data, from: number) }
             }
         } catch {
-            log.error("no encoder: \(error, privacy: .public)")
+            log.error("no encoder: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -156,6 +161,7 @@ extension StreamEngine: ServerDelegate {
     func clientReady() {
         state.live = true
         startEncoder()
+        sendStatus(measured: false)   // at once, so the picture is upright from the first frame
     }
 
     func clientGone() {

@@ -2,6 +2,7 @@ import AVFoundation
 import Network
 import PhoneCamKit
 import SwiftUI
+import os
 
 /// What the screen shows, and the app's life cycle: iOS stops the camera in the background, so the
 /// server closes there and opens again when the app comes back.
@@ -17,6 +18,7 @@ final class StreamModel: ObservableObject {
     let camera = CameraController()
     private let engine: StreamEngine
     private let path = NWPathMonitor()
+    private let log = Logger(subsystem: "pixe11", category: "model")
     private var inBackground = false
     /// Goes up at each start and stop, so a start that waited for the user knows it is out of date.
     private var attempt = 0
@@ -37,7 +39,9 @@ final class StreamModel: ObservableObject {
             set(.cameraInterrupted, on && running && !inBackground)
             if !on { engine.requestKeyframe() }   // the picture jumps: start clean
         }
-        path.pathUpdateHandler = { [weak self] _ in self?.refreshAddress() }
+        path.pathUpdateHandler = { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshAddress() }   // the monitor runs on the main queue
+        }
         path.start(queue: .main)
         refreshAddress()
 
@@ -81,6 +85,7 @@ final class StreamModel: ObservableObject {
     }
 
     private func open() async {
+        guard running, !inBackground else { return }
         attempt += 1
         let mine = attempt
         let allowed = await AVCaptureDevice.requestAccess(for: .video)
@@ -95,8 +100,11 @@ final class StreamModel: ObservableObject {
         do {
             try await camera.start()
         } catch {
-            // No usable camera (the simulator): pairing still works, without a picture.
+            log.error("camera: \(String(describing: error), privacy: .public)")
+            if mine == attempt { set(.cameraFailed, true) }   // pairing still works, without a picture
         }
+        // Stop may have come before the start was even queued: the camera must not stay on.
+        if !running || inBackground { camera.stop() }
     }
 
     private func close() {
@@ -104,7 +112,7 @@ final class StreamModel: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = false
         camera.stop()
         engine.stop()
-        problems.subtract([.cameraInterrupted, .portInUse, .localNetworkDenied])
+        problems.subtract([.cameraFailed, .cameraInterrupted, .portInUse, .localNetworkDenied])
     }
 
     private func set(_ problem: Problem, _ on: Bool) {
