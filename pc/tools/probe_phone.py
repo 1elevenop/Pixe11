@@ -29,7 +29,6 @@ and muting worked); 1 otherwise.
 
 import argparse
 import array
-import json
 import logging
 import queue
 import re
@@ -43,7 +42,6 @@ if __package__ in (None, ""):  # run as a script: make `phonecam` importable
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from phonecam.decoder import Decoder  # noqa: E402
-from phonecam import net
 from phonecam.net import PhoneClient  # noqa: E402
 from phonecam.protocol import AudioPacket, VideoPacket  # noqa: E402
 
@@ -61,14 +59,6 @@ def parse_stream_spec(spec: str) -> dict:
     w, h, fps, kbps, codec = m.groups()
     return {"cmd": "stream", "width": int(w), "height": int(h), "fps": int(fps),
             "bitrate_kbps": int(kbps), "codec": codec or "h264"}
-
-
-def control_message(text: str) -> dict:
-    """A CONTROL message typed as JSON."""
-    msg = json.loads(text)  # a JSONDecodeError is a ValueError
-    if not isinstance(msg, dict) or "cmd" not in msg:
-        raise ValueError(f"not a CONTROL message: {text!r}")
-    return msg
 
 
 def describe_cameras(hello: dict | None) -> list[str]:
@@ -126,13 +116,12 @@ def timing_stats(samples: list[tuple[int, float]]) -> dict | None:
 
 
 class _Probe:
-    def __init__(self, want: dict | None = None, video: bool = True) -> None:
+    def __init__(self, want: dict | None = None) -> None:
         self.lock = threading.Lock()
         self.decoder = Decoder()
         self.configured = False
         # --stream: only measure once a CONFIG matching `want` arrived
         self.want = want
-        self.video = video  # False: the phone sends sound only
         self.measuring = want is None
         self.sent_at: float | None = None
         self.rejected: dict | None = None
@@ -232,7 +221,7 @@ class _Probe:
             samples.byteswap()
         nonzero = sum(1 for v in samples if v)
         with self.lock:
-            if not (self.measuring and (self.packets or not self.video)):
+            if not (self.measuring and self.packets):
                 return  # count audio over the same window as video
             self.audio_packets += 1
             self.audio_bad_size += len(pkt.pcm) != 960
@@ -284,25 +273,16 @@ def main() -> int:
                     help="request this stream config first, measure it, then restore the default")
     ap.add_argument("--camera", metavar="ID",
                     help="switch to this camera id (see the 'camera id=' lines) before any --stream request")
-    ap.add_argument("--send", metavar="JSON", type=control_message, action="append", default=[],
-                    help='send this CONTROL message before measuring, e.g. \'{"cmd":"zoom","ratio":2}\'; may be repeated')
-    ap.add_argument("--no-video", action="store_true", help="the phone's camera is off: expect sound and no picture")
-    ap.add_argument("--patience", type=float, metavar="S",
-                    help="seconds without data before reconnecting (a slow simulator needs more than the app's 3)")
     args = ap.parse_args()
-    if args.patience:
-        net.IDLE_TIMEOUT = args.patience
     logging.basicConfig(level=logging.WARNING)
 
-    probe = _Probe(want=args.stream, video=not args.no_video)
-    if args.camera is not None:
-        probe.measuring = False  # nothing of the first camera
+    probe = _Probe(want=args.stream)
     client = PhoneClient(args.host, args.port, args.code, probe)
     client.start()
     deadline = time.monotonic() + 10.0
     while client.state != "streaming" and time.monotonic() < deadline:
         time.sleep(0.05)
-    if args.camera is not None or args.stream or args.send:
+    if args.camera is not None or args.stream:
         time.sleep(1.0)  # let the session's HELLO / CONFIG arrive first
     for line in describe_cameras(probe.hello):
         print(line)
@@ -318,11 +298,6 @@ def main() -> int:
         print(f"switching camera: {switch}")
         client.send_control(switch)
         time.sleep(2.0)  # the camera and encoder restart; the new CONFIG follows
-        with probe.lock:
-            probe.measuring = args.stream is None
-    for message in args.send:
-        print(f"sending {message}")
-        client.send_control(message)
     failed = False
     elapsed = 0.0
     try:
@@ -333,7 +308,7 @@ def main() -> int:
                     probe.measuring = True  # already running it: the phone just re-states CONFIG
             print(f"requesting {args.stream}")
             client.send_control(args.stream)
-            deadline = time.monotonic() + max(15.0, args.patience or 0)
+            deadline = time.monotonic() + 15.0
             while time.monotonic() < deadline:
                 with probe.lock:
                     if (probe.measuring and probe.packets) or probe.rejected:
@@ -408,9 +383,6 @@ def main() -> int:
                 f"max {ts['gap_max_ms']:.1f} ms, decode backlog max {probe.decode_backlog_max}"
             )
         ok = probe.keyframes > 0 and probe.frames > 0 and probe.video_before_config == 0
-        if args.no_video:
-            ok = (probe.packets == 0 and probe.audio_packets > 0 and probe.audio_nonzero > 0
-                  and probe.audio_bad_size == 0 and probe.audio_pts_regressions == 0)
         if args.mic_test:
             muted_ok = probe.muted_packets > 0 and probe.muted_nonzero == 0
             print(f"mic muted: {probe.muted_packets} packets after mute, {probe.muted_nonzero} non-zero samples -> "

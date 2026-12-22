@@ -44,12 +44,9 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 - ❌ PC card 02: one "Voice" choice (Off / Noise removal / Noise + echo removal) and a Strength slider, greyed out with
   a reason when nothing supported is there; tests, screenshots, README table
 
-**iPhone app** (requested 2026-12-22; design: `docs/superpowers/specs/2026-12-22-ios-app-design.md`, plain Swift)
-- ❌ Step 1: Wi-Fi video with pairing, 1080p30 (written 2026-12-22 in `ios/`, tested in the simulator only; ✅ when it
-  has run on a real iPhone)
-- ❌ Step 2: mic, lenses, camera controls, HEVC, 4K and 60 fps (written 2026-12-22, tested in the simulator only; ✅ after the
-  iPhone checks in `ios/README.md`)
-- ❌ Step 3: USB cable on the PC, TestFlight and the App Store
+**iPhone app** (requested 2026-12-22, paused the same day; not in this tree)
+- ❌ Steps 1 and 2 are written and passed the iPhone simulator test, never a real iPhone. The code, design and plans are
+  in commit `cbad6a5`; to bring them back, revert the commit "Set the iPhone app aside"
 
 **Smaller**
 - ❌ Re-upload `docs/media-kit/social/social-preview.jpg` as the repo's social preview if it should match the current

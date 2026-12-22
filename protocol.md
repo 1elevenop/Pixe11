@@ -22,7 +22,7 @@ Maximum payload is 8 MiB (8388608 bytes). A receiver must treat an unknown type 
 | 5 | VIDEO | phone to PC | `flags:u8` (bit0 = keyframe), `pts_us:i64` BE, then Annex-B data. Keyframes always start with SPS/PPS (and VPS for hevc) |
 | 6 | AUDIO | phone to PC | `pts_us:i64` BE, then PCM (s16le, mono, 48 kHz, 10 ms chunks of 960 bytes) |
 | 7 | CONTROL | PC to phone | JSON `{"cmd":...}` |
-| 8 | STATUS | phone to PC | JSON `{"battery":int,"charging":bool,"temp_c":float,"fps":float,"bitrate_kbps":int}` once per second, plus `"hot":true` only while the battery is at or above 45 C (iPhone: while iOS reports a serious or critical thermal state), `"rotation"` (see STATUS below), and `"video":false` / `"audio":false` (see STATUS below) |
+| 8 | STATUS | phone to PC | JSON `{"battery":int,"charging":bool,"temp_c":float,"fps":float,"bitrate_kbps":int}` once per second, plus `"hot":true` only while the battery is at or above 45 C, `"rotation"` (see STATUS below), and `"video":false` / `"audio":false` (see STATUS below) |
 | 9 | CONFIG | phone to PC | JSON `{"codec":"h264","width":1920,"height":1080,"fps":30,"bitrate_kbps":16000,"camera":"0"}`, sent before the first VIDEO and on every change (see CONFIG below) |
 
 ## Session order
@@ -52,8 +52,6 @@ A camera may also have an optional `label`: the phone's name for it, such as `"B
 ## STATUS
 
 Besides the keys in the table, `rotation` is how many degrees clockwise (0, 90, 180 or 270) the PC must turn the stream so the picture is upright, given how the phone is held right now. The stream itself is always the sensor's native (landscape) image. The phone works it out from its orientation sensor quantised to a quadrant with hysteresis, the camera's sensor orientation and lens facing (the Camera2 JPEG orientation formula; the front camera counts the device's turn backwards). It is sent in every STATUS once known, and in an extra STATUS as soon as it changes (also after `switch_camera`). The key is optional: a PC must treat a STATUS without it (older phones) as 0, and also any value other than 0/90/180/270. The PC adds it to the user's own output rotation while its "Auto-rotate" option is on.
-
-`temp_c` is optional: an iPhone leaves it out, because iOS does not report it. A PC then shows no temperature.
 
 `focus_diopters` (since 0.4) appears for a lens with manual focus (`focus_min_diopters` in HELLO): the manual focus distance in diopters, or `null` for autofocus. The phone has its own Focus card, and each lens remembers its last focus (restored when the camera opens, a client connects or the lens is switched to). It is in every STATUS, plus an extra STATUS when the phone's own card changes it, so the PC can mirror it. A PC must treat a missing key as "not reported" (older phones).
 

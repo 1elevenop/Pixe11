@@ -1,3 +1,0 @@
-// Copy of the root VERSION file (a test compares them). Build number = major*10000 + minor*100 + patch.
-MARKETING_VERSION = 0.5.0
-CURRENT_PROJECT_VERSION = 500

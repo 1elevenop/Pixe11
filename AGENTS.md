@@ -9,10 +9,9 @@ Pixe11 turns an Android phone (or a PC webcam, or a picture/GIF/video file) into
 colour / effects, and feeds the Pixe11 DirectShow camera (video) and VB-Cable (audio).
 
 - `android/`: Kotlin phone app (Camera2, MediaCodec, foreground service). Package `dev.phonecam`, minSdk 28, no third-party libraries.
-- `ios/`: Swift iPhone app in development (SwiftUI, AVFoundation, VideoToolbox, iOS 17+, no third-party packages). `PhoneCamKit` holds the rules (the same as Android's) and imports Foundation only. `ios/README.md` tells how to run it.
 - `pc/`: Python 3.14 + PySide6 Windows app, managed with uv. Package `phonecam`.
 - `pc/native/pixe11-cam/`: the virtual camera driver (fork of softcam, C++).
-- `protocol.md`: the wire protocol (TCP 4747, mDNS `_phonecam._tcp`). `protocol/vectors.json`: shared test vectors checked by `pc/tests/test_protocol.py`, `android/.../net/ProtocolTest.kt` and `ios/.../WireTests.swift`.
+- `protocol.md`: the wire protocol (TCP 4747, mDNS `_phonecam._tcp`). `protocol/vectors.json`: shared test vectors checked by both `pc/tests/test_protocol.py` and `android/.../net/ProtocolTest.kt`.
 - The project was called PhoneCam, then EyeX1 (renamed to Pixe11 on 2026-12-05). Code identifiers, the QSettings store (`PhoneCam/PhoneCam`) and the protocol keep PhoneCam on purpose. Everything EyeX1 was renamed to Pixe11 on 2026-12-12 (install folder `C:\Program Files\Pixe11`, `pixe11cam.dll` / `pixe11mfcam.dll`, shared-memory names, `pc/native/pixe11-*`, `PIXE11_*` variables); the camera CLSIDs did not change, so apps keep the camera they picked. EyeX1 is left only where old installs and files are read: `install_vcam.ps1` / `install_mfcam.ps1` remove an EyeX1 install first, `vcam.py` uses one until then, presets with `eyex1_preset` load, the old camera name is skipped as a source. `phonecam.appdata` moves `%LOCALAPPDATA%\EyeX1` to `Pixe11` once.
 
 `ROADMAP.md` is the living plan: ✅ done / ❌ not done. Update its marks (and add new items and measured numbers) in the same change as the work.
@@ -43,11 +42,9 @@ drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.
   (`docs/android-release.md`). The user's phones run the release build: install the release APK over it to keep
   the pairing code and settings; a debug APK has a different signature and needs an uninstall first (resets them).
 
-iPhone (from the repo root): `swift test --package-path ios/PhoneCamKit` runs on Linux and on a Mac. The app itself compiles only with Xcode; GitHub builds it (`ci-ios.yml`), runs it in the simulator with a test picture and connects `probe_phone.py` to it (`ios/tools/simulator_test.sh`).
-
 Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\tools\install_vcam.ps1` (one UAC prompt; `-Uninstall` removes both). On Windows 11 they also build and install the Media Foundation camera (`build_mfcam.ps1`, `install_mfcam.ps1`); `-WindowsCameraOnly` installs it alone (Windows serves a virtual camera to one app at a time, so the DirectShow camera stays by default). Installing stops Frame Server, which interrupts any camera in use. Installing also lists "Pixe11" in Windows' installed apps (HKLM `...\Uninstall\Pixe11`, scripts copied to `C:\Program Files\Pixe11\uninstall`); its Uninstall removes the cameras and the listing, not the portable app folder.
 
-Version: the root `VERSION` file is the one source (`phonecam/version.py`; copy it to `ios/Config/Version.xcconfig`, a test compares them; the Android build makes versionName and versionCode = major·10000+minor·100+patch from it). Both apps check GitHub `releases/latest` (at most every 6 h, quiet offline) and show "Update available" when the tag is newer (`phonecam/updates.py` + `update_bar.py`, `UpdateCheck.kt`); `docs/releasing.md` is the publish guide. Tests switch the check off in `tests/conftest.py`.
+Version: the root `VERSION` file is the one source (`phonecam/version.py`; the Android build makes versionName and versionCode = major·10000+minor·100+patch from it). Both apps check GitHub `releases/latest` (at most every 6 h, quiet offline) and show "Update available" when the tag is newer (`phonecam/updates.py` + `update_bar.py`, `UpdateCheck.kt`); `docs/releasing.md` is the publish guide. Tests switch the check off in `tests/conftest.py`.
 
 GitHub Release files: `pc\tools\make_release.ps1` (version from `VERSION`) builds `pc\release\Pixe11-windows.zip` (app + camera DLLs + install scripts + `Install cameras.cmd`) and the signed `Pixe11-android.apk`; then `gh release create vX.Y.Z` with both. Keep those file names: the README links `releases/latest/download/<name>`.
 
