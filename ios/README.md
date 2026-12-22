@@ -8,7 +8,7 @@ It needs iOS 17 or later, and a Mac with Xcode 16 or later to install it. The si
 | Works in the simulator | Written, but needs a real iPhone to prove |
 |---|---|
 | Finding the phone, pairing, a wrong code | Every real lens, its label and its rotation |
-| 720p, 1080p and 4K video, two test lenses | 60 fps, and how hot the iPhone gets |
+| 720p, 1080p, 4K and HEVC video (4K and HEVC below full speed: the Mac encodes in software), two test lenses | 60 fps, and how hot the iPhone gets |
 | Sound (a test tone), mute, sound without a picture | The real microphone, and permission questions |
 | Every PC control reaches the camera code | What each control does to the picture |
 | Closing in the background and coming back | A phone call during a stream |

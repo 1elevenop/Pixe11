@@ -121,6 +121,7 @@ struct ContentView<Preview: View>: View {
     private var header: some View {
         HStack {
             Text("Pixe11").font(Theme.sans(24)).foregroundStyle(Theme.text)
+                .lineLimit(1).minimumScaleFactor(0.6)   // with the largest text it must not break in two
             Spacer()
             HStack(spacing: 6) {
                 Circle().fill(state.live ? Theme.accent : Theme.textSecondary).frame(width: 8, height: 8)
