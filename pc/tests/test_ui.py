@@ -1669,6 +1669,44 @@ def test_photo_and_recording_from_the_capture_bar(qapp, settings, fake_phone, tm
         win.close()
 
 
+def test_a_recording_that_fails_stops_and_says_why(qapp, settings, fake_phone, tmp_path):
+    settings.setValue("capture/videos_dir", str(tmp_path / "videos"))
+    win, _ = make_window(settings)
+    bar = win.capture_bar
+    try:
+        win.connect_to(f"127.0.0.1:{fake_phone.port}", fake_phone.code)
+        assert pump(qapp, bar.photo_button.isEnabled, 5.0)
+        win.toggle_recording()
+        pump(qapp, lambda: False, 1.0)
+        win._rec_tick.start(60_000)  # this test calls the tick itself
+        win._show_recording()
+        assert win._rec_tick.isActive() and bar.record_button.recording  # all is well: it goes on
+        win._recorder.failed = "No space left on device"
+        win._show_recording()
+        assert not win._rec_tick.isActive() and not bar.record_button.recording
+        assert pump(qapp, lambda: not win._saving_video, 10.0)
+        [video] = list((tmp_path / "videos").glob("*.mp4"))
+        assert bar.saved_label.text() == (
+            f"Recording stopped: No space left on device. The part before that is in {video.name}.")
+        assert bar.saved_label.property("role") == "error"
+        assert bar.open_button.isVisibleTo(win) and win._last_capture == video
+        assert not win._recorder.recording and bar.record_button.isEnabled()  # a new one can start
+    finally:
+        win.close()
+
+
+def test_a_recording_that_fails_before_the_first_frame_offers_no_file(qapp, settings, tmp_path):
+    from phonecam.capture import RecordingResult
+
+    win, _ = make_window(settings)
+    try:
+        win._on_recording_done(RecordingResult(tmp_path / "a.mp4", 0.0, 0, 0, "libx264", "No space left on device"))
+        assert win.capture_bar.saved_label.text() == "Video not saved properly: No space left on device"
+        assert not win.capture_bar.open_button.isVisibleTo(win) and win._last_capture is None
+    finally:
+        win.close()
+
+
 def test_capture_folders_default_to_pictures_and_videos(qapp, settings, tmp_path):
     from phonecam import capture
 

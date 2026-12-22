@@ -1290,7 +1290,9 @@ class MainWindow(QMainWindow):
         self._rec_tick.start()
 
     def _show_recording(self) -> None:
-        if self._recorder.recording:
+        if self._recorder.failed:  # the disk is full, the drive is gone...: _on_recording_done says why
+            self._stop_recording()
+        elif self._recorder.recording:
             self.capture_bar.set_recording(True, self._recorder.elapsed())
 
     def _stop_recording(self) -> None:
@@ -1309,10 +1311,15 @@ class MainWindow(QMainWindow):
         self._update_capture()
         if result is None:
             return
-        if result.error:
+        if result.error and not result.frames:
             self.capture_bar.show_saved(f"Video not saved properly: {result.error}", error=True)
             return
         self._last_capture = result.path
+        if result.error:
+            self.capture_bar.show_saved(
+                f"Recording stopped: {result.error}. The part before that is in {result.path.name}.", error=True)
+            self.capture_bar.open_button.show()
+            return
         dropped = f" · {result.dropped} frames dropped" if result.dropped else ""
         self.capture_bar.show_saved(f"Saved {result.path.name} · {format_duration(result.seconds)}{dropped}",
                                     openable=True)
