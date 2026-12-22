@@ -27,20 +27,27 @@ below point there). Current release: **v0.5.0** (2026-12-18).
   under Google's SDK licence). Card 01 says when the phone still has to allow USB debugging
 - ✅ Checked on the Redmi: 1080p30 over the cable 29.6 fps (min 29), and the phone charges while streaming; the
   PC app connected by `usb:<serial>` and streamed
-- ❌ Route 1, USB tethering (no developer mode): not built. The phone's Wi-Fi watcher only tracks Wi-Fi, and
-  with tethering on, Windows may send the PC's internet over the phone's mobile data. Build only if adb
-  turns out to be too much for users
+- ✅ Route 1, USB tethering (no developer mode), built 2026-12-22, `pc/phonecam/tether.py`: card 01 lists the phone as
+  "Phone (USB tethering)" from Windows' adapter list, warns when Windows sends the PC's internet through the phone,
+  and **Keep internet on Wi-Fi** raises that adapter's metric (one UAC prompt). The phone shows its USB address
+- ❌ Check route 1 on Windows with the Redmi and the S25 Ultra: listed with USB debugging off, streams, the warning
+  shows and clears, a replug is found again, the phone shows its address
 - ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 over the cable (the S25 Ultra too)
 
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)
-- ❌ NVIDIA GPU: NVIDIA Maxine Audio Effects SDK. Find which effects ship (noise removal, dereverb, studio voice) and
-  which GPUs it needs; check whether its runtime and models may be bundled and how big they are; hook it in (Python
-  binding or a small native DLL), measure the delay, keep audio and video in sync; test fan, keyboard and echo
-- ❌ Without an NVIDIA GPU: a CPU fallback (RNNoise: light, noise only; DeepFilterNet: better, heavier), licences
-  checked against MIT/GPL; picked automatically, the status bar says which runs; measure CPU load and delay on a
-  slower PC; compare with Maxine on the same clips
-- ❌ PC card 02: one "Voice" choice (Off / Noise removal / Noise + echo removal) and a Strength slider, greyed out with
-  a reason when nothing supported is there; tests, screenshots, README table
+- ✅ 2026-12-22: noise removal on every PC with DeepFilterNet3 (`phonecam/voice.py`, 8.6 MB, bundled, MIT; design in
+  `docs/superpowers/specs/2026-12-22-voice-noise-removal-design.md`). Card 02: Voice (Off / Noise removal) and Strength
+  (80 % at first). 30 ms delay; 1.05 ms of work per 10 ms of sound (one core, Linux test machine). A test clip with
+  white noise 10 dB below the voice: 44 dB less noise at 100 %, 14 dB at 80 %, voice level within 0.3 dB. When it
+  fails or falls behind, the normal sound goes on and card 02 says why
+- ❌ Check on the user's PC with real fan, keyboard and echo clips: does it sound natural, is 80 % the right default, and
+  does the phone's own noise filter plus this one make the voice thin
+- ❌ Measure the load on a slower PC, with the video effects running
+- ❌ NVIDIA Maxine for "Noise + echo removal": only if it is clearly better on the same clips and its licence lets us ship it
+
+**iPhone app** (requested 2026-12-22, paused the same day; not in this tree)
+- ❌ Steps 1 and 2 are written and passed the iPhone simulator test, never a real iPhone. The code, design and plans are
+  in commit `cbad6a5`; to bring them back, revert the commit "Set the iPhone app aside"
 
 **Smaller**
 - ❌ Re-upload `docs/media-kit/social/social-preview.jpg` as the repo's social preview if it should match the current

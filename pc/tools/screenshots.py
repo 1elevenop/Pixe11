@@ -21,7 +21,7 @@ os.environ.setdefault("QT_SCALE_FACTOR", "2")  # 3200x1800 grabs: sharp on high-
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from phonecam import audio, pipeline, theme  # noqa: E402
+from phonecam import audio, pipeline, tether, theme  # noqa: E402
 from phonecam.ui import MainWindow  # noqa: E402
 
 # Card 02 names the mic found on this PC; render the set-up the README describes (VB-Cable installed, the mic
@@ -30,6 +30,8 @@ audio.cable_present = lambda *a, **k: True
 audio.mic_name = lambda: "Pixe11 Microphone (VB-Audio Virtual Cable)"
 
 pipeline.PREVIEW_MAX_W = 1920  # the preview at full output width, not the app's 960 px cap
+
+tether.ENABLED = False  # no look at this PC's network adapters while rendering
 
 LIVE_PICTURE = Path(__file__).resolve().parents[2] / "art" / "mascot" / "figure-plush.png"
 

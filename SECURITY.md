@@ -21,6 +21,6 @@ We try to answer within 7 days.
 ## Things to know
 
 - The stream between phone and PC is not encrypted. Use Pixe11 on a network you trust (your home Wi-Fi),
-  or over USB with `adb forward`.
+  or over a USB cable.
 - The 4-digit pairing code stops casual connections. After 5 wrong codes the phone locks pairing for a
   while, and after 20 it shows a new code.

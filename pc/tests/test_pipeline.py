@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import phonecam.pipeline as pipeline_mod
+from phonecam.protocol import AudioPacket
 from phonecam.pipeline import Pipeline, preview_to_stream
 from phonecam.protocol import VideoPacket
 from phonecam.transform import nv12_transform
@@ -992,3 +993,102 @@ def test_peaking_tints_only_the_preview():
     p.set_peaking(None)
     p._preview(frame, out)
     assert (got[2] == got[0]).all()
+
+
+# -- noise removal (voice.py) ----------------------------------------------------------------------
+
+class HalfCleaner:
+    """Cleaned = half as loud; keeps nothing back."""
+    fail = False
+
+    def reset(self): ...
+
+    def process(self, pcm, strength):
+        if HalfCleaner.fail:
+            raise RuntimeError("boom")
+        return (np.frombuffer(pcm, np.int16) // 2).tobytes()
+
+    def flush(self, strength):
+        return b""
+
+
+class SoundLog:
+    def __init__(self):
+        self.pcm = b""
+
+    def add_audio(self, pcm):
+        self.pcm += pcm
+
+
+def voice_pipeline(make_pipeline):
+    audio = FakeAudio()
+    heard = []
+    audio.push = heard.append
+    p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=audio)
+    p._voice._factory = HalfCleaner
+    p._audio_ok = True
+    HalfCleaner.fail = False
+    return p, heard
+
+
+def test_cleaned_sound_reaches_the_cable_and_the_recorder(make_pipeline):
+    from phonecam.voice import DELAY
+    p, heard = voice_pipeline(make_pipeline)
+    loud = np.full(480, 1000, np.int16).tobytes()
+    half = np.full(480, 500, np.int16).tobytes()
+    p.on_audio(AudioPacket(0, loud))
+    assert heard == [loud]  # off: as it came
+    p.set_voice(True, 0.8)
+    p.on_audio(AudioPacket(0, loud))
+    assert wait_for(lambda: p._voice.active, 5)
+    heard.clear()
+    rec = SoundLog()
+    p.set_recorder(rec)
+    for _ in range(10):
+        p.on_audio(AudioPacket(0, loud))
+    assert wait_for(lambda: len(heard) == 10, 5)
+    assert set(heard) == {half}
+    # what the recorder gets first was said DELAY before the recording began: left out, so it stays in sync
+    assert rec.pcm == half * (10 - DELAY // 480)
+    p.set_recorder(None)
+    p.on_audio(AudioPacket(0, loud))
+    assert len(rec.pcm) == 960 * 7
+
+
+def test_reconnect_tries_noise_removal_again(fake_phone, make_pipeline):
+    p, _ = voice_pipeline(make_pipeline)
+    rec = Recorder(p)
+    HalfCleaner.fail = True
+    p.set_voice(True, 0.8)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    pcm = np.full(480, 1000, np.int16).tobytes()
+    p.on_audio(AudioPacket(0, pcm))
+    assert wait_for(lambda: p._voice.active or p._voice.problem, 5)
+    p.on_audio(AudioPacket(0, pcm))
+    assert wait_for(lambda: rec.stats and rec.stats[-1]["voice_problem"], 5)
+    assert rec.stats[-1]["voice_problem"] == "Noise removal stopped: the model failed"
+    HalfCleaner.fail = False
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.on_audio(AudioPacket(0, pcm))
+    assert wait_for(lambda: p._voice.active, 5)
+    assert wait_for(lambda: rec.stats[-1]["voice_problem"] == "", 5)
+    p.disconnect()
+    assert "phonecam-voice" not in [t.name for t in threading.enumerate()]
+
+
+def test_automatic_reconnect_starts_noise_removal_afresh(fake_phone, make_pipeline):
+    """The client reconnects by itself, without Pipeline.connect: old sound must not come out afterwards."""
+    p, heard = voice_pipeline(make_pipeline)
+    p.set_voice(True, 0.8)
+    rec = Recorder(p)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    assert wait_for(lambda: "streaming" in rec.states, 5)
+    resets = []
+    reset = p._voice.reset
+    p._voice.reset = lambda: (resets.append(threading.current_thread().name), reset())
+    with p._voice._cond:
+        p._voice._problem = "Noise removal stopped: this PC is too slow"
+    fake_phone._session.close()  # the connection drops
+    assert wait_for(lambda: rec.states.count("streaming") == 2, 8)
+    assert resets == ["phonecam-client"]  # on the network thread, before any new sound
+    assert p._voice.problem == ""

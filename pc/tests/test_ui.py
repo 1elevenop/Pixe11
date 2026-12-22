@@ -143,6 +143,61 @@ def test_phone_mic_is_off_by_default_remembered_and_needs_vb_cable(qapp, setting
     win2.close()
 
 
+def test_voice_is_off_by_default_and_remembered(qapp, settings):
+    win, _ = make_window(settings)
+    c, worker = win.controls, win._pipeline._voice
+    assert c.voice_combo.currentData() == "off" and c.voice_strength.value() == 80
+    assert not worker._on
+    c.voice_combo.setCurrentIndex(c.voice_combo.findData("noise"))
+    c.voice_strength.slider.setValue(60)
+    assert pump(qapp, lambda: worker._strength == 0.6, 2.0) and worker._on
+    assert settings.value("audio/voice") == "noise" and settings.value("audio/voice_strength", type=int) == 60
+    win.close()
+
+    win2, _ = make_window(settings)
+    assert win2.controls.voice_combo.currentData() == "noise" and win2.controls.voice_strength.value() == 60
+    assert win2._pipeline._voice._on and win2._pipeline._voice._strength == 0.6
+    assert win2._pipeline._voice._thread is None  # the model waits for the first sound
+    win2.close()
+
+    settings.setValue("audio/voice", "something newer")
+    settings.setValue("audio/voice_strength", 400)
+    win3, _ = make_window(settings)
+    assert win3.controls.voice_combo.currentData() == "off" and win3.controls.voice_strength.value() == 100
+    win3.close()
+
+
+def test_strength_is_usable_only_with_noise_removal_and_the_mic(qapp, settings):
+    win, _ = make_window(settings)
+    c = win.controls
+    c.cable_check = lambda: True
+    assert not c.voice_combo.isEnabled() and not c.voice_strength.isEnabled()
+    c.mic_check.setChecked(True)
+    assert c.voice_combo.isEnabled() and not c.voice_strength.isEnabled()
+    c.voice_combo.setCurrentIndex(c.voice_combo.findData("noise"))
+    assert c.voice_strength.isEnabled()
+    c.mic_check.setChecked(False)
+    assert not c.voice_combo.isEnabled() and not c.voice_strength.isEnabled()
+    win.close()
+
+
+def test_voice_problem_is_shown_and_cleared(qapp, settings):
+    win, _ = make_window(settings)
+    hint = win.controls.voice_hint
+    assert hint.isHidden()
+    win._connected = True
+    win._on_stats({"voice_problem": "Noise removal stopped: this PC is too slow"})
+    assert not hint.isHidden() and hint.text() == "Noise removal stopped: this PC is too slow"
+    assert hint.property("role") == "error"
+    win._on_stats({"voice_problem": ""})
+    assert hint.isHidden()
+    win._on_stats({"voice_problem": "Noise removal stopped: the model failed"})
+    win.controls.set_hello(None)  # disconnected
+    assert hint.isHidden()
+    win._connected = False
+    win.close()
+
+
 def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
     opener = Opener()
     win, browser = make_window(settings, opener)
@@ -649,6 +704,69 @@ def test_usb_phones_are_listed_and_connect_through_the_forward(qapp, settings, f
         win._disconnect()
         win.connect_to("usb:gone", fake_phone.code)  # not on the cable: a message, no connection
         assert "USB" in win.message_label.text() and win.connect_button.isEnabled()
+    finally:
+        win.close()
+    assert watcher.stopped == 1
+
+
+class FakeTether:
+    def __init__(self, on_change):
+        self.on_change, self.enabled, self.probe, self.polls, self.stopped = on_change, None, None, 0, 0
+
+    def start(self):
+        pass
+
+    def set_enabled(self, enabled, probe=True):
+        self.enabled, self.probe = enabled, probe
+
+    def poll_now(self):
+        self.polls += 1
+
+    def stop(self):
+        self.stopped += 1
+
+
+def test_tethered_phone_is_listed_connects_and_the_internet_warning_clears(qapp, settings, fake_phone, monkeypatch):
+    from phonecam import tether, ui
+    from phonecam.discovery import FoundPhone
+    from phonecam.tether import TetheredPhone, TetherState
+
+    monkeypatch.setattr(ui, "DEFAULT_PORT", fake_phone.port)
+    answers, asked, tethers = [False, True], [], []
+    monkeypatch.setattr(tether, "prefer_other_internet", lambda index: asked.append(index) or answers.pop(0))
+    win = MainWindow(pipeline=Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio()),
+                     browser_factory=FakeBrowser, settings=settings,
+                     presets_dir=Path(settings.fileName()).parent / "presets",
+                     tether_factory=lambda cb: tethers.append(FakeTether(cb)) or tethers[-1])
+    watcher = tethers[0]
+    try:
+        assert watcher.enabled is True and watcher.probe is True
+        win._on_phones([FoundPhone("Redmi", "127.0.0.1", fake_phone.port), FoundPhone("Galaxy", "10.0.0.9", 4747)])
+        watcher.on_change(TetherState((TetheredPhone("127.0.0.1", 23, False),)))
+        assert pump(qapp, lambda: "press Start" in win.usb_hint.text(), 2.0)
+        assert win.phone_list.count() == 2 and win.internet_button.isHidden()
+
+        watcher.on_change(TetherState((TetheredPhone("127.0.0.1", 23, True),), 23))
+        assert pump(qapp, lambda: not win.internet_button.isHidden(), 2.0)
+        assert win.usb_hint.isHidden() and not win.internet_hint.isHidden()
+        assert win.phone_list.count() == 2  # the same phone found by mDNS is not listed twice
+        assert win.phone_list.item(0).text().startswith("Phone (USB tethering)")
+
+        win._on_phone_clicked(win.phone_list.item(0))
+        win.code_edit.setText(fake_phone.code)
+        win._connect()
+        assert pump(qapp, lambda: win.state_label.text() == "Streaming", 5.0)
+        assert watcher.enabled is True and watcher.probe is False
+        assert win.signal_path.links[0] == "usb · tcp"
+
+        win.internet_button.click()  # "No" in the UAC prompt
+        assert pump(qapp, lambda: watcher.polls == 1, 2.0)
+        assert "permission" in win.message_label.text() and win.internet_button.isEnabled()
+        win.internet_button.click()
+        assert pump(qapp, lambda: watcher.polls == 2, 2.0)
+        assert asked == [23, 23] and not win.internet_button.isHidden()  # until a poll sees the new route
+        watcher.on_change(TetherState((TetheredPhone("127.0.0.1", 23, True),)))
+        assert pump(qapp, lambda: win.internet_button.isHidden() and win.internet_hint.isHidden(), 2.0)
     finally:
         win.close()
     assert watcher.stopped == 1

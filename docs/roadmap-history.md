@@ -478,7 +478,8 @@ most refined results.
     shows viewfinder corners and a mono `[ NO SIGNAL ]` block. Checked offscreen at 1600×900 and 1366×768,
     Midnight and Light, idle and streaming; tested (`test_theme.py`, `test_signal_path.py`, `test_ui.py`)
 
-### 5. Voice effects for the phone mic (requested 2026-12-11) ❌
+### 5. Voice effects for the phone mic (requested 2026-12-11)
+**2026-12-22:** the order changed: noise removal on the CPU for every PC came first; what is left is in `ROADMAP.md`.
 Clean up the phone's microphone on the PC before it reaches VB-Cable, so Zoom/Teams/Discord get a clean voice.
 The phone audio already arrives as 48 kHz mono 16-bit (`pc/phonecam/audio.py`), which is the rate Maxine's 48 kHz
 models take. The effects run on the PC, not the phone, so the phone's load does not change.

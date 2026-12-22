@@ -56,6 +56,9 @@ packaged app) and `ApkInstaller.kt` (phone: PackageInstaller). Test them against
 USB cable mode: `phonecam/usb.py` polls `adb devices` and forwards a local port to the phone's 4747; card 01
 lists those phones as "(USB)" and the address field holds `usb:<serial>`. adb comes from the SDK/PATH or is
 downloaded on request into `%LOCALAPPDATA%\Pixe11\platform-tools`. Tests switch the polling off (`conftest.py`).
+USB tethering (no adb): `phonecam/tether.py` polls Windows' adapters; the gateway of an RNDIS/NCM adapter is the
+phone, listed as "Phone (USB tethering)" with a plain `ip:4747` address. It also sees when Windows sends the internet
+through the phone, and card 01 then offers a metric change (UAC). On the phone, `TetherAddressWatcher` shows the address.
 
 Phone mic name: `pc\tools\rename_mic.ps1` renames VB-Cable's "CABLE Output" to "Pixe11 Microphone (VB-Audio Virtual Cable)" for every app (`-Restore` undoes it, `-List` is a dry run). Never rename "CABLE Input": the app plays into it by that name.
 
@@ -113,6 +116,11 @@ stripes.
 - `LookProcessor.frame_params` prepares one frame's small inputs: the 1/8-size glow and leak maps, the grain textures and the random offsets.
 - The CPU path (`_effects`, integer maths, striped) and the GPU path (`gpu.py`, two GLSL 3.3 fragment shaders through PySide6's QtOpenGL) both consume `frame_params`, and must stay within ~3 code values of each other; `test_gpu.py` checks it.
 - Grain and vignette textures live in shared module caches. `ui._update_film` builds and `warm()`s a new processor off the video thread, so the first frame after a change doesn't stall.
+
+**Voice** (`voice.py`, no Qt): noise removal for the phone mic, DeepFilterNet3 on the CPU.
+- `Pipeline.on_audio` -> `VoiceWorker.push` -> `Pipeline._sound` (VB-Cable and the recorder). Off = the same bytes on the network thread; on = cleaned on the `phonecam-voice` thread.
+- `Cleaner` gives back exactly as many samples as it took, `DELAY` (30 ms) later. The worker keeps the normal sound of what is still inside, so a failure, a slow PC or switching off never leaves a gap. The recorder places sound by its sample count, so keep that rule.
+- `tools/make_voice_model.py` makes the files in `assets/voice` from the official export and checks that both give the same output.
 
 **GPU rules**:
 - `gpu.prepare()` runs once on the GUI thread (offscreen surface plus a probe context).

@@ -32,10 +32,11 @@ def _no_update_check(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_usb_poll(monkeypatch):
-    """No test runs this PC's adb; test_usb.py drives UsbWatcher with a fake Adb."""
-    from phonecam import usb
+    """No test runs this PC's adb or reads its network adapters; test_usb.py and test_tether.py use fakes."""
+    from phonecam import tether, usb
 
     monkeypatch.setattr(usb, "ENABLED", False)
+    monkeypatch.setattr(tether, "ENABLED", False)
 
 
 @pytest.fixture(autouse=True)

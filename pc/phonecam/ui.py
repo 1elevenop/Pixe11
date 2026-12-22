@@ -61,13 +61,13 @@ from PySide6.QtWidgets import (
 
 from .capture import Recorder, RecordingResult, default_photos_dir, default_videos_dir, save_photo
 from .capture_bar import CaptureBar
-from .controls import ControlPanel
+from .controls import VOICE_STRENGTH, ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
 from .colour import ColourBaker, ColourState
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
-from . import appdata, audio, depth, gpu, installer, overlay, updates, usb
+from . import appdata, audio, depth, gpu, installer, overlay, tether, updates, usb
 from .pipeline import ASPECTS, AUDIO_DEVICE, Pipeline, preview_to_stream, unzoom
 from .presets import Preset, PresetError, PresetStore, apply as apply_preset, check_name, from_adjustments, safe_stem
 from .sources import ImageSource, WebcamSource, list_webcams
@@ -143,6 +143,8 @@ class _Bridge(QObject):
     phones = Signal(object)
     usb_phones = Signal(object)  # list[usb.UsbPhone] from the USB watcher
     adb_downloaded = Signal(str)  # error text: "" = done
+    tethered = Signal(object)  # tether.TetherState from the USB tethering watcher
+    metric_done = Signal(bool)  # "Keep internet on Wi-Fi": False = the UAC prompt was refused
     colour_ready = Signal(int, object, bool)  # (request number, NV12Tables or None, failed?)
     film_ready = Signal(int, object)  # (request number, looks.LookProcessor or None)
     update_checked = Signal(object, str, bool)  # (updates.Release or None, error text, asked by the user?)
@@ -354,7 +356,8 @@ def default_presets_dir() -> Path:
 
 class MainWindow(QMainWindow):
     def __init__(self, pipeline: Pipeline | None = None, browser_factory=PhoneBrowser,
-                 settings: QSettings | None = None, presets_dir: Path | None = None, usb_factory=None):
+                 settings: QSettings | None = None, presets_dir: Path | None = None, usb_factory=None,
+                 tether_factory=None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(str(ASSETS_DIR / "pixe11-icon.png")))
@@ -444,6 +447,10 @@ class MainWindow(QMainWindow):
         self.controls.mic_check.blockSignals(True)
         self.controls.mic_check.setChecked(self._settings.value("audio/phone_mic", False, type=bool))
         self.controls.mic_check.blockSignals(False)
+        self.controls.set_voice(str(self._settings.value("audio/voice", "off")),
+                                self._settings.value("audio/voice_strength", VOICE_STRENGTH, type=int))
+        self.controls.voice_changed.connect(self._on_voice_changed)
+        self._apply_voice()
         self.controls.phone_mic_changed.connect(lambda on: self._settings.setValue("audio/phone_mic", on))
         self.controls.cable_missing.connect(self._show_cable_howto)
         # Overlays (card 07): blended after every effect; the list is remembered
@@ -548,6 +555,10 @@ class MainWindow(QMainWindow):
         self._bridge.adb_downloaded.connect(self._on_adb_downloaded)
         self._usb = (usb_factory or usb.UsbWatcher)(self._bridge.usb_phones.emit)
         self._usb.start()
+        self._bridge.tethered.connect(self._on_tethered)
+        self._bridge.metric_done.connect(self._on_metric_done)
+        self._tether = (tether_factory or tether.TetherWatcher)(self._bridge.tethered.emit)
+        self._tether.start()
         self._sync_usb()
 
         self._bridge.update_checked.connect(self._on_update_checked)
@@ -685,6 +696,17 @@ class MainWindow(QMainWindow):
         self.usb_hint.setWordWrap(True)
         self.usb_hint.hide()
         lay.addWidget(self.usb_hint)
+        self.internet_hint = set_props(QLabel(
+            "Windows now sends this PC's internet through the phone. That may use mobile data."), role="secondary")
+        self.internet_hint.setWordWrap(True)
+        self.internet_hint.hide()
+        lay.addWidget(self.internet_hint)
+        self.internet_button = QPushButton("Keep internet on Wi-Fi")
+        self.internet_button.setToolTip("Windows uses the phone's connection last. The video stays on the cable.\n"
+                                        "Windows asks for permission once.")
+        self.internet_button.clicked.connect(self._keep_internet)
+        self.internet_button.hide()
+        lay.addWidget(self.internet_button)
         form = QFormLayout()
         self.address_edit = mono(QLineEdit(self._settings.value("host", "", type=str)))
         self.address_edit.setPlaceholderText(f"IP or IP:port (port {DEFAULT_PORT}), or pick a phone above")
@@ -1319,12 +1341,22 @@ class MainWindow(QMainWindow):
         self._sync_usb()
         self._refresh_path()
 
+    def _on_cable(self) -> bool:
+        """The address field names a phone on a USB cable (adb or tethering)."""
+        text = self.address_edit.text()
+        addr = parse_address(text)
+        return usb.serial_of(text) is not None or (
+            addr is not None and addr[0] in [p.host for p in self._tethered_phones()])
+
     def _sync_usb(self) -> None:
         """adb is polled while the phone page is shown and nothing is connected, or a USB phone is."""
         watcher = getattr(self, "_usb", None)
         if watcher is not None:
             on_usb = usb.serial_of(self.address_edit.text()) is not None  # keeps the forward up through a replug
             watcher.set_enabled(self.source_mode() == "phone" and (not self._connected or on_usb))
+        tethers = getattr(self, "_tether", None)
+        if tethers is not None:  # goes on while streaming: that is when the internet warning matters
+            tethers.set_enabled(self.source_mode() == "phone", probe=not self._connected)
 
     # -- signal path: SOURCE -> PIXE11 -> OUTPUT, from real state only -------------------------
 
@@ -1350,7 +1382,7 @@ class MainWindow(QMainWindow):
                 lines.append(f"{fps:.1f} fps · {float(s.get('mbps', 0)):.1f} Mbit/s")
             elif self._connected:
                 lines.append(STATE_TEXT.get(state, state).lower())
-            path.set_link(0, "wi-fi · tcp")
+            path.set_link(0, "usb · tcp" if self._on_cable() else "wi-fi · tcp")
         else:
             title = s.get("source") or (self.webcam_combo.currentText() or "Webcam" if mode == "webcam"
                                         else self.image_label.text() or "Media")
@@ -1412,6 +1444,7 @@ class MainWindow(QMainWindow):
             self.temp_label.setText(f"{float(s['temp_c']):.1f} C")
         if "phone_audio" in s:
             self.controls.set_phone_audio(bool(s["phone_audio"]))
+        self.controls.set_voice_problem(s.get("voice_problem", ""))
         if "focus_diopters" in s:
             self.controls.show_phone_focus(s["focus_diopters"])
         if s.get("phone_video") is False:
@@ -1446,6 +1479,15 @@ class MainWindow(QMainWindow):
         # the phone starts each session with its mic on: tell it the choice made here
         self._send_control({"cmd": "mic", "on": self.controls.mic_check.isChecked()})
 
+    def _on_voice_changed(self, voice: str, strength: int) -> None:
+        self._settings.setValue("audio/voice", voice)
+        self._settings.setValue("audio/voice_strength", strength)
+        self._apply_voice()
+
+    def _apply_voice(self) -> None:
+        c = self.controls
+        self._pipeline.set_voice(c.voice_combo.currentData() == "noise", c.voice_strength.value() / 100)
+
     def _on_config(self, cfg: dict) -> None:
         if not self._connected:
             return  # queued before Disconnect; would show stale data
@@ -1475,9 +1517,50 @@ class MainWindow(QMainWindow):
     def _on_usb_phones(self, phones: list[usb.UsbPhone]) -> None:
         self._usb_list = phones
         self._fill_phone_list()
-        waiting = [p for p in phones if not p.ready and p.hint]
-        self.usb_hint.setText("\n".join(f"{p.model} on USB: {p.hint}." for p in waiting))
-        self.usb_hint.setVisible(bool(waiting))
+        self._show_usb_hint()
+
+    def _on_tethered(self, state: tether.TetherState) -> None:
+        self._tether_state = state
+        self._fill_phone_list()
+        self._refresh_path()
+        self._show_usb_hint()
+        through_phone = state.internet_index is not None
+        self.internet_hint.setVisible(through_phone)
+        self.internet_button.setVisible(through_phone)
+
+    def _show_usb_hint(self) -> None:
+        lines = [f"{p.model} on USB: {p.hint}." for p in getattr(self, "_usb_list", []) if not p.ready and p.hint]
+        if any(not p.listening for p in self._tethered_phones()):
+            lines.append("USB tethering is on: open Pixe11 on the phone and press Start.")
+        self.usb_hint.setText("\n".join(lines))
+        self.usb_hint.setVisible(bool(lines))
+
+    def _tethered_phones(self) -> tuple[tether.TetheredPhone, ...]:
+        return getattr(self, "_tether_state", tether.TetherState()).phones
+
+    def _keep_internet(self) -> None:
+        index = getattr(self, "_tether_state", tether.TetherState()).internet_index
+        if index is None:
+            return
+        self.internet_button.setEnabled(False)
+
+        def work() -> None:  # the UAC prompt blocks until it is answered
+            try:
+                ok = tether.prefer_other_internet(index)
+            except OSError:
+                log.exception("could not change the interface metric")
+                ok = False
+            self._bridge.metric_done.emit(ok)
+
+        threading.Thread(target=work, name="pixe11-metric", daemon=True).start()
+
+    def _on_metric_done(self, ok: bool) -> None:
+        """The warning stays until a poll sees that Windows really changed the route."""
+        self.internet_button.setEnabled(True)
+        if not ok:
+            self._on_message("Nothing was changed: Windows needs your permission for that. "
+                             "You can also turn off mobile data on the phone.")
+        self._tether.poll_now()
 
     def _fill_phone_list(self) -> None:
         """USB phones first (no Wi-Fi needed), then the ones found on the network."""
@@ -1487,7 +1570,14 @@ class MainWindow(QMainWindow):
                 item = QListWidgetItem(f"{phone.model} (USB)\nUSB cable")
                 item.setData(Qt.ItemDataRole.UserRole, usb.ADDRESS_PREFIX + phone.serial)
                 self.phone_list.addItem(item)
+        tethered = [p.host for p in self._tethered_phones() if p.listening]
+        for host in tethered:
+            item = QListWidgetItem(f"Phone (USB tethering)\n{host}:{DEFAULT_PORT}")
+            item.setData(Qt.ItemDataRole.UserRole, f"{host}:{DEFAULT_PORT}")
+            self.phone_list.addItem(item)
         for phone in getattr(self, "_wifi_phones", []):
+            if phone.host in tethered:
+                continue
             item = QListWidgetItem(f"{phone.name}\n{phone.host}:{phone.port}")
             item.setData(Qt.ItemDataRole.UserRole, f"{phone.host}:{phone.port}")
             self.phone_list.addItem(item)
@@ -1497,11 +1587,14 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle("USB cable")
         box.setIcon(QMessageBox.Icon.Information)
-        text = ("Plug the phone into this PC, open Pixe11 on it and press Start. It appears in the list as "
-                "\"(USB)\"; pick it, type the code and Connect. No Wi-Fi needed.\n\n" + usb.ENABLE_HINT +
+        text = ("Plug the phone into this PC, open Pixe11 on it and press Start. It appears in the list with "
+                "\"USB\"; pick it, type the code and Connect. No Wi-Fi needed. There are two ways:\n\n"
+                "1. USB tethering (simple). On the phone: Settings › Hotspot & tethering › USB tethering. Turn it on "
+                "again after you unplug the cable. Some mobile plans don't allow it.\n\n"
+                "2. USB debugging. " + usb.ENABLE_HINT +
                 " The first time, the phone asks to allow this PC: tap Allow.")
         if missing:
-            text += ("\n\nPixe11 talks to the phone through Google's adb tool, which isn't on this PC. "
+            text += ("\n\nWay 2 uses Google's adb tool, which isn't on this PC. "
                      "Download it from Google (about 7 MB, kept in Pixe11's data folder)?")
             get = box.addButton("Download adb", QMessageBox.ButtonRole.AcceptRole)
             box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
@@ -1515,6 +1608,7 @@ class MainWindow(QMainWindow):
             self._on_message("Downloading adb from Google…")
             threading.Thread(target=self._download_adb, name="pixe11-adb", daemon=True).start()
         self._usb.poll_now()
+        self._tether.poll_now()
 
     def _download_adb(self) -> None:
         try:
@@ -2118,6 +2212,7 @@ class MainWindow(QMainWindow):
             self._tray.hide()
         self._browser.stop()
         self._usb.stop()
+        self._tether.stop()
         self._depth_closed = True
         self._stop_depth()
         if self._recorder.recording:  # finish the file before the app ends
