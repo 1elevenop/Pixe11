@@ -32,12 +32,14 @@ interface ServerListener {
 
     /**
      * The count of wrong codes from all addresses since the last successful pairing changed
-     * ([wrongCode]: a wrong code was just given; false: a success reset it to 0). For persisting and
-     * the phone UI.
+     * ([wrongCode]: a wrong code was just given; false: a success reset it to 0). [sharedUsed] is the
+     * used part of the shared limit ([AuthGate.sharedUsed]); only a wrong code changes it. For
+     * persisting and the phone UI.
      * Any server thread, but called under the auth lock, so calls arrive in the order they happened
-     * (a newer count is never overwritten by an older one). Must not call back into the server.
+     * (a newer count is never overwritten by an older one). The client gets its answer after this
+     * returns: save a wrong code before that. Must not call back into the server.
      */
-    fun onAuthFailures(failures: Int, wrongCode: Boolean) {}
+    fun onAuthFailures(failures: Int, sharedUsed: Int, wrongCode: Boolean) {}
 
     /**
      * Too many wrong codes ([AuthGate]): return a new pairing code, already persisted and shown
@@ -354,7 +356,8 @@ class StreamServer(
             val now = clock()
             val wait = gate.lockoutRemaining(address, now)
             if (wait > 0) {
-                return JSONObject().put("reason", "rate_limited").put("retry_after_s", (wait + 999) / 1000)
+                val seconds = ((wait + 999) / 1000).coerceAtMost(MAX_RETRY_AFTER_S)
+                return JSONObject().put("reason", "rate_limited").put("retry_after_s", seconds)
             }
             val rotate: Boolean
             if (codeMatches(payload)) {
@@ -367,7 +370,7 @@ class StreamServer(
                 rotate = gate.failed(address, now)
                 failures = gate.failures
             }
-            try { listener.onAuthFailures(failures, wrongCode = failures > 0) } catch (e: Exception) { log("onAuthFailures threw: $e") }
+            try { listener.onAuthFailures(failures, gate.sharedUsed, wrongCode = failures > 0) } catch (e: Exception) { log("onAuthFailures threw: $e") }
             if (rotate) {   // still under the lock: the next attempt is compared with the new code
                 val next = try { listener.newPairingCode() } catch (e: Exception) { log("newPairingCode threw: $e"); null }
                 if (next != null) {
@@ -388,5 +391,10 @@ class StreamServer(
 
     private fun closeQuietly(s: Socket) {
         try { s.close() } catch (_: IOException) {}
+    }
+
+    private companion object {
+        /** The largest `retry_after_s` of the protocol. A longer wait is reported again at the next try. */
+        const val MAX_RETRY_AFTER_S = 3600L
     }
 }

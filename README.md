@@ -193,7 +193,7 @@ Start / Stop (Connect / Disconnect for the phone) run the chosen source.
 
 1. Start streaming on the phone and note the 4-digit code.
 2. In Pixe11 choose Source "Phone", pick the phone under "Phones found", or type its address (`host` or `host:port`).
-3. Enter the 4-digit code and press Connect. A wrong code shows "Wrong code - check the code shown on the phone". The code is remembered for next time. After 5 wrong codes from one device the phone refuses that device for a while, and the PC says "Too many wrong codes" with the wait. Each further 5 doubles the wait, up to 1 h. Other devices can still pair. All devices together get 60 wrong codes, then 1 more every 12 minutes; a PC that has paired since you pressed Start on the phone does not wait for this. After 100 wrong codes the phone shows a new code. The phone screen counts failed attempts.
+3. Enter the 4-digit code and press Connect. A wrong code shows "Wrong code - check the code shown on the phone". The code is remembered for next time. After 5 wrong codes from one device the phone refuses that device for a while, and the PC says "Too many wrong codes" with the wait. Each further 5 doubles the wait, up to 1 h. This lock is for that device only. All devices together get 60 wrong codes, then 1 more every 12 minutes. Stop and Start on the phone do not change this. The last 5 are kept for devices that gave no wrong code since you pressed Start. A PC that has paired since then does not wait for this limit. After 100 wrong codes the phone shows a new code. The phone screen counts failed attempts.
 
 ### USB cable
 

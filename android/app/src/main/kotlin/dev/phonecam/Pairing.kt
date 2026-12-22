@@ -1,6 +1,8 @@
 package dev.phonecam
 
+import android.annotation.SuppressLint
 import android.content.Context
+import dev.phonecam.net.AuthGate
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.Random
@@ -22,21 +24,45 @@ fun pairingCode(ctx: Context): String {
     return code
 }
 
-/** Replaces the persisted pairing code with a new, different one (after too many wrong codes). */
+/**
+ * Replaces the persisted pairing code with a new, different one (after too many wrong codes). The new
+ * one is on the disk when this returns, so a stop of the process does not bring the old one back.
+ */
+@SuppressLint("ApplySharedPref")
 fun rotatePairingCode(ctx: Context): String {
     val code = generatePairingCode(SecureRandom(), avoid = pairingCode(ctx))
-    prefs(ctx).edit().putString(KEY_CODE, code).apply()
+    prefs(ctx).edit().putString(KEY_CODE, code).commit()
     return code
 }
 
 /** Wrong pairing codes since the last successful pairing, persisted across service restarts. */
 fun pairingFailures(ctx: Context): Int = prefs(ctx).getInt(KEY_FAILURES, 0)
 
-fun setPairingFailures(ctx: Context, failures: Int) {
-    prefs(ctx).edit().putInt(KEY_FAILURES, failures).apply()
+/** A successful pairing: the count above starts again. The used part of the shared limit stays. */
+fun resetPairingFailures(ctx: Context) {
+    prefs(ctx).edit().putInt(KEY_FAILURES, 0).apply()
+}
+
+/**
+ * Saves the state after a wrong code, all in one step: the count above, and the used part of the shared
+ * limit ([AuthGate.sharedUsed]) with its wall-clock time. Returns when it is on the disk (commit, not
+ * apply), so a stop of the process cannot lose a try that was answered. False: not saved.
+ */
+fun saveWrongCode(ctx: Context, failures: Int, sharedUsed: Int, wallNow: Long): Boolean =
+    prefs(ctx).edit()
+        .putInt(KEY_FAILURES, failures)
+        .putInt(KEY_SHARED_USED, sharedUsed)
+        .putLong(KEY_SHARED_USED_AT, wallNow)
+        .commit()
+
+/** The used part of the shared limit for a run that starts at [wallNow]. Nothing saved: 0. */
+fun sharedTriesUsed(ctx: Context, wallNow: Long): Int = prefs(ctx).let {
+    AuthGate.usedAtStart(it.getInt(KEY_SHARED_USED, 0), it.getLong(KEY_SHARED_USED_AT, 0), wallNow)
 }
 
 internal fun prefs(ctx: Context) = ctx.getSharedPreferences("phonecam", Context.MODE_PRIVATE)
 
 private const val KEY_CODE = "pairing_code"
 private const val KEY_FAILURES = "pairing_failures"
+private const val KEY_SHARED_USED = "pairing_shared_used"
+private const val KEY_SHARED_USED_AT = "pairing_shared_used_at"

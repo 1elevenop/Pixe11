@@ -24,7 +24,8 @@ We try to answer within 7 days.
   or over a USB cable.
 - The 4-digit pairing code stops casual connections. After 5 wrong codes from one network address the
   phone locks pairing for that address for a while. All addresses together get 60 wrong codes, then 1
-  more every 12 minutes. A PC that has paired since you pressed Start on the phone skips this shared limit.
-  After 100 wrong codes the phone shows a new code.
+  more every 12 minutes, also after a restart of the phone app. The last 5 are kept for addresses that
+  gave no wrong code since you pressed Start on the phone. A PC that has paired since then skips this
+  shared limit. After 100 wrong codes the phone shows a new code.
 - Several addresses together can still use up the limits that all addresses share, and a PC may then have
   to wait before it can pair.
