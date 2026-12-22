@@ -62,7 +62,8 @@ Done. Each app sees it on its next check (at start, or within 6 hours).
 
 ## How users update
 
-Both apps update with one click from 0.5.0 on (`pc/phonecam/installer.py`, `ApkInstaller.kt`). They check
+The phone app updates with one click from 0.5.0 on, the PC app from 0.5.1 on (`pc/phonecam/installer.py`,
+`ApkInstaller.kt`). PC users on 0.5.0 install the new zip by hand once. Both apps check
 the downloaded file against the asset's `size` and its SHA-256 `digest`, which GitHub's API reports for every
 upload, so a broken or swapped file is refused.
 
