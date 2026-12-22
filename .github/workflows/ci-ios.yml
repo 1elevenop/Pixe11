@@ -1,0 +1,35 @@
+name: iPhone tests
+
+# Runs only when files it tests change (and on master pushes, and by hand).
+on:
+  pull_request:
+    paths:
+      - "ios/**"
+      - "protocol/**"
+      - "VERSION"
+      - ".github/workflows/ci-ios.yml"
+  push:
+    branches: [master]
+    paths:
+      - "ios/**"
+      - "protocol/**"
+      - "VERSION"
+      - ".github/workflows/ci-ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    name: iPhone rules
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run package tests
+        run: swift test --package-path ios/PhoneCamKit

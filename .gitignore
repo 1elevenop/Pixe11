@@ -48,3 +48,9 @@ Thumbs.db
 *.apk
 *.aab
 pc/release/
+
+# iPhone app: Swift build output, Xcode user state, the user's own Apple team id
+ios/PhoneCamKit/.build/
+ios/build/
+xcuserdata/
+ios/Config/Signing.xcconfig
