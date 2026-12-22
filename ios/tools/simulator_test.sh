@@ -7,10 +7,12 @@ mkdir -p "$shots"
 
 probe() {  # probe CODE [options]: prints what the PC sees; fails when no video arrives
   uv run --no-project --python 3.14 --with av --with numpy --with pillow \
-    python pc/tools/probe_phone.py 127.0.0.1 "$@" 2>&1 | tee "$shots/probe.txt"
+    python -u pc/tools/probe_phone.py 127.0.0.1 "$@" 2>&1 | tee "$shots/probe.txt"
 }
 step() { echo; echo "=== $*"; }
 fail() { echo "FAILED: $*"; exit 1; }
+app_log() { xcrun simctl spawn "$id" log show --last 15m --style compact --predicate 'subsystem == "pixe11"'; }
+port_opens() { for _ in $(seq 60); do nc -z 127.0.0.1 4747 && return; sleep 1; done; fail "the app does not listen on port 4747"; }
 
 id=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
@@ -19,7 +21,7 @@ print([d["udid"] for r, l in json.load(sys.stdin)["devices"].items() if "iOS" in
 xcrun simctl bootstatus "$id" -b
 xcrun simctl install "$id" "$app"
 xcrun simctl privacy "$id" grant camera "$bundle" || true
-trap 'xcrun simctl spawn "$id" log show --last 10m --style compact --predicate "subsystem == \"pixe11\"" > "$shots/app-log.txt" || true' EXIT
+trap 'app_log > "$shots/app-log.txt" || true' EXIT
 
 step "The idle screen, dark and light"
 for look in dark light; do
@@ -32,8 +34,7 @@ xcrun simctl ui "$id" appearance dark
 
 step "Start with a known code"
 xcrun simctl launch --terminate-running-process "$id" "$bundle" -pairing_code $code -autostart YES
-for _ in $(seq 30); do nc -z 127.0.0.1 4747 && break; sleep 1; done
-nc -z 127.0.0.1 4747 || fail "the app does not listen on port 4747"
+port_opens
 (dns-sd -B _phonecam._tcp & pid=$!; sleep 4; kill $pid) > "$shots/bonjour.txt" 2>&1 || true
 grep -q iPhone "$shots/bonjour.txt" || fail "the PC would not find the app (Bonjour)"
 
@@ -56,12 +57,14 @@ probe $code || fail "no video after a refused size"
 
 step "In the background the server is closed; back in front the same code works"
 xcrun simctl launch "$id" com.apple.Preferences
-sleep 5
+# A slow Mac can need half a minute to change apps: count from the moment iOS tells the app.
+for _ in $(seq 30); do app_log | grep -q "in the background" && break; sleep 2; done
+app_log | grep -q "in the background" || fail "iOS never moved the app to the background"
+sleep 3
 xcrun simctl io "$id" screenshot "$shots/background.png"
-for i in $(seq 15); do nc -z 127.0.0.1 4747 || break; echo "still open after $((5 + i)) s"; sleep 1; done
 nc -z 127.0.0.1 4747 && fail "still open in the background"
 xcrun simctl launch "$id" "$bundle"
-sleep 3
+port_opens
 probe $code || fail "no video after coming back"
 
 step "All good"
