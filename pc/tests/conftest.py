@@ -53,6 +53,14 @@ def _no_depth_model(monkeypatch, tmp_path):
     monkeypatch.setattr(depth, "download_model", no_download)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_camera_size_file(monkeypatch, tmp_path):
+    """No test reads or writes the app's own file with the camera size: the default output gets a temporary one."""
+    from phonecam import vcam
+
+    monkeypatch.setattr(vcam, "camera_size_file", lambda: tmp_path / "camera-size.txt")
+
+
 @pytest.fixture
 def fake_phone():
     phone = FakePhone()
