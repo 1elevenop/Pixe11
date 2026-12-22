@@ -22,5 +22,9 @@ We try to answer within 7 days.
 
 - The stream between phone and PC is not encrypted. Use Pixe11 on a network you trust (your home Wi-Fi),
   or over a USB cable.
-- The 4-digit pairing code stops casual connections. After 5 wrong codes the phone locks pairing for a
-  while, and after 20 it shows a new code.
+- The 4-digit pairing code stops casual connections. After 5 wrong codes from one network address the
+  phone locks pairing for that address for a while. All addresses together get 60 wrong codes, then 1
+  more every 12 minutes. A PC that has paired since you pressed Start on the phone skips this shared limit.
+  After 100 wrong codes the phone shows a new code.
+- Several addresses together can still use up the limits that all addresses share, and a PC may then have
+  to wait before it can pair.

@@ -31,13 +31,16 @@ PC sends AUTH; the phone replies AUTH_OK, then HELLO, CONFIG, then VIDEO / AUDIO
 
 ## Pairing
 
-The phone counts wrong codes since the last successful AUTH, from any source, with no time window. That count is persisted across service restarts.
+The phone counts wrong codes for each network address, and for all addresses together. There is no time window. An IPv4 or link-local IPv6 address counts as a whole. Other IPv6 addresses count as their /64 network.
 
-- **Lockout:** every 5th wrong code starts a lockout of 30 s. Each later lockout doubles (60 s, 120 s, and so on), up to 1 h. During a lockout every AUTH, right or wrong, gets `{"reason":"rate_limited","retry_after_s":n}`, and that attempt is not counted. `n` is the number of seconds left.
-- **New code:** every 20th wrong code makes the phone generate and show a new pairing code. The old code stops working.
-- **Reset:** a successful AUTH resets the count.
+- **Lockout of one address:** every 5th wrong code from an address starts a lockout of 30 s for that address only. Each later lockout doubles (60 s, 120 s, and so on), up to 1 h. A successful AUTH from the address resets this.
+- **Shared limit:** all addresses together get 60 wrong codes, then 1 more every 12 minutes. When none is left, an address waits for the next one. An address that has paired since the phone service started does not wait for the shared limit, but it keeps its own lockout. Its wrong codes also count toward the limit.
+- **Refused AUTH:** during either wait every AUTH from that address, right or wrong, gets `{"reason":"rate_limited","retry_after_s":n}`, and that attempt is not counted. `n` is the number of seconds left in the longer wait.
+- **New code:** every 100th wrong code since the last successful AUTH, from all addresses together, makes the phone generate and show a new pairing code. The old code stops working.
+- **Restart:** the phone keeps the total since the last successful AUTH across service restarts. The shared limit then starts at 60 minus that total, but at least 5. Lockouts and the list of paired addresses start empty.
+- **Connections without AUTH:** the phone keeps at most 2 open for each address and 16 in total, for up to 5 s each. It closes any further one.
 
-The phone shows the number of failed attempts in its UI and notification. The PC reports `rate_limited` apart from `bad_code`. It does not retry automatically after either one.
+The phone shows the number of failed attempts in its UI and notification. The PC reports `rate_limited` apart from `bad_code`. It does not retry automatically after `bad_code`. After `rate_limited` it waits and retries only if the phone accepted its code before, since the user pressed Connect.
 
 ## HELLO
 

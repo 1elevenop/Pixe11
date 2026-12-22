@@ -46,7 +46,7 @@ import dev.phonecam.media.StatsMeter
 import dev.phonecam.media.StreamConfig
 import dev.phonecam.media.VideoEncoder
 import dev.phonecam.net.Advertiser
-import dev.phonecam.net.AuthThrottle
+import dev.phonecam.net.AuthGate
 import dev.phonecam.net.MsgType
 import dev.phonecam.net.ServerListener
 import dev.phonecam.net.StreamServer
@@ -205,8 +205,8 @@ class StreamService : Service() {
 
         override fun onAuthFailures(failures: Int, wrongCode: Boolean) {
             // Shown count: every wrong code since the service started, NOT reset by the owner's own
-            // successful pairing (that would hide a stranger's guessing). The throttle's count, which
-            // a success does reset, is what is persisted for the lockout escalation.
+            // successful pairing (that would hide a stranger's guessing). [failures], which a success
+            // does reset, is what is persisted: AuthGate starts from it after a restart.
             if (wrongCode) failedPairings++
             setPairingFailures(this@StreamService, failures)
             main.post { refresh() }
@@ -257,7 +257,7 @@ class StreamService : Service() {
             }
         }
         camera = CameraController(this, ::log) { why -> post("camera failure") { onStreamFailed("camera: $why", null) } }
-        server = StreamServer(PORT, code, listener, ::log, throttle = AuthThrottle(initialFailures = pairingFailures(this)))
+        server = StreamServer(PORT, code, listener, ::log, gate = AuthGate(initialFailures = pairingFailures(this)))
         advertiser = Advertiser(this, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
         tether = TetherAddressWatcher(this) { refresh() }

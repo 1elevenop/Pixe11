@@ -10,7 +10,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 interface ServerListener {
     /** A client passed auth and is now the current client. Runs on that client's reader thread. */
@@ -32,16 +31,18 @@ interface ServerListener {
     fun helloJson(): JSONObject
 
     /**
-     * The throttle's count of wrong codes since the last successful pairing changed ([wrongCode]:
-     * a wrong code was just given; false: a success reset it to 0). For persisting and the phone UI.
+     * The count of wrong codes from all addresses since the last successful pairing changed
+     * ([wrongCode]: a wrong code was just given; false: a success reset it to 0). For persisting and
+     * the phone UI.
      * Any server thread, but called under the auth lock, so calls arrive in the order they happened
      * (a newer count is never overwritten by an older one). Must not call back into the server.
      */
     fun onAuthFailures(failures: Int, wrongCode: Boolean) {}
 
     /**
-     * Too many wrong codes ([AuthThrottle]): return a new pairing code, already persisted and shown
-     * on the phone, or null to keep the current one. Any server thread.
+     * Too many wrong codes ([AuthGate]): return a new pairing code, already persisted and shown
+     * on the phone, or null to keep the current one. Any server thread, under the auth lock: no code
+     * is checked until this returns. Must not call back into the server.
      */
     fun newPairingCode(): String? = null
 }
@@ -63,8 +64,9 @@ class StreamServer(
     private val listener: ServerListener,
     private val log: (String) -> Unit = {},
     private val authTimeoutMs: Long = 5000,
-    private val throttle: AuthThrottle = AuthThrottle(),
-    private val maxPreAuth: Int = 4,
+    private val gate: AuthGate = AuthGate(),
+    private val maxPreAuth: Int = 16,
+    private val maxPreAuthPerAddress: Int = 2,
     private val maxAuthPayload: Int = 1024,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
@@ -89,12 +91,12 @@ class StreamServer(
     private var timer: ScheduledExecutorService? = null
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val threads = ConcurrentHashMap.newKeySet<Thread>()
-    private val preAuth = AtomicInteger(0)
+    private val preAuth = HashMap<String, Int>()   // connections not authed yet, by address; guarded by itself
 
-    // Auth throttling (any source): escalating lockouts and code rotation, see AuthThrottle.
-    private val authLock = Any()   // guards throttle
+    // One pairing attempt at a time: the wait, the comparison and the count are one step (see AuthGate).
+    private val authLock = Any()
 
-    /** The pairing code in force; replaced when [throttle] asks for a rotation. */
+    /** The pairing code in force; replaced when [gate] asks for a rotation. */
     @Volatile var code: String = code
         private set
 
@@ -194,24 +196,38 @@ class StreamServer(
                 try { s.close() } catch (_: IOException) {}
                 return
             }
-            if (preAuth.incrementAndGet() > maxPreAuth) {
-                preAuth.decrementAndGet()
+            val address = addressKey(s.inetAddress)
+            if (!takePreAuth(address)) {
                 log("too many unauthenticated connections, refusing")
                 try { s.close() } catch (_: IOException) {}
                 continue
             }
             sockets.add(s)
-            val t = Thread({ handle(s) }, "phonecam-client")
+            val t = Thread({ handle(s, address) }, "phonecam-client")
             t.isDaemon = true
             threads.add(t)
             t.start()
         }
     }
 
-    private fun handle(socket: Socket) {
+    /** Counts a new connection from [address]; false when it, or all addresses together, have too many. */
+    private fun takePreAuth(address: String): Boolean = synchronized(preAuth) {
+        val mine = preAuth[address] ?: 0
+        val free = mine < maxPreAuthPerAddress && preAuth.values.sum() < maxPreAuth
+        if (free) preAuth[address] = mine + 1
+        free
+    }
+
+    private fun givePreAuthBack(address: String): Unit = synchronized(preAuth) {
+        val left = (preAuth[address] ?: 0) - 1
+        if (left > 0) preAuth[address] = left else preAuth.remove(address)
+    }
+
+    /** Serves one connection from [address] (an [addressKey]) until it ends. */
+    private fun handle(socket: Socket, address: String) {
         var client: Client? = null
         var preAuthHeld = true
-        fun releasePreAuth() { if (preAuthHeld) { preAuthHeld = false; preAuth.decrementAndGet() } }
+        fun releasePreAuth() { if (preAuthHeld) { preAuthHeld = false; givePreAuthBack(address) } }
         try {
             socket.tcpNoDelay = true
             socket.sendBufferSize = 1 shl 20
@@ -224,8 +240,9 @@ class StreamServer(
                 log("first message was $type, closing")
                 return
             }
-            val verdict = checkAuth(payload)
+            val verdict = checkAuth(payload, address)
             if (verdict != null) {
+                releasePreAuth()   // before the answer: the client may connect again as soon as it reads it
                 log("auth refused: $verdict")
                 socket.getOutputStream().write(Protocol.json(MsgType.AUTH_FAIL, verdict))
                 socket.getOutputStream().flush()
@@ -329,35 +346,34 @@ class StreamServer(
     /**
      * Null when the code is right; otherwise the AUTH_FAIL payload: `{"reason":"bad_code"}`, or
      * `{"reason":"rate_limited","retry_after_s":n}` during a lockout (the code is not even checked
-     * then, and the attempt does not count). Throttles guessing per [throttle].
+     * then, and the attempt does not count). [gate] decides, for this [address] (an [addressKey]).
      */
-    private fun checkAuth(payload: ByteArray): JSONObject? {
-        val now = clock()
+    private fun checkAuth(payload: ByteArray, address: String): JSONObject? {
         val failures: Int
-        val rotate: Boolean
-        synchronized(authLock) {   // also orders the onAuthFailures calls
-            val wait = throttle.lockoutRemaining(now)
+        synchronized(authLock) {   // also orders the listener calls
+            val now = clock()
+            val wait = gate.lockoutRemaining(address, now)
             if (wait > 0) {
                 return JSONObject().put("reason", "rate_limited").put("retry_after_s", (wait + 999) / 1000)
             }
+            val rotate: Boolean
             if (codeMatches(payload)) {
-                val had = throttle.failures
-                throttle.succeeded()
+                val had = gate.failures
+                gate.succeeded(address)
                 if (had == 0) return null
                 failures = 0
                 rotate = false
             } else {
-                rotate = throttle.failed(now)
-                failures = throttle.failures
+                rotate = gate.failed(address, now)
+                failures = gate.failures
             }
             try { listener.onAuthFailures(failures, wrongCode = failures > 0) } catch (e: Exception) { log("onAuthFailures threw: $e") }
-        }
-        // Listener calls outside the lock.
-        if (rotate) {
-            val next = try { listener.newPairingCode() } catch (e: Exception) { log("newPairingCode threw: $e"); null }
-            if (next != null) {
-                code = next
-                log("pairing code rotated after $failures failed attempts")
+            if (rotate) {   // still under the lock: the next attempt is compared with the new code
+                val next = try { listener.newPairingCode() } catch (e: Exception) { log("newPairingCode threw: $e"); null }
+                if (next != null) {
+                    code = next
+                    log("pairing code rotated after $failures failed attempts")
+                }
             }
         }
         return if (failures == 0) null else JSONObject().put("reason", "bad_code")
