@@ -37,7 +37,10 @@ below point there). Current release: **v0.5.0** (2026-12-18).
   so the metric could not help); and a new phone was not listed while Pixe11 was reconnecting to another one
 - ✅ Phone card 01: **Turn on USB tethering** opens Android's page while a PC is on the cable (Android turns tethering off
   at every unplug, and an app may not turn it on)
-- ❌ Check on both phones: the IPv6 fix, that button, the address on the phone; a replug of the S25 Ultra
+- ✅ Checked on the S25 Ultra, 2026-12-22: that button opens the right page; the phone shows its USB address with Wi-Fi off;
+  after **Keep internet on Wi-Fi** Windows uses the phone for neither IPv4 nor IPv6 (the IPv6 route stays listed, but
+  ignored); after a replug those settings hold and the 1080p30 video is back by itself 5 s after tethering is on again
+- ❌ Check on the Redmi: that button and the address on the phone. Then a second phone listed while reconnecting
 - ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 over the cable (the S25 Ultra too)
 
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)
