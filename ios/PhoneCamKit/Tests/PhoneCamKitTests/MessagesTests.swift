@@ -40,7 +40,7 @@ final class MessagesTests: XCTestCase {
     }
 
     func testHello() throws {
-        let camera = CameraInfo(id: "abc", facing: "back", label: "Back", sizes: sizes)
+        let camera = CameraCaps(id: "abc", facing: "back", label: "Back", sizes: ["h264": sizes])
         try assertJSON(helloJSON(cameras: [camera], codecs: ["h264"]), """
             {"codecs":["h264"],"cameras":[{"id":"abc","facing":"back","label":"Back",
              "sizes":[[1920,1080,30]],"codec_sizes":{"h264":[[1920,1080,30]]},

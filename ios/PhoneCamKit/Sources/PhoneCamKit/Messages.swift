@@ -1,28 +1,24 @@
 import Foundation
 
-public struct CameraInfo {
-    public let id, facing, label: String
-    public let sizes: [SizeCap]
-
-    public init(id: String, facing: String, label: String, sizes: [SizeCap]) {
-        self.id = id
-        self.facing = facing
-        self.label = label
-        self.sizes = sizes
+/// HELLO. `ois` is always false: Apple's stabilization is one switch, sent as `eis`.
+public func helloJSON(cameras: [CameraCaps], codecs: [String]) -> [String: Any] {
+    func list(_ sizes: [SizeCap]) -> [[Int]] { sizes.map { [$0.width, $0.height, $0.maxFps] } }
+    func range<T: BinaryInteger>(_ range: ClosedRange<T>?) -> Any { range.map { [$0.lowerBound, $0.upperBound] } ?? NSNull() }
+    let cameras = cameras.map { camera -> [String: Any] in
+        // Every size some codec can do, at the best speed any of them reaches, the largest first.
+        var best: [[Int]: Int] = [:]
+        for size in camera.sizes.values.joined() {
+            best[[size.width, size.height]] = max(best[[size.width, size.height]] ?? 0, size.maxFps)
+        }
+        let sizes = best.map { $0.key + [$0.value] }.sorted { $0[0] * $0[1] > $1[0] * $1[1] }
+        return ["id": camera.id, "facing": camera.facing, "label": camera.label,
+                "sizes": sizes, "codec_sizes": camera.sizes.mapValues(list),
+                "zoom": [camera.zoom.lowerBound, camera.zoom.upperBound], "torch": camera.torch,
+                "ois": false, "eis": camera.stabilization, "iso": range(camera.iso), "shutter_ns": range(camera.shutterNs),
+                "focus_min_diopters": camera.focusMinDiopters ?? NSNull(), "ev": range(camera.ev),
+                "ev_step": camera.ev == 0...0 ? 0.0 : 1.0 / 3, "manual_wb": camera.manualWb]
     }
-}
-
-/// HELLO. The camera controls are all "not available": step 2 of the iPhone app adds them.
-public func helloJSON(cameras: [CameraInfo], codecs: [String]) -> [String: Any] {
-    let list = cameras.map { camera -> [String: Any] in
-        let sizes = camera.sizes.map { [$0.width, $0.height, $0.maxFps] }
-        return ["id": camera.id, "facing": camera.facing, "label": camera.label, "sizes": sizes,
-                "codec_sizes": Dictionary(uniqueKeysWithValues: codecs.map { ($0, sizes) }),
-                "zoom": [1, 1], "torch": false, "ois": false, "eis": false,
-                "iso": NSNull(), "shutter_ns": NSNull(), "focus_min_diopters": NSNull(),
-                "ev": [0, 0], "ev_step": 0, "manual_wb": false]
-    }
-    return ["cameras": list, "codecs": codecs]
+    return ["cameras": cameras, "codecs": codecs]
 }
 
 /// STATUS, once a second. There is no `temp_c`: iOS does not tell apps the temperature.

@@ -35,11 +35,11 @@ final class CameraController: NSObject, @unchecked Sendable {
     #if targetEnvironment(simulator)
     private let testPicture = SimulatorCamera()
 
-    var info: CameraInfo? { CameraInfo(id: "simulator", facing: "back", label: "Test picture", sizes: [Self.size]) }
+    var info: CameraCaps? { CameraCaps(id: "simulator", facing: "back", label: "Test picture", sizes: ["h264": [Self.size]]) }
     #else
     /// Nil without a camera.
-    var info: CameraInfo? {
-        device.map { CameraInfo(id: $0.uniqueID, facing: "back", label: "Back", sizes: [Self.size]) }
+    var info: CameraCaps? {
+        device.map { CameraCaps(id: $0.uniqueID, facing: "back", label: "Back", sizes: ["h264": [Self.size]]) }
     }
     #endif
 
