@@ -1,3 +1,4 @@
+import json
 import os
 import threading
 import time
@@ -1490,15 +1491,69 @@ def test_rename_user_preset(qapp, settings, monkeypatch):
 
 
 def test_import_bad_file_warns(qapp, settings, monkeypatch, tmp_path):
-    from PySide6.QtWidgets import QMessageBox
     win = make_window(settings)[0]
     bad = tmp_path / "bad.json"
     bad.write_text("nope", encoding="utf-8")
     monkeypatch.setattr(win, "_ask_open_path", lambda: str(bad))
     calls = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(win, "_warn", lambda *a: calls.append(a))
     win.controls.preset_import.emit()
     assert len(calls) == 1
+    win.close()
+
+
+def _answer_message_box(click: str) -> dict:
+    """Click a button of the next message box, by the name of its StandardButton. The dict gets what it showed."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    seen: dict = {}
+    timer = QTimer()
+
+    def look() -> None:
+        box = QApplication.activeModalWidget()
+        if isinstance(box, QMessageBox):
+            timer.stop()
+            seen.update(format=box.textFormat(), title=box.windowTitle(), text=box.text(), icon=box.icon(),
+                        buttons=box.standardButtons(), default=box.defaultButton())
+            box.button(getattr(QMessageBox.StandardButton, click)).click()
+
+    timer.timeout.connect(look)
+    timer.start(10)
+    seen["timer"] = timer  # alive for as long as the caller holds the dict
+    return seen
+
+
+def test_import_message_shows_file_text_as_written(qapp, settings, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+
+    f = tmp_path / "shared.json"
+    f.write_text(json.dumps({"pixe11_preset": '<img src="x">', "name": "Shared", "values": {}}), encoding="utf-8")
+    win = make_window(settings)[0]
+    monkeypatch.setattr(win, "_ask_open_path", lambda: str(f))
+    seen = _answer_message_box("Ok")
+    win.controls.preset_import.emit()
+    assert seen["format"] == Qt.TextFormat.PlainText
+    assert '<img src="x">' in seen["text"]
+    assert seen["title"] == "Import preset"
+    assert seen["icon"] == QMessageBox.Icon.Warning
+    assert seen["buttons"] == QMessageBox.StandardButton.Ok
+    win.close()
+
+
+@pytest.mark.parametrize("click, result", [("Yes", True), ("No", False)])
+def test_ask_message_is_plain_text(qapp, settings, click, result):
+    from PySide6.QtWidgets import QMessageBox
+
+    win = make_window(settings)[0]
+    seen = _answer_message_box(click)
+    assert win._ask_yes("Delete preset", 'Delete the preset "<b>x</b>"?') is result
+    assert seen["format"] == Qt.TextFormat.PlainText
+    assert seen["text"] == 'Delete the preset "<b>x</b>"?'
+    assert seen["title"] == "Delete preset"
+    assert seen["icon"] == QMessageBox.Icon.Question
+    assert seen["buttons"] == QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+    assert seen["default"] is None
     win.close()
 
 
@@ -1574,7 +1629,6 @@ def test_import_rounds_to_step_no_marker(qapp, settings, monkeypatch, tmp_path):
 
 
 def test_selecting_removed_preset_warns_and_keeps_sliders(qapp, settings, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
     win = make_window(settings)[0]
     monkeypatch.setattr(win, "_ask_text", lambda *a, **k: "Warm")
     win.controls.set_effects(win.controls.effects().with_value("contrast", 5))
@@ -1583,7 +1637,7 @@ def test_selecting_removed_preset_warns_and_keeps_sliders(qapp, settings, monkey
     for f in win.presets.folder.glob("*.json"):
         f.unlink()
     calls = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(win, "_warn", lambda *a: calls.append(a))
     before = win.controls.effects()
     _pick(win, "Warm")
     assert len(calls) == 1
@@ -1904,11 +1958,11 @@ def test_effects_depth_asks_before_downloading_and_goes_back_off(qapp, settings,
     assert settings.value("effects/depth", type=float) == 0
     # Yes, but the download fails: a message, and the switch goes back off
     warned = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a))
+    monkeypatch.setattr(win, "_warn", lambda *a: warned.append(a))
     monkeypatch.setattr(win, "_ask_yes", lambda *a: True)
     ds.check.setChecked(True)
     assert _wait(qapp, lambda: warned)
-    assert "could not be downloaded" in warned[0][2] and not ds.check.isChecked() and not made
+    assert "could not be downloaded" in warned[0][1] and not ds.check.isChecked() and not made
     win.close()
 
 

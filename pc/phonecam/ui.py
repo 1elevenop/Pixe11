@@ -1787,7 +1787,7 @@ class MainWindow(QMainWindow):
         self._depth_cancel = None
         self.controls.depth_section.set_status("")
         if error:
-            QMessageBox.warning(self, "Depth", f"The depth model could not be downloaded: {error}")
+            self._warn("Depth", f"The depth model could not be downloaded: {error}")
             self._depth_off()
             return
         self._update_depth(self.controls.effects())
@@ -1943,8 +1943,26 @@ class MainWindow(QMainWindow):
         if box.clickedButton() is download:
             QDesktopServices.openUrl(QUrl("https://vb-audio.com/Cable/"))
 
+    def _plain_box(self, icon: QMessageBox.Icon, title: str, text: str,
+                   buttons: QMessageBox.StandardButton) -> QMessageBox.StandardButton:
+        """A message box that shows `text` as written (it can quote a preset file or a download error)."""
+        box = QMessageBox(self)
+        box.setIcon(icon)
+        box.setWindowTitle(title)
+        box.setStandardButtons(buttons)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(text)
+        box.exec()
+        answer = box.standardButton(box.clickedButton())
+        box.deleteLater()
+        return answer
+
+    def _warn(self, title: str, text: str) -> None:
+        self._plain_box(QMessageBox.Icon.Warning, title, text, QMessageBox.StandardButton.Ok)
+
     def _ask_yes(self, title: str, text: str) -> bool:
-        return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        return self._plain_box(QMessageBox.Icon.Question, title, text, yes | no) == yes
 
     def _ask_open_path(self) -> str:
         path, _ = QFileDialog.getOpenFileName(self, "Import preset", "", "Pixe11 presets (*.json);;All files (*)")
@@ -1986,7 +2004,7 @@ class MainWindow(QMainWindow):
         preset = self.presets.get(name) if name else None
         if name and preset is None:
             self._refresh_presets("")  # the sliders keep their values
-            QMessageBox.warning(self, "Preset", f'The preset "{name}" no longer exists.')
+            self._warn("Preset", f'The preset "{name}" no longer exists.')
             return
         self.controls.set_effects(apply_preset(preset, self.controls.effects()))
         self._preset_text(preset)
@@ -2004,7 +2022,7 @@ class MainWindow(QMainWindow):
                 return name
             if (err := check_name(self.presets, name)) is None:
                 return name
-            QMessageBox.warning(self, title, err)
+            self._warn(title, err)
             text = name
 
     def _on_preset_save_as(self) -> None:
@@ -2023,13 +2041,13 @@ class MainWindow(QMainWindow):
                 break
             if (err := check_name(self.presets, name)) is None:
                 break
-            QMessageBox.warning(self, title, err)
+            self._warn(title, err)
             text = name
         try:
             self.presets.save(from_adjustments(name, self.controls.effects(), self.controls.ascii_section.text(),
                                                self.controls.overlays.layers()))
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, title, str(e))
+            self._warn(title, str(e))
             return
         self._refresh_presets(name)
 
@@ -2045,7 +2063,7 @@ class MainWindow(QMainWindow):
             self.presets.save(from_adjustments(p.name, self.controls.effects(), self.controls.ascii_section.text(),
                                                self.controls.overlays.layers()))
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, "Save preset", str(e))
+            self._warn("Save preset", str(e))
             return
         self._update_preset_marker()
 
@@ -2059,7 +2077,7 @@ class MainWindow(QMainWindow):
         try:
             self.presets.rename(p.name, new)
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, "Rename preset", str(e))
+            self._warn("Rename preset", str(e))
             return
         self._refresh_presets(new)
 
@@ -2070,7 +2088,7 @@ class MainWindow(QMainWindow):
         try:
             self.presets.delete(p.name)
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, "Delete preset", str(e))
+            self._warn("Delete preset", str(e))
             return
         self._refresh_presets("")  # the sliders keep their values
 
@@ -2084,7 +2102,7 @@ class MainWindow(QMainWindow):
         try:
             self.presets.export_file(name, Path(path))
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, "Export preset", str(e))
+            self._warn("Export preset", str(e))
 
     def _on_preset_import(self) -> None:
         path = self._ask_open_path()
@@ -2099,7 +2117,7 @@ class MainWindow(QMainWindow):
         try:
             imported = self.presets.import_file(Path(path), keep_overlays)
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, "Import preset", str(e))
+            self._warn("Import preset", str(e))
             return
         self._activate_preset(imported.name)
 
