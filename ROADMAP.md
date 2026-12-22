@@ -27,9 +27,11 @@ below point there). Current release: **v0.5.0** (2026-12-18).
   under Google's SDK licence). Card 01 says when the phone still has to allow USB debugging
 - ✅ Checked on the Redmi: 1080p30 over the cable 29.6 fps (min 29), and the phone charges while streaming; the
   PC app connected by `usb:<serial>` and streamed
-- ❌ Route 1, USB tethering (no developer mode): not built. The phone's Wi-Fi watcher only tracks Wi-Fi, and
-  with tethering on, Windows may send the PC's internet over the phone's mobile data. Build only if adb
-  turns out to be too much for users
+- ✅ Route 1, USB tethering (no developer mode), built 2026-12-22, `pc/phonecam/tether.py`: card 01 lists the phone as
+  "Phone (USB tethering)" from Windows' adapter list, warns when Windows sends the PC's internet through the phone,
+  and **Keep internet on Wi-Fi** raises that adapter's metric (one UAC prompt). The phone shows its USB address
+- ❌ Check route 1 on Windows with the Redmi and the S25 Ultra: listed with USB debugging off, streams, the warning
+  shows and clears, a replug is found again, the phone shows its address
 - ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 over the cable (the S25 Ultra too)
 
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)

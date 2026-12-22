@@ -654,6 +654,69 @@ def test_usb_phones_are_listed_and_connect_through_the_forward(qapp, settings, f
     assert watcher.stopped == 1
 
 
+class FakeTether:
+    def __init__(self, on_change):
+        self.on_change, self.enabled, self.probe, self.polls, self.stopped = on_change, None, None, 0, 0
+
+    def start(self):
+        pass
+
+    def set_enabled(self, enabled, probe=True):
+        self.enabled, self.probe = enabled, probe
+
+    def poll_now(self):
+        self.polls += 1
+
+    def stop(self):
+        self.stopped += 1
+
+
+def test_tethered_phone_is_listed_connects_and_the_internet_warning_clears(qapp, settings, fake_phone, monkeypatch):
+    from phonecam import tether, ui
+    from phonecam.discovery import FoundPhone
+    from phonecam.tether import TetheredPhone, TetherState
+
+    monkeypatch.setattr(ui, "DEFAULT_PORT", fake_phone.port)
+    answers, asked, tethers = [False, True], [], []
+    monkeypatch.setattr(tether, "prefer_other_internet", lambda index: asked.append(index) or answers.pop(0))
+    win = MainWindow(pipeline=Pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio()),
+                     browser_factory=FakeBrowser, settings=settings,
+                     presets_dir=Path(settings.fileName()).parent / "presets",
+                     tether_factory=lambda cb: tethers.append(FakeTether(cb)) or tethers[-1])
+    watcher = tethers[0]
+    try:
+        assert watcher.enabled is True and watcher.probe is True
+        win._on_phones([FoundPhone("Redmi", "127.0.0.1", fake_phone.port), FoundPhone("Galaxy", "10.0.0.9", 4747)])
+        watcher.on_change(TetherState((TetheredPhone("127.0.0.1", 23, False),)))
+        assert pump(qapp, lambda: "press Start" in win.usb_hint.text(), 2.0)
+        assert win.phone_list.count() == 2 and win.internet_button.isHidden()
+
+        watcher.on_change(TetherState((TetheredPhone("127.0.0.1", 23, True),), 23))
+        assert pump(qapp, lambda: not win.internet_button.isHidden(), 2.0)
+        assert win.usb_hint.isHidden() and not win.internet_hint.isHidden()
+        assert win.phone_list.count() == 2  # the same phone found by mDNS is not listed twice
+        assert win.phone_list.item(0).text().startswith("Phone (USB tethering)")
+
+        win._on_phone_clicked(win.phone_list.item(0))
+        win.code_edit.setText(fake_phone.code)
+        win._connect()
+        assert pump(qapp, lambda: win.state_label.text() == "Streaming", 5.0)
+        assert watcher.enabled is True and watcher.probe is False
+        assert win.signal_path.links[0] == "usb · tcp"
+
+        win.internet_button.click()  # "No" in the UAC prompt
+        assert pump(qapp, lambda: watcher.polls == 1, 2.0)
+        assert "permission" in win.message_label.text() and win.internet_button.isEnabled()
+        win.internet_button.click()
+        assert pump(qapp, lambda: watcher.polls == 2, 2.0)
+        assert asked == [23, 23] and not win.internet_button.isHidden()  # until a poll sees the new route
+        watcher.on_change(TetherState((TetheredPhone("127.0.0.1", 23, True),)))
+        assert pump(qapp, lambda: win.internet_button.isHidden() and win.internet_hint.isHidden(), 2.0)
+    finally:
+        win.close()
+    assert watcher.stopped == 1
+
+
 def test_auto_rotate_defaults_on_and_is_remembered(qapp, settings):
     win, _ = make_window(settings)
     try:

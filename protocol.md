@@ -1,6 +1,7 @@
 # PhoneCam wire protocol (version 1)
 
-Transport: TCP, port 4747. mDNS service type `_phonecam._tcp`.
+Transport: TCP, port 4747. mDNS service type `_phonecam._tcp`. Over a USB cable: an adb forward to that port, or
+USB tethering, where the phone is the gateway of the PC's tethering adapter.
 
 ## Framing
 

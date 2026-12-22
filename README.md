@@ -39,7 +39,7 @@ then shows the result as a normal camera called **Pixe11**, so any video app can
 | **Photo and record** | F9 and F10 save a PNG or an MP4 of exactly what the camera sends, with the phone mic. |
 | **Framing** | Mirror, flip, rotate, zoom and pan, and aspect bars. |
 | **Fast** | NV12 end to end, colour baked into one table, GPU effects with a CPU fallback. |
-| **Wi-Fi or USB cable** | Phones on the network are found by mDNS; a phone on a USB cable is listed as "(USB)" and needs no Wi-Fi (adb forwards the port by itself). A 4-digit pairing code either way. |
+| **Wi-Fi or USB cable** | Phones on the network are found by mDNS; a phone on a USB cable is listed with "USB" and needs no Wi-Fi (USB tethering, or adb). A 4-digit pairing code either way. |
 | **One-click updates** | Both apps say when a new release is out and update themselves: the PC swaps its folder and restarts, the phone hands the checked APK to Android's installer. |
 | **One design** | Midnight and Light themes, cobalt accent and Geist type on both PC and phone. |
 
@@ -197,12 +197,25 @@ Start / Stop (Connect / Disconnect for the phone) run the chosen source.
 ### USB cable
 
 No Wi-Fi needed, and nothing goes over the network.
+There are two ways. In both, press Start on the phone, pick it in card 01, type the code, Connect.
+
+**USB tethering** (simple, no developer mode)
+1. Plug the phone into the PC.
+2. On the phone: Settings › Hotspot & tethering › USB tethering (Samsung: Connections › Mobile Hotspot and
+   Tethering). Android turns it off when you unplug the cable.
+3. Pixe11 lists it as "Phone (USB tethering)".
+
+With tethering on, Windows may send the PC's internet through the phone, which can use mobile data. Card 01 warns
+when that happens. **Keep internet on Wi-Fi** makes Windows use the phone's connection last (one permission
+prompt); the video stays on the cable. Some mobile plans don't allow tethering: use USB debugging then.
+
+**USB debugging** (adb)
 1. On the phone, turn on USB debugging once: Settings › About phone › tap Build number 7 times, then
    Settings › Developer options › USB debugging.
 2. Plug it into the PC. The first time, the phone asks "Allow USB debugging?": tap Allow.
 3. Press Start on the phone. Pixe11 lists it as "<phone> (USB)"; pick it, type the code, Connect.
 
-Pixe11 uses Google's adb tool for this and finds it in the Android SDK or on PATH. Without it, **USB cable…** in
+Pixe11 uses Google's adb tool for USB debugging and finds it in the Android SDK or on PATH. Without it, **USB cable…** in
 card 01 offers to download it from Google (about 7 MB, kept in `%LOCALAPPDATA%\Pixe11\platform-tools`).
 Measured on a Redmi Note 8 Pro: 1080p30 over the cable at 29.6 fps, with the phone charging.
 

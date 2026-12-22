@@ -50,6 +50,7 @@ import dev.phonecam.net.AuthThrottle
 import dev.phonecam.net.MsgType
 import dev.phonecam.net.ServerListener
 import dev.phonecam.net.StreamServer
+import dev.phonecam.net.TetherAddressWatcher
 import dev.phonecam.net.WifiAddressWatcher
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
@@ -87,6 +88,7 @@ class StreamService : Service() {
     private lateinit var server: StreamServer
     private lateinit var camera: CameraController
     private lateinit var wifi: WifiAddressWatcher
+    private lateinit var tether: TetherAddressWatcher
     private lateinit var advertiser: Advertiser
     private lateinit var cameraManager: CameraManager
     private lateinit var orientationListener: OrientationEventListener
@@ -158,7 +160,8 @@ class StreamService : Service() {
     /** Main-thread UI hook, invoked whenever anything shown by [statusLine] may have changed. */
     var onStateChanged: (() -> Unit)? = null
 
-    val ip: String? get() = wifi.address
+    /** What to type on the PC: the Wi-Fi address, else the USB tethering one, else null. Read on main. */
+    val address: String? get() = wifi.address?.let { "$it:$PORT" } ?: tether.address?.let { "$it:$PORT (USB)" }
     val streaming: Boolean get() = encoder != null
 
     /** A PC has paired and is connected (the status dot turns cobalt). */
@@ -257,6 +260,7 @@ class StreamService : Service() {
         server = StreamServer(PORT, code, listener, ::log, throttle = AuthThrottle(initialFailures = pairingFailures(this)))
         advertiser = Advertiser(this, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
+        tether = TetherAddressWatcher(this) { refresh() }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Streaming", NotificationManager.IMPORTANCE_LOW)
         )
@@ -288,6 +292,7 @@ class StreamService : Service() {
             }
             foreground = true
             wifi.start()
+            tether.start()
             post("server start") {
                 try {
                     server.start()
@@ -309,6 +314,7 @@ class StreamService : Service() {
         foreground = false   // refresh() posted from now on must not re-post the notification
         if (usage.stop() != null) saveUsage(this, usage.history)
         wifi.stop()
+        tether.stop()
         advertiser.stop()
         onStateChanged = null
         runSync("teardown") {
@@ -770,7 +776,7 @@ class StreamService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("${ip?.let { "$it:$PORT" } ?: "USB cable only"}  ·  code $code")
+            .setContentTitle("${address ?: "USB cable only"}  ·  code $code")
             .setContentText(statusLine())
             .setOngoing(true)
             .setContentIntent(open)
