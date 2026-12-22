@@ -122,6 +122,7 @@ final class StreamEngine {
             guard running else { return }
             runCamera()
             if videoChanged {
+                sendConfig()
                 if sending.video, core.hasClient { startEncoder() } else { stopEncoder() }
             }
             sendStatus(measured: false)
