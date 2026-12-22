@@ -198,3 +198,50 @@ def test_message_after_an_update_that_did_not_finish(qapp, settings, kept):
     else:
         assert "Pixe11 is still the old version" in status
     win.close()
+
+
+@pytest.fixture
+def after_an_update(monkeypatch, tmp_path):
+    """The packaged app's first start after an update that kept the old folder; returns that folder."""
+    kept = r"C:\Apps\Pixe11's [1] आ.old-0.5.1"
+    result = installer.Result(False, "9.1.0", False, "failed: a file is in use", kept=kept)
+    monkeypatch.setattr(installer, "app_dir", lambda: tmp_path)
+    monkeypatch.setattr(installer, "take_result", lambda: result)
+    return kept
+
+
+def test_update_notice_stays_until_it_is_closed(qapp, settings, checking, after_an_update):
+    settings.setValue("updates/latest", updates.to_json(NEWER))
+    win, _ = make_window(settings)
+    win.show()
+    qapp.processEvents()
+    assert win.update_notice.isVisible() and after_an_update in win.update_notice_label.text()
+    assert after_an_update in win._update_status  # in Settings too
+    assert win.update_bar.isVisible()  # Download stays next to it
+    win.check_updates()  # the automatic check, a moment after the start
+    assert pump(qapp, lambda: "available" in win._update_status, 5)
+    win._on_message("something else")
+    win.source_seg.setCurrentIndex(win.source_seg.findData("image"))  # clears the message under Connect
+    assert win.update_notice.isVisible() and after_an_update in win.update_notice_label.text()
+    win.update_notice_close.click()
+    assert not win.update_notice.isVisible() and win.update_bar.isVisible()
+    win.close()
+
+
+def test_update_notice_closes_when_the_user_checks_for_updates(qapp, settings, checking, after_an_update):
+    win, _ = make_window(settings)
+    win.show()
+    qapp.processEvents()
+    assert win.update_notice.isVisible()
+    win.check_updates(manual=True)
+    assert not win.update_notice.isVisible()
+    assert pump(qapp, lambda: "available" in win._update_status, 5)
+    win.close()
+
+
+def test_no_update_notice_without_an_update(qapp, settings):
+    win, _ = make_window(settings)
+    win.show()
+    qapp.processEvents()
+    assert not win.update_notice.isVisible()
+    win.close()

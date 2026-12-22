@@ -9,9 +9,11 @@ folder is deleted only when everything in it is on that list; otherwise it stays
 Then the script starts Pixe11 again. Settings (registry) and presets, models and adb (%LOCALAPPDATA%\\Pixe11)
 live outside the app folder, so they stay.
 
-If a move fails, the script puts the old entries back and starts the old version. If it can't put one back, the
-old folder stays with the rest of the old files and `take_result` names it; Pixe11 starts then only if
-Pixe11.exe and `_internal` are both the old ones again.
+The new version must have Pixe11.exe and `_internal` before the first move, and the app folder after the last
+one: a virus scanner can remove a new file at any time. If one is missing, or a move fails, the script puts the
+old entries back and starts the old version. If it can't put one back, the old folder stays with the rest of the
+old files and `take_result` names it; Pixe11 starts then only if Pixe11.exe and `_internal` are both the old ones
+again. If not, a message box of the script tells the user what to do.
 
 `pending.json` in the data folder records what was started, and `swap.log` what the script did; the next start
 reads both (`take_result`) to say whether the update went through. Nothing here touches Qt.
@@ -151,7 +153,7 @@ def stage(zip_path: Path, folder: Path, version: str, notes: str = "") -> Staged
 
 HELPER = r"""
 param([int]$ProcessId, [string]$App, [string]$New, [string]$Old, [string]$Exe, [string]$Log, [int]$Retries = 30,
-      [int]$WaitSeconds = 60)
+      [int]$WaitSeconds = 60, [switch]$Quiet)
 $ErrorActionPreference = 'Stop'
 function Note($t) {   # one line of the log, which take_result reads
     $t = $t -replace '[\r\n]+', ' '
@@ -175,6 +177,20 @@ function Move-Entry($from, $to) {
         catch { if ($i -ge $Retries) { throw }; Start-Sleep -Seconds 1 }
     }
 }
+# A virus scanner can remove a new file at any time, so the script looks before the first move and after the last.
+function Assert-Complete($folder) {
+    if (-not (Test-Path -LiteralPath (Join-Path $folder $Exe) -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $folder '_internal') -PathType Container)) {
+        throw 'the new version is not complete'
+    }
+}
+# For when Pixe11 can't start and say it itself. The log comes first: the box waits for the user.
+function Show-Message($text) {
+    Note "telling the user: $text"
+    if ($Quiet) { return }
+    try { [void](New-Object -ComObject WScript.Shell).Popup($text, 0, 'Pixe11', 0x1030) }   # a warning, on top
+    catch { Note "no message box: $($_.Exception.Message)" }
+}
 # Windows can move a folder while a program runs from it, so make sure that Pixe11 has ended.
 $closed = $true
 try {
@@ -191,6 +207,7 @@ $listed = @{}
 $done = New-Object System.Collections.Stack   # each move: from, to, the entry's name
 $made = $false
 try {
+    Assert-Complete $New
     $list = Join-Path $App '_internal\release-files.txt'
     if (Test-Path -LiteralPath $list) {
         Get-Content -LiteralPath $list -Encoding utf8 | Where-Object { $_ } | ForEach-Object { $listed[$_] = 1 }
@@ -208,20 +225,28 @@ try {
         if (Test-Path -LiteralPath $a) { Move-Entry $a $o; $done.Push(@($a, $o, $n)) }
         if (Test-Path -LiteralPath $w) { Move-Entry $w $a; $done.Push(@($w, $a, $n)) }
     }
+    Assert-Complete $App
 } catch {
     $why = $_.Exception.Message
     $stuck = @()
     while ($done.Count) {
         $from, $to, $n = $done.Pop()
-        try { Move-Entry $to $from } catch { $stuck += $n; Note "not put back: $to" }
+        try {
+            # A new entry that is gone has nothing to put back, and leaves room for the old one.
+            if ($from -eq (Join-Path $New $n) -and -not (Test-Path -LiteralPath $to)) { continue }
+            Move-Entry $to $from
+        } catch { $stuck += $n; Note "not put back: $to" }
     }
     if ($made) {
         try { [IO.Directory]::Delete($Old) } catch {}   # only when empty
         if ($stuck.Count -and (Test-Path -LiteralPath $Old)) { Note "kept: $Old" }
     }
     Note "failed: $why"
-    if ($stuck -contains '_internal' -or $stuck -contains $Exe) { Note 'not started: parts of two versions' }
-    else { Start-App }
+    if ($stuck -contains '_internal' -or $stuck -contains $Exe) {
+        Note 'not started: parts of two versions'
+        $where = if (Test-Path -LiteralPath $Old) { "Your old files are in $Old. " }
+        Show-Message "The Pixe11 update did not finish. ${where}Download Pixe11 again and unzip it over $App."
+    } else { Start-App }
     exit 1
 }
 # Keep the old folder unless everything in it is on the old release's list. A link, an empty folder that is

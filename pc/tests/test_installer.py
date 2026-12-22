@@ -195,6 +195,7 @@ def test_launch_swap_and_take_result(tmp_path):
                       ("-Old", str(folder.with_name(f"Pixe11.old-{installer.updates.__version__}")))):
         assert cmd[cmd.index(flag) + 1] == val
     assert record["old"] == cmd[cmd.index("-Old") + 1]
+    assert "-Quiet" not in cmd  # the user sees the script's message box; only the tests turn it off
 
     assert installer.take_result(current="0.5.0") == installer.Result(
         ok=True, version="0.5.0", cameras_changed=True, detail="")
@@ -250,7 +251,7 @@ def test_take_result_when_the_old_folder_still_exists(tmp_path, log, ok, named):
 
 VERSION = "0.5.1"
 OWN_FILES = {r"My LUTs\wed [1] आ.cube": b"my lut", "logo.png": b"my logo"}
-APP_NAME = "Pixe11 [1] आ"  # brackets and non-English letters in the app's own path
+APP_NAME = "Pixe11's [1] आ"  # a quote, brackets and non-English letters in the app's own path
 
 
 def files_in(folder: Path) -> dict[str, bytes]:
@@ -310,7 +311,7 @@ class Swap:
         installer.launch_swap(installer.Staged(self.new, False), self.app, "0.6.0", pid=pid,
                               popen=lambda args, **kw: calls.append((args, kw)))
         args, kw = calls[0]
-        script = subprocess.Popen([*args, *extra], cwd=kw["cwd"], stdin=subprocess.DEVNULL,
+        script = subprocess.Popen([*args, "-Quiet", *extra], cwd=kw["cwd"], stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             meanwhile()
@@ -431,8 +432,67 @@ def test_swap_does_nothing_while_pixe11_still_runs(tmp_path, monkeypatch):
         ok=False, version="0.6.0", cameras_changed=False, detail="failed: Pixe11 did not close")
 
 
+INCOMPLETE = ["failed: the new version is not complete", "starting"]
+
+
+def without(files: dict[str, bytes], part: str) -> dict[str, bytes]:
+    return {name: data for name, data in files.items() if name.split("\\")[0] != part}
+
+
+def remove(path: Path) -> None:
+    """What a virus scanner can do to a program file."""
+    shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+
+@needs_powershell
+@pytest.mark.parametrize("part", [installer.EXE_NAME, "_internal"])
+def test_swap_moves_nothing_when_the_new_version_is_not_complete(tmp_path, monkeypatch, part):
+    s = Swap(tmp_path, monkeypatch)
+    remove(s.new / part)
+    before = files_in(s.apps)
+    assert s.run() == 1
+    assert files_in(s.apps) == before
+    assert s.folders() == [APP_NAME, s.new.name]
+    assert s.notes() == INCOMPLETE
+    assert installer.take_result(current=VERSION) == installer.Result(
+        ok=False, version="0.6.0", cameras_changed=False, detail=INCOMPLETE[0])
+
+
 # In the next tests an open file holds an entry in place. `only-<old version>.txt` moves last, so while it is
 # held, every other entry has moved and the script waits.
+
+@needs_powershell
+@pytest.mark.parametrize("part", [installer.EXE_NAME, "_internal"])
+def test_swap_goes_back_when_a_new_part_is_gone_after_the_move(tmp_path, monkeypatch, part):
+    s = Swap(tmp_path, monkeypatch)
+    with open(s.app / f"only-{VERSION}.txt", "rb") as last:
+        def lose():
+            wait_for(lambda: s.moved("tools", s.new))
+            remove(s.app / part)
+            last.close()
+        assert s.run("-Retries", "5", meanwhile=lose) == 1
+    assert files_in(s.app) == {**s.old_files, **OWN_FILES}
+    assert files_in(s.new) == without(s.new_files, part)
+    assert not s.old.exists()
+    assert s.notes() == INCOMPLETE  # the old version is whole again, so it starts
+    assert not installer.take_result(current=VERSION).ok
+
+
+@needs_powershell
+def test_swap_names_no_old_folder_when_none_is_left(tmp_path, monkeypatch):
+    s = Swap(tmp_path, monkeypatch)
+    with open(s.app / f"only-{VERSION}.txt", "rb"):
+        def lose():
+            wait_for(lambda: s.moved("tools", s.new))
+            remove(s.old / installer.EXE_NAME)
+        assert s.run("-Retries", "2", meanwhile=lose) == 1
+    assert files_in(s.app) == {**without(s.old_files, installer.EXE_NAME), **OWN_FILES}
+    assert not s.old.exists()
+    notes = s.notes()
+    assert f"not put back: {s.old / installer.EXE_NAME}" in notes and "starting" not in notes
+    assert notes[-1] == ("telling the user: The Pixe11 update did not finish. "
+                         f"Download Pixe11 again and unzip it over {s.app}.")
+
 
 @needs_powershell
 @pytest.mark.parametrize("held, starts", [(r"_internal\VERSION", False), (r"tools\install.ps1", True)])
@@ -464,6 +524,10 @@ def test_swap_names_the_old_folder_when_a_part_is_not_put_back(tmp_path, monkeyp
     assert f"not put back: {s.app / part}" in notes and f"not put back: {s.old / part}" in notes
     assert f"kept: {s.old}" in notes
     assert ("starting" in notes) is starts  # only when Pixe11.exe and _internal are both the old ones again
+    told = [n for n in notes if n.startswith("telling the user: ")]
+    assert told == ([] if starts else [
+        f"telling the user: The Pixe11 update did not finish. Your old files are in {s.old}. "
+        f"Download Pixe11 again and unzip it over {s.app}."])
     result = installer.take_result(current=(s.app / "_internal" / "VERSION").read_text())
     assert not result.ok and result.kept == str(s.old) and result.detail.startswith("failed: ")
 
