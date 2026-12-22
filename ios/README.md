@@ -28,7 +28,7 @@ the PC connects again by itself.
 ## Code
 
 - `PhoneCamKit/`: the rules (protocol, pairing, send queue, server). No Apple frameworks, so its tests also run on
-  Linux: `swift test --package-path ios/PhoneCamKit`, from the repo root.
+  Linux, as they do on GitHub: `swift test --package-path ios/PhoneCamKit`, from the repo root.
 - `Pixe11/`: the app: camera, encoder, network, screen. It needs Xcode. GitHub builds it on every change
   (`.github/workflows/ci-ios.yml`).
 - `tools/simulator_test.sh`: GitHub runs it after each build. The app sends a test picture from the iPhone simulator,

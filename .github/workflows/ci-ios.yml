@@ -29,12 +29,14 @@ concurrency:
 jobs:
   rules:
     name: iPhone rules
-    runs-on: macos-latest
+    runs-on: ubuntu-latest   # no Apple code in here, and GitHub is often short of Macs
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Run package tests
-        run: swift test --package-path ios/PhoneCamKit
+        run: |
+          swift --version
+          swift test --package-path ios/PhoneCamKit
 
   app:
     name: iPhone app builds
