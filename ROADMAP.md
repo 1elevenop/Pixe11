@@ -6,13 +6,6 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 
 ## Open
 
-**Needs the phones**
-- ❌ **Battery saving with the mic off** (§8 B; the feature itself is built, checked on the Redmi): 30 min of
-  1080p30 with and without the mic on the S25 Ultra and the Redmi, battery charged and unplugged. "Without the mic"
-  means the phone's own Microphone switch (card 02 "Send to PC", STATUS `audio:false`), not the PC's
-  `mic{on:false}`, which only sends silence. The S25 reports `current now` (uA) and voltage in `dumpsys battery`;
-  its charge counter moves in 1% steps, so sample the current every few seconds
-
 **Needs a decision from you**
 - ❌ Keep or remove `docs/superpowers/` and `CLAUDE.md` in the public repo (it is already public; removing them now
   doesn't take them out of the history)

@@ -103,8 +103,8 @@ Every ❌ below, grouped by what it needs. The details and measurements stay in 
 26. ✅ Heat (thermal) and depth effects (§7 C, 2026-12-12; depth background blur 2026-12-16)
 27. ✅ Fisheye lens effect (§7 D, 2026-12-12)
 28. ✅ Manual focus (AF) slider: on the phone app too, and clearer on the PC (§8 A, 2026-12-12; focus peaking 2026-12-16)
-29. ❌ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
-   VB-CABLE how-to; saves battery (§8 B; built 2026-12-12 and checked on the Redmi; left: the battery measurement)
+29. ✅ Microphone off by default on phone and PC; ask for the mic permission only when it's switched on, with a
+   VB-CABLE how-to; saves battery (§8 B; built 2026-12-12 and checked on the Redmi; battery measurement dropped)
 30. ✅ Overlays on the PC camera: PNG, GIF, video and images on top of the picture (§8 C; first version 2026-12-12:
    card 07 with layers, anchors, size, margin, opacity; 2026-12-16: drag on the preview, rotation, speed / play once,
    chroma key, under the effects, saved with presets, the GPU pass and its 1080p60 measurement)
@@ -635,7 +635,7 @@ and only asks for what the user wants.
   "Don't allow" shows "Microphone is blocked" -> Open settings (App info); the PC's `mic{on}` with the phone's mic off
   turned it on (STATUS `audio` false -> on, ~100 audio packets/s), and without the permission showed the sheet and
   kept `audio:false`. The new-install default (off) is covered by `SendingTest` only: checking it needs an uninstall
-- ❌ Measure the battery saving on the S25 Ultra and the Redmi: 30 min of 1080p30 with and without the mic
+- Dropped by the user on 2026-12-22: measuring the battery saving with and without the mic
 - ✅ Protocol stays compatible: an older PC or phone that expects audio just gets none (STATUS `audio:false`,
   already handled); `protocol.md` documents the default
 
