@@ -58,7 +58,8 @@ lists those phones as "(USB)" and the address field holds `usb:<serial>`. adb co
 downloaded on request into `%LOCALAPPDATA%\Pixe11\platform-tools`. Tests switch the polling off (`conftest.py`).
 USB tethering (no adb): `phonecam/tether.py` polls Windows' adapters; the gateway of an RNDIS/NCM adapter is the
 phone, listed as "Phone (USB tethering)" with a plain `ip:4747` address. It also sees when Windows sends the internet
-through the phone, and card 01 then offers a metric change (UAC). On the phone, `TetherAddressWatcher` shows the address.
+through the phone (IPv4 or IPv6), and card 01 then offers a metric change that also ignores the phone's IPv6 route (UAC).
+On the phone, `TetherAddressWatcher` shows the address and `UsbCableWatcher` offers a button to Android's tethering page.
 
 Phone mic name: `pc\tools\rename_mic.ps1` renames VB-Cable's "CABLE Output" to "Pixe11 Microphone (VB-Audio Virtual Cable)" for every app (`-Restore` undoes it, `-List` is a dry run). Never rename "CABLE Input": the app plays into it by that name.
 

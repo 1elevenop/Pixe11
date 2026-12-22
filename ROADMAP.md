@@ -30,8 +30,14 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 - ✅ Route 1, USB tethering (no developer mode), built 2026-12-22, `pc/phonecam/tether.py`: card 01 lists the phone as
   "Phone (USB tethering)" from Windows' adapter list, warns when Windows sends the PC's internet through the phone,
   and **Keep internet on Wi-Fi** raises that adapter's metric (one UAC prompt). The phone shows its USB address
-- ❌ Check route 1 on Windows with the Redmi and the S25 Ultra: listed with USB debugging off, streams, the warning
-  shows and clears, a replug is found again, the phone shows its address
+- ✅ Route 1 on the user's PC, 2026-12-22 (Ethernet, not Wi-Fi). Redmi, USB debugging off: listed, 1080p30 streams, the
+  metric change holds through a replug, and the video is back by itself 10 s after tethering is on again (same address).
+  Samsung phone: listed, streams, the warning shows and clears
+- ✅ Two faults found there and fixed: the PC's IPv6 internet stayed on the Samsung with no warning (Ethernet had no IPv6,
+  so the metric could not help); and a new phone was not listed while Pixe11 was reconnecting to another one
+- ✅ Phone card 01: **Turn on USB tethering** opens Android's page while a PC is on the cable (Android turns tethering off
+  at every unplug, and an app may not turn it on)
+- ❌ Check on both phones: the IPv6 fix, that button, the address on the phone; a replug of the S25 Ultra
 - ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 over the cable (the S25 Ultra too)
 
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)

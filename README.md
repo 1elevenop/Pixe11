@@ -202,13 +202,14 @@ There are two ways. In both, press Start on the phone, pick it in card 01, type 
 
 **USB tethering** (simple, no developer mode)
 1. Plug the phone into the PC.
-2. On the phone: Settings › Hotspot & tethering › USB tethering (Samsung: Connections › Mobile Hotspot and
-   Tethering). Android turns it off when you unplug the cable.
+2. On the phone: tap **Turn on USB tethering** in Pixe11 and switch it on (or Settings › Hotspot & tethering; Samsung:
+   Connections › Mobile Hotspot and Tethering). Android turns it off at every unplug, and no app may turn it on for you.
+   To skip this step, use USB debugging.
 3. Pixe11 lists it as "Phone (USB tethering)".
 
 With tethering on, Windows may send the PC's internet through the phone, which can use mobile data. Card 01 warns
-when that happens. **Keep internet on Wi-Fi** makes Windows use the phone's connection last (one permission
-prompt); the video stays on the cable. Some mobile plans don't allow tethering: use USB debugging then.
+when that happens. **Keep internet on Wi-Fi** makes Windows use the phone's connection last, and not at all
+for IPv6 (one permission prompt); the video stays on the cable. Some mobile plans don't allow tethering: use USB debugging then.
 
 **USB debugging** (adb)
 1. On the phone, turn on USB debugging once: Settings › About phone › tap Build number 7 times, then

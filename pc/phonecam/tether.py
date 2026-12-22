@@ -6,7 +6,9 @@ the browser starts before that adapter exists, and the phone's address there may
 
 `TetherWatcher` polls Windows' adapter list on its own thread and reports the phones, and whether Windows now
 sends the PC's internet through one of them (that may be mobile data). `prefer_other_internet` puts that right
-by giving the phone's adapter a high metric; the video still goes over the cable. Nothing here touches Qt.
+by giving the phone's adapter a high metric and ignoring its IPv6 route: when the other network has no IPv6, the
+phone's route is the only one, and a metric can't help. The video still goes over the cable. Nothing here
+touches Qt.
 """
 from __future__ import annotations
 
@@ -31,6 +33,7 @@ LOW_PRIORITY_METRIC = 5000  # Windows gives real adapters 5-100; the lowest tota
 ENABLED = True  # tests switch the polling off (conftest.py)
 
 _TETHER = re.compile(r"remote ndis|rndis|ncm", re.IGNORECASE)
+_INTERNET_V6 = bytes.fromhex("20014860486000000000000000008888")  # any public address: only looked up, never sent to
 _NO_ADDRESS = ("", "0.0.0.0", "255.255.255.255")
 
 
@@ -106,13 +109,24 @@ def adapters() -> list[Adapter]:
     return found
 
 
-def best_route_index() -> int | None:
-    """The interface Windows uses for the internet now (a route lookup: nothing is sent), or None."""
+class _SockaddrIn6(ctypes.Structure):
+    _fields_ = [("family", ctypes.c_uint16), ("port", ctypes.c_uint16), ("flow_info", ctypes.c_uint32),
+                ("address", ctypes.c_ubyte * 16), ("scope_id", ctypes.c_uint32)]
+
+
+def internet_routes() -> tuple[int, ...]:
+    """The interfaces Windows uses for the internet now, over IPv4 and IPv6 (a route lookup: nothing is sent)."""
     if sys.platform != "win32":
-        return None
-    index = ctypes.c_uint32()
-    result = ctypes.WinDLL("iphlpapi").GetBestInterface(ctypes.c_uint32(0x08080808), ctypes.byref(index))
-    return index.value if result == 0 else None
+        return ()
+    api = ctypes.WinDLL("iphlpapi")
+    v4, v6 = ctypes.c_uint32(), ctypes.c_uint32()
+    target = _SockaddrIn6(family=23, address=(ctypes.c_ubyte * 16)(*_INTERNET_V6))  # 23: Windows' AF_INET6
+    found = []
+    if api.GetBestInterface(ctypes.c_uint32(0x08080808), ctypes.byref(v4)) == 0:
+        found.append(v4.value)
+    if api.GetBestInterfaceEx(ctypes.byref(target), ctypes.byref(v6)) == 0 and v6.value not in found:
+        found.append(v6.value)
+    return tuple(found)
 
 
 def tethered(found: list[Adapter]) -> list[tuple[str, int]]:
@@ -127,12 +141,12 @@ def tethered(found: list[Adapter]) -> list[tuple[str, int]]:
     return out
 
 
-def internet_index(found: list[Adapter], best: int | None) -> int | None:
+def internet_index(found: list[Adapter], routes: tuple[int, ...]) -> int | None:
     """The tethering adapter that carries the PC's internet although another adapter could, else None."""
     phones = {index for _, index in tethered(found)}
     other = any(a.index not in phones and a.address not in _NO_ADDRESS and a.gateway not in _NO_ADDRESS
                 for a in found)
-    return best if other and best in phones else None
+    return next((index for index in routes if index in phones), None) if other else None
 
 
 def phone_listening(host: str, port: int = PHONE_PORT, timeout: float = PROBE_TIMEOUT_S) -> bool:
@@ -154,8 +168,11 @@ def prefer_other_internet(index: int, run: Callable[[str, str], int] = _run_elev
     """Asks Windows (one UAC prompt, which this waits for) to use that adapter last for the internet.
 
     False when the prompt was refused. True only means the command started: the next poll shows the effect."""
-    command = (f"Get-NetIPInterface -InterfaceIndex {int(index)} | "
-               f"Set-NetIPInterface -InterfaceMetric {LOW_PRIORITY_METRIC}")
+    index = int(index)
+    command = (f"Get-NetIPInterface -InterfaceIndex {index} | "
+               f"Set-NetIPInterface -InterfaceMetric {LOW_PRIORITY_METRIC}; "
+               f"Set-NetIPInterface -InterfaceIndex {index} -AddressFamily IPv6 -IgnoreDefaultRoutes Enabled; "
+               f"Remove-NetRoute -InterfaceIndex {index} -DestinationPrefix ::/0 -Confirm:$false")
     result = run("powershell.exe", f'-NoProfile -NonInteractive -WindowStyle Hidden -Command "{command}"')
     if result <= 32:  # ShellExecute's way of saying it failed
         log.info("changing the metric of interface %d was refused (%d)", index, result)
@@ -165,16 +182,16 @@ def prefer_other_internet(index: int, run: Callable[[str, str], int] = _run_elev
 
 class TetherWatcher:
     """Polls the adapters every POLL_S while enabled; calls `on_change(TetherState)` from its thread when
-    something changes. With `probe` off (while streaming) phones keep their last answer and aren't asked."""
+    something changes. With `probe` off (while connected) a phone that answered isn't asked again; a new one is."""
 
     def __init__(self, on_change: Callable[[TetherState], None],
                  list_adapters: Callable[[], list[Adapter]] = adapters,
-                 best_index: Callable[[], int | None] = best_route_index,
+                 routes: Callable[[], tuple[int, ...]] = internet_routes,
                  listening: Callable[[str], bool] = phone_listening, poll_s: float = POLL_S,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._on_change = on_change
         self._list_adapters = list_adapters
-        self._best_index = best_index
+        self._routes = routes
         self._listening = listening
         self._poll_s = poll_s
         self._clock = clock
@@ -223,7 +240,7 @@ class TetherWatcher:
 
     def _answers_now(self, host: str) -> bool:
         ok, asked = self._answers.get(host, (False, None))
-        if self._probe and not (ok and self._clock() - asked < RECHECK_S):
+        if not ok or (self._probe and self._clock() - asked >= RECHECK_S):
             ok = self._listening(host)
             self._answers[host] = (ok, self._clock())
         return ok
@@ -233,7 +250,7 @@ class TetherWatcher:
         links = tethered(found)
         self._answers = {h: a for h, a in self._answers.items() if h in {host for host, _ in links}}
         phones = tuple(TetheredPhone(host, index, self._answers_now(host)) for host, index in links)
-        state = TetherState(phones, internet_index(found, self._best_index()) if links else None)
+        state = TetherState(phones, internet_index(found, self._routes()) if links else None)
         if state != self._last and not self._stop.is_set():
             self._last = state
             self._on_change(state)

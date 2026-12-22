@@ -32,22 +32,24 @@ def test_unplugged_and_ordinary_adapters_are_left_out():
 
 
 def test_internet_warning_only_when_another_adapter_could_carry_it():
-    assert internet_index([WIFI, PHONE], 23) == 23
-    assert internet_index([WIFI, PHONE], 7) is None
-    assert internet_index([WIFI, PHONE], None) is None
-    assert internet_index([PHONE], 23) is None  # the phone is the only internet
+    assert internet_index([WIFI, PHONE], (23,)) == 23
+    assert internet_index([WIFI, PHONE], (7,)) is None
+    assert internet_index([WIFI, PHONE], ()) is None
+    assert internet_index([WIFI, PHONE], (7, 23)) == 23  # IPv4 on Wi-Fi, IPv6 through the phone
+    assert internet_index([PHONE], (23,)) is None  # the phone is the only internet
     no_gateway = Adapter("VirtualBox Host-Only Ethernet Adapter", 4, "192.168.56.1", "0.0.0.0", "")
-    assert internet_index([no_gateway, PHONE], 23) is None
+    assert internet_index([no_gateway, PHONE], (23,)) is None
 
 
 @pytest.mark.skipif(ctypes.sizeof(ctypes.c_void_p) != 8, reason="64-bit layout")
 def test_adapter_info_has_windows_size():
     assert ctypes.sizeof(tether._IpAdapterInfo) == 704  # sizeof(IP_ADAPTER_INFO) on x64
+    assert ctypes.sizeof(tether._SockaddrIn6) == 28  # sizeof(SOCKADDR_IN6)
 
 
 def test_reading_this_pc_does_not_fail():
     assert all(isinstance(a, Adapter) for a in tether.adapters())
-    assert tether.best_route_index() is None or tether.best_route_index() >= 0
+    assert all(index > 0 for index in tether.internet_routes())
 
 
 def test_phone_listening():
@@ -62,6 +64,8 @@ def test_metric_change_command_and_refused_prompt():
     assert prefer_other_internet(23, lambda exe, args: calls.append((exe, args)) or 42)
     exe, args = calls[0]
     assert exe == "powershell.exe" and "-InterfaceIndex 23 " in args and "-InterfaceMetric 5000" in args
+    assert "-InterfaceIndex 23 -AddressFamily IPv6 -IgnoreDefaultRoutes Enabled" in args
+    assert "Remove-NetRoute -InterfaceIndex 23 -DestinationPrefix ::/0 " in args
     assert not prefer_other_internet(23, lambda *_: 5)  # SE_ERR_ACCESSDENIED: "No" in the UAC prompt
     with pytest.raises(ValueError):
         prefer_other_internet("23; calc", lambda *_: 42)
@@ -71,7 +75,7 @@ class Pc:
     """A PC whose adapters, route, phone and clock a test sets."""
 
     def __init__(self):
-        self.adapters, self.best, self.open, self.now, self.asked, self.events = [WIFI], 7, True, 100.0, [], []
+        self.adapters, self.best, self.open, self.now, self.asked, self.events = [WIFI], (7,), True, 100.0, [], []
         self.watcher = TetherWatcher(self.events.append, lambda: self.adapters, lambda: self.best, self.ask,
                                      poll_s=0.01, clock=lambda: self.now)
 
@@ -85,12 +89,16 @@ def test_watcher_reports_plug_new_address_and_unplug():
     pc.watcher._poll()
     assert pc.events == [] and pc.asked == []  # nothing tethered: nothing said, nobody asked
 
-    pc.adapters, pc.best = [WIFI, PHONE], 23
+    pc.adapters, pc.best = [WIFI, PHONE], (23,)
     pc.watcher._poll()
     pc.watcher._poll()
     assert pc.events == [TetherState((TetheredPhone("192.168.42.129", 23, True),), 23)]
 
-    pc.best = 7  # the metric was changed
+    pc.best = (7, 23)  # the metric was changed, but IPv6 still goes through the phone
+    pc.watcher._poll()
+    assert pc.events[-1].internet_index == 23
+
+    pc.best = (7,)
     pc.watcher._poll()
     assert pc.events[-1].internet_index is None
 
@@ -120,6 +128,24 @@ def test_watcher_asks_a_listening_phone_rarely_and_not_while_streaming():
     pc.watcher.set_enabled(True)
     pc.watcher._poll()
     assert len(pc.asked) == 3 and not pc.events[-1].phones[0].listening
+
+
+def test_watcher_asks_a_new_phone_while_connected_to_another():
+    pc = Pc()
+    pc.watcher.set_enabled(True, probe=False)  # streaming from, or reconnecting to, another phone
+    pc.adapters = [WIFI, PHONE]
+    pc.watcher._poll()
+    pc.watcher._poll()
+    assert pc.asked == ["192.168.42.129"] and pc.events[-1].phones[0].listening
+
+    pc.adapters, pc.open = [WIFI], False
+    pc.watcher._poll()
+    pc.adapters = [WIFI, PHONE]  # back, with Pixe11 on the phone not started yet
+    pc.watcher._poll()
+    assert not pc.events[-1].phones[0].listening
+    pc.open = True
+    pc.watcher._poll()
+    assert pc.events[-1].phones[0].listening
 
 
 def test_watcher_thread_polls_while_enabled_and_stops(monkeypatch):
