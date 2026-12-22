@@ -23,7 +23,8 @@ PC (run from `pc/`):
 ```
 uv sync
 uv run python -m phonecam                     # run from source (--connect HOST[:PORT] --code 1234, --settings F.ini, --log F)
-uv run python -m pytest -q                              # full suite (~470 tests, ~20 min; test_ui.py alone ~12 min)
+uv run python -m pytest -q                              # full suite (~700 tests, ~20 min; test_ui.py alone ~12 min)
+uv run python -m pytest -q tests --ignore=tests/test_ui.py  # CI runs this and tests/test_ui.py as two parallel jobs
 uv run python -m pytest -q tests/test_effects.py -k name   # one file / one test: prefer targeted files while iterating
 uv run python tools/make_mascot_assets.py     # rebuild every logo/icon (PC + Android res) from art/mascot
 uv run python -m tools.screenshots            # README shots of the PC app (idle Midnight/Light, live look)
@@ -37,6 +38,7 @@ uv run python -m PyInstaller --noconfirm phonecam.spec  # packaged build -> pc/d
 Android (run from `android/`): `gradlew.bat testDebugUnitTest --offline`, `gradlew.bat assembleDebug --offline`,
 then `adb install -r app\build\outputs\apk\debug\app-debug.apk`. Reinstalling restarts the phone app and
 drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.phonecam.camera.LensTest"`.
+`StreamServerTest.concurrentWrongCodesAreReportedInOrder` sometimes fails by chance: run it again before you look for a cause.
 - Release: `gradlew.bat assembleRelease --offline -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`
   (offline, the lint task can't download its jar). Signing comes from the gitignored `android/keystore.properties`
   (`docs/android-release.md`). The user's phones run the release build: install the release APK over it to keep
@@ -77,13 +79,15 @@ The output chain per frame (`pipeline.Pipeline._transformed`, same for phone and
 ```
 decode (d3d11va) -> nv12_transform (mirror/flip/rotate, + phone auto-rotate)
   -> Zoom & Pan crop/rescale (effects.zoom_crop / pipeline.nv12_zoom)
-  -> ONE colour table          (colour.ColourBaker: LUT -> look colour -> effects colour sliders)
+  -> lens correction           (lens.py)
+  -> ONE colour table          (colour.ColourBaker: LUT -> look colour -> effects colour sliders -> Heat, heat.py)
   -> optical effects           (looks.LookProcessor: glow/halation/leaks -> clarity -> sharpen -> vignette -> grain;
                                 GPU via gpu.GpuEffects, CPU fallback)
+  -> Depth, then ASCII         (depth.py: AI depth map as colours or fog; ascii_fx.py)
   -> overlays                  (overlay.OverlayStack: card 07 layers, never mirrored; GIF/video on their own threads;
                                 a layer marked "under the effects" is blended before the colour table instead)
   -> aspect bars               (pipeline.letterbox_bars / paint_bars, after every effect)
-  -> vcam.send (NV12 -> BGR24) + preview (<=960 px wide, <=30 fps)
+  -> vcam.send (NV12 -> BGR24) + preview (<=960 px wide, <=30 fps; focus peaking, peaking.py, is drawn here only)
   -> capture (Pipeline._capture): a waiting photo, the recording (capture.Recorder)
 ```
 
@@ -143,6 +147,15 @@ stripes.
 - The right-hand panel has a fixed width measured by `MainWindow._fit_controls` (again on first show). A combo that grows to its contents on show clips every row, so panel combos use `AdjustToMinimumContentsLengthWithIcon`.
 - Bottom-right: the usage timer and the gear that opens `settings_panel.SettingsPanel` (accent, Midnight/Light, usage history). "In use" = Pixe11 is delivering video to the virtual camera / phone audio to VB-Cable (`camera_active` / `mic_active` in the stats); softcam's connected flag never resets, so it can't tell whether an app is watching. Logic in `usage.py` (phone: `UsageLog.kt`, card 02).
 - Logo: `art/mascot/bunny-logo.png` (the user's black-and-white angry bunny) is the source of every icon, built by `tools/make_mascot_assets.py`. It has no red, so `theme.accent_logo` leaves it unchanged. The earlier goggles logo (`head-goggles-logo.*`) is kept but not used.
+
+## Android architecture
+
+- `StreamService` (foreground service) owns the server, the camera and the encoder. `MainActivity` binds to it and shows its state; the stream goes on without it.
+- Threads: streaming state lives on the `phonecam-control` HandlerThread, all Camera2 work on `phonecam-camera`. Server callbacks and the Activity only post to the control thread.
+- Surfaces: `CameraController.open` / `close` and `StreamService.detachPreview` block until the camera stops drawing into a surface that is no longer wanted. Stop the camera before `VideoEncoder.stop`.
+- `net/StreamServer` serves one client: a reader thread, and a writer thread that drains `SendQueue`. The PC drops a connection after 3 s of silence, so STATUS goes out every second.
+- The encoder runs only while a PC is paired; the camera runs while there is an encoder or a visible preview.
+- CONTROL (`camera/ControlHandler`): camera settings go to the running session; `stream` / `switch_camera` restart the stream.
 
 ## Phone ↔ PC protocol
 
