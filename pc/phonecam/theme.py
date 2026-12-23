@@ -420,7 +420,7 @@ QPushButton[role="tab"] {{
     border: 1px solid transparent;
     border-radius: 6px;
     padding: 3px {s["s"]}px 3px {s["xs"]}px;
-    min-height: 0;
+    min-height: 14px;  /* its icon and text: with 0 the panel squeezed the titles instead of scrolling */
     text-align: left;
 }}
 QPushButton[role="tab"]:hover {{ color: {c["tab_hover"]}; }}
