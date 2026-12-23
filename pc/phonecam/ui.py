@@ -1058,13 +1058,15 @@ class MainWindow(QMainWindow):
         self.update_bar.set_busy(None)
         if staged is None:
             if error != "cancelled":
+                self.update_bar.set_one_click(False)  # the button becomes Download until the next start
                 self._on_message(f"Couldn't update: {error}. Use Download on the update bar instead.")
             return
         release, folder = self.update_bar.release, installer.app_dir()
         try:
             installer.launch_swap(staged, folder, release.version)
         except OSError as e:
-            self._on_message(f"Couldn't start the update: {e}")
+            self.update_bar.set_one_click(False)
+            self._on_message(f"Couldn't start the update: {e}. Use Download on the update bar instead.")
             return
         log.info("updating to %s: quitting for the swap", release.version)
         self.quit_app()
@@ -1080,6 +1082,7 @@ class MainWindow(QMainWindow):
                 text += f" The old copy is still in {result.kept}: it may have files that are not Pixe11's own. " \
                         "Check it, then delete it."
         else:
+            self.update_bar.set_one_click(False)  # the button becomes Download until the next start
             text = f"The update to {result.version} did not finish ({result.detail or 'unknown error'}). "
             if result.kept:  # the app folder may have parts of both versions
                 text += f"The old files are in {result.kept}. Download Pixe11 again, close Pixe11, then unzip it " \
