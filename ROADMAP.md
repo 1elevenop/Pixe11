@@ -2,7 +2,7 @@
 
 The live plan: ✅ done · ❌ not done · ➖ dropped. Update the marks, and add new items and measured numbers, in the
 same change as the work. Every step and measurement up to 2026-12-16 is in `docs/roadmap-history.md` (§ numbers
-below point there). Current release: **v0.5.0** (2026-12-18).
+below point there). Current release: **v0.5.1** (2026-12-23).
 
 ## Open
 
@@ -62,7 +62,7 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 native Zoom and Teams apps and the Windows 10 path, an own microphone driver, a click sound for photos, and the
 idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of the UI (all still there).
 
-## 0.5.1 (built 2026-12-23, not released yet)
+## 0.5.1 (released 2026-12-23)
 
 - ✅ Updater: swaps only Pixe11's own files, so the user's files in the folder stay; puts everything back when a file
   is locked; waits until Pixe11 has closed; a message stays on screen when an old copy is kept. The Windows zip is now
@@ -87,7 +87,7 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
   the same day, 70 s each: 1080p30 and 720p30 both 29.6 fps, added delay under 25 ms from start to end. Its software
   H.264 encoder takes 3.3 of 8 cores at 1080p30, 1.8 at 720p30. The cause of the first run was not found
 - ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on the S25 Ultra
-- ❌ Publish v0.5.1
+- ✅ v0.5.1 published on 2026-12-23
 - ❌ Encrypted pairing and stream (`SECURITY.md`: the stream is not encrypted)
 
 ## Done
