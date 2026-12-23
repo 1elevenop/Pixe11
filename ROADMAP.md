@@ -74,6 +74,9 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
 - ✅ Pairing (phone): wrong codes count for each device, with a shared limit for all; new code after 100 wrong codes
 - ✅ A message that cannot be read leads to a reconnect
 - ✅ Android unit tests: 235 (the test that failed at random is fixed)
+- ✅ New logo "One Pixel" in cobalt (`art/logo`, the user's choice): PC, phone, README and media kit. The bunny stays as
+  the mascot. The slot and the eyes stay open at 16 px
+- ❌ New phone screenshots with the new logo (they need a real phone), then run `tools/make_media_kit.py` again
 - ❌ Check the update in the packaged app with a local server (`docs/releasing.md`)
 - ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on real phones
 - ❌ Publish v0.5.1
