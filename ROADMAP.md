@@ -6,9 +6,8 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 
 ## Open
 
-**Needs a decision from you**
-- ❌ Keep or remove `docs/superpowers/` and `CLAUDE.md` in the public repo (it is already public; removing them now
-  doesn't take them out of the history)
+**Decided**
+- ✅ 2026-12-23: `docs/superpowers/` and `CLAUDE.md` stay in the public repo
 
 **USB cable mode** (requested 2026-12-16; built for 0.5.0 on 2026-12-17 through adb, `pc/phonecam/usb.py`)
 - ✅ Card 01 lists a phone on the cable as "<phone> (USB)" next to the Wi-Fi ones: pick it, type the code,
