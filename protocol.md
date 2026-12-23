@@ -43,11 +43,14 @@ PC sends AUTH; the phone replies AUTH_OK, then HELLO, CONFIG, then VIDEO / AUDIO
 - The PC compares `F` with its saved phones before it sends anything. An unknown `F`: it closes the connection and
   offers to pair. A known one: AUTH with the token of that phone.
 - A phone from before 0.6 closes the connection on a TLS hello. The PC then tries once more, after 0.3 s of silence, to
-  tell it from a broken link. It never uses the old protocol with a saved phone, or once TLS has worked.
+  tell it from a broken link. It never uses the old protocol once TLS has worked, or
+  for a saved phone, known by its name in the list or its address. When any phone is saved, the PC asks the user before
+  it uses the old protocol at another address.
 
 ## Pairing
 
-Only while "Pair a PC" is open on the phone (2 minutes), one PC at a time; 5 failed attempts close it. Until AUTH_OK a
+Only while "Pair a PC" is open on the phone (2 minutes), one PC at a time; 5 failed attempts close it
+(only those by digits, or after the phone has checked a proof). Until AUTH_OK a
 message is at most 1024 bytes. Hex is lowercase. `np` and `nh` are random 32-byte values of the PC and the phone.
 
 | Step | Direction | Payload |
@@ -66,8 +69,12 @@ message is at most 1024 bytes. Hex is lowercase. `np` and `nh` are random 32-byt
 - **Digits:** `commit` = SHA-256("commit" + nh). The PC checks it, then both show the first 4 bytes of
   SHA-256("digits" + F + np + nh), big-endian, modulo 1 000 000, as 6 digits. The user confirms on both.
 - **Token:** 32 random bytes. The phone stores only its SHA-256. It keeps the pairing only if the token went out, so
-  the PC saves nothing before AUTH_OK. Pixe11 then closes this connection and connects again with the token.
-- **closed / busy** do not count as failures: the PC asks again every second while its code is shown.
+  the PC saves nothing before AUTH_OK. The PC must connect with the token (AUTH) within 10 s: only then the phone knows
+  that it arrived, says "Paired" and lists the PC. Otherwise it drops the pairing. Pixe11 closes this connection after
+  AUTH_OK and connects again at once.
+- **closed / busy** do not count as failures: the PC asks again every second while its code is shown. A PC that waits for
+  its scan gets `busy` when another one starts, or when the scanned code was not its own. The scanned `S` then waits up
+  to 10 s for the right PC.
 - `protocol/pairing_vectors.json` has values for the proofs, the digits and the QR text.
 
 ## Pairing code (old protocol only)

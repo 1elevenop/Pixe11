@@ -100,6 +100,8 @@ class StreamService : Service() {
     /** This phone has no key, so no PC can pair or connect encrypted. */
     @Volatile var noTls = false
         private set
+    /** A PC with an old version was refused since the last connection. */
+    @Volatile private var oldRefused = false
     private lateinit var server: StreamServer
     private lateinit var camera: CameraController
     private lateinit var wifi: WifiAddressWatcher
@@ -187,11 +189,13 @@ class StreamService : Service() {
         streaming -> "Streaming ${cfg.width}x${cfg.height} @ ${cfg.fps} fps" + (if (audio == null) "  ·  no mic" else "")
         server.clientConnected && audio != null -> "Streaming mic only"
         server.clientConnected -> "Connected, sending nothing"
+        oldRefused -> "Update Pixe11 on the PC. This version is not encrypted."
         else -> "Waiting for PC"
     } + (if (server.clientConnected && server.currentPcId == null) "  ·  not encrypted" else "") + failedPairings.let { n -> if (n > 0) "  ·  $n failed pairing attempt${if (n == 1) "" else "s"}" else "" })
 
     private val listener = object : ServerListener {
         override fun onClientAuthed() {
+            oldRefused = false
             // Synchronously, on the reader thread: ordered ahead of any mic command that follows.
             mic.newSession()
             post("authed") {
@@ -203,6 +207,10 @@ class StreamService : Service() {
                 else server.setConfig(cfg.toJson(cameraId))   // the PC's stream widgets still get a CONFIG
                 startAudio()
             }
+        }
+        override fun onOldRefused() {
+            oldRefused = true
+            main.post { refresh() }
         }
         override fun onKeyframeNeeded() { encoder?.requestKeyframe() }
         override fun onClientGone() = post("gone") {
@@ -395,6 +403,7 @@ class StreamService : Service() {
     /** The Activity has already stored it. Off: a PC that is connected that way is cut off. */
     fun setAllowOld(on: Boolean) = post("allow old") {
         allowOld = on
+        oldRefused = false
         if (!on) server.cutOld()
         main.post { refresh() }
     }

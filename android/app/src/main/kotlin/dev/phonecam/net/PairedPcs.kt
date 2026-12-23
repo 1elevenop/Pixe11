@@ -44,7 +44,8 @@ class PairedPcs(
     private val log: (String) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    private class Entry(val id: String, val name: String, val hash: ByteArray, val created: Long, var lastUsed: Long) {
+    private class Entry(val id: String, val name: String, val hash: ByteArray, val created: Long, var lastUsed: Long,
+                        var pending: Boolean = false) {
         fun pc() = PairedPc(id, name, lastUsed)
     }
 
@@ -62,15 +63,16 @@ class PairedPcs(
     val full: Boolean @Synchronized get() = entries.size >= MAX
 
     /**
-     * Saves a new PC and returns its token, which is not kept.
+     * Saves a new PC and returns its token, which is not kept. [pending]: nobody knows yet whether the PC has got
+     * the token. Such a PC is not in [list], and is gone after a restart, until [confirm].
      * Throws [TooManyPcsException], or [IOException] when it could not be written; then nothing is saved.
      */
     @Synchronized
-    fun add(name: String): ByteArray {
+    fun add(name: String, pending: Boolean = false): ByteArray {
         if (full) throw TooManyPcsException()
         val token = ByteArray(TOKEN_BYTES).also(random::nextBytes)
         val time = now()
-        val entry = Entry(ByteArray(ID_BYTES).also(random::nextBytes).toHex(), cleanName(name), sha256(token), time, time)
+        val entry = Entry(ByteArray(ID_BYTES).also(random::nextBytes).toHex(), cleanName(name), sha256(token), time, time, pending)
         entries.add(entry)
         if (!save()) {
             entries.remove(entry)
@@ -95,6 +97,24 @@ class PairedPcs(
         return found.pc()
     }
 
+    /** The PC came with its token: it has it. */
+    @Synchronized
+    fun confirm(id: String) {
+        val entry = entries.find { it.id == id && it.pending } ?: return
+        entry.pending = false
+        if (!save()) log("saving that a PC has its token failed")
+    }
+
+    /** Removes the PC if it is still pending, and ends its connection. False: it is not pending (any more). */
+    fun dropPending(id: String): Boolean {
+        synchronized(this) {
+            if (!entries.removeAll { it.id == id && it.pending }) return false
+            if (!save()) log("saving after dropping a PC failed")   // a restart drops it too
+        }
+        onRemoved(id)
+        return true
+    }
+
     /** Removes a PC and ends its running stream. False: it could come back after a restart, the disk failed. */
     fun remove(id: String): Boolean {
         val saved = synchronized(this) {
@@ -108,7 +128,7 @@ class PairedPcs(
 
     /** In the order of pairing. */
     @Synchronized
-    fun list(): List<PairedPc> = entries.map { it.pc() }
+    fun list(): List<PairedPc> = entries.filter { !it.pending }.map { it.pc() }
 
     @Synchronized
     fun contains(id: String): Boolean = entries.any { it.id == id }
@@ -134,6 +154,7 @@ class PairedPcs(
             val pcs = json.getJSONArray("pcs")
             for (i in 0 until pcs.length()) {
                 val pc = pcs.getJSONObject(i)
+                if (pc.optBoolean("pending")) continue
                 val hash = hexBytes(pc.getString("hash"), HASH_BYTES) ?: throw IOException("bad hash")
                 entries.add(Entry(pc.getString("id"), cleanName(pc.getString("name")), hash, pc.getLong("created"), pc.getLong("used")))
             }
@@ -148,7 +169,7 @@ class PairedPcs(
         for (e in entries) {
             pcs.put(
                 JSONObject().put("id", e.id).put("name", e.name).put("hash", e.hash.toHex())
-                    .put("created", e.created).put("used", e.lastUsed)
+                    .put("created", e.created).put("used", e.lastUsed).also { if (e.pending) it.put("pending", true) }
             )
         }
         val json = JSONObject().put("pcs", pcs)

@@ -84,6 +84,9 @@ class PairingSessionTest {
             assertEquals(PairingSession.Finish, attempt.next())
             return attempt.finish(send)
         }
+
+        /** Connects again with the token, as the server reports it. */
+        fun comesBack() = session.connected(pcs.find(token!!)!!.id)
     }
 
     private fun refused(start: PairingSession.Start) = (start as PairingSession.Refused).reason
@@ -98,6 +101,10 @@ class PairingSessionTest {
         assertTrue(pc.attempt.paired)
         assertEquals(saved, pcs.find(pc.token!!))
         assertEquals("Desk", saved.name)
+        assertEquals(State.Digits(pc.digits, "Desk"), session.state)   // not before the PC shows that it has the token
+        assertTrue(pcs.list().isEmpty())
+        pc.comesBack()
+        assertEquals(listOf(saved), pcs.list())
         assertEquals(State.Done("Desk"), session.state)
         assertFalse(session.isOpen)
         assertEquals(listOf(State.Waiting, State.Digits(pc.digits, "Desk"), State.Done("Desk")), states.toList())
@@ -113,6 +120,7 @@ class PairingSessionTest {
         assertTrue(pcs.list().isEmpty())
         pc.send(step("ok"))
         assertEquals(pc.finish(), pcs.find(pc.token!!))
+        pc.comesBack()
         assertEquals(State.Done("Desk"), session.state)
     }
 
@@ -186,9 +194,8 @@ class PairingSessionTest {
         session.open()
         for (i in 1..5) {
             assertTrue("failure $i", session.isOpen)
-            val pc = Pc("qr").begin()
-            session.scanned(secret)
-            pc.sendProof(other)
+            val pc = Pc("digits").begin()
+            pc.send(step("proof"))
             pc.assertFailed("wrong")
             assertEquals(State.Failed("wrong"), session.state)
         }
@@ -207,7 +214,8 @@ class PairingSessionTest {
         assertEquals(State.Failed("cancelled"), session.state)
         Pc("digits").begin().send(step("fail").put("reason", "\u202Enonsense"))
         assertEquals(State.Failed("cancelled"), session.state)
-        assertEquals("wrong", refused(session.start(byteArrayOf(1, 2, 3), f)))
+        Pc("digits").begin().attempt.gone()
+        repeat(7) { assertEquals("wrong", refused(session.start(byteArrayOf(1, 2, 3), f))) }   // does not
         assertTrue(session.isOpen)
         Pc("digits").begin().send(step("nonce"))
         assertFalse(session.isOpen)
@@ -218,15 +226,15 @@ class PairingSessionTest {
         session.scanned(secret)
         val pc = Pc("qr").begin()
         pc.sendProof(other)
-        pc.assertFailed("wrong")
+        pc.assertFailed("busy")
         val man = Pc("qr").begin()   // the right secret, but another certificate was seen
         session.scanned(secret)
         man.send(step("proof").put("mac", PairingProof.proof(secret, "pc", ByteArray(32), man.np, man.nh).toHex()))
-        man.assertFailed("wrong")
+        man.assertFailed("busy")
         val echo = Pc("qr").begin()  // the phone's own kind of proof
         session.scanned(secret)
         echo.send(step("proof").put("mac", PairingProof.proof(secret, "phone", f, echo.np, echo.nh).toHex()))
-        echo.assertFailed("wrong")
+        echo.assertFailed("busy")
         assertEquals(0, storage.saves)
     }
 
@@ -244,7 +252,7 @@ class PairingSessionTest {
         again.sendProof()
         assertFalse(again.attempt.failed)   // still waits for a scan
         assertTrue(session.scanned(other))
-        again.assertFailed("wrong")
+        again.assertFailed("busy")
     }
 
     @Test(timeout = 10000) fun aNewScanCountsOnlyBeforeTheCheck() {
@@ -260,17 +268,84 @@ class PairingSessionTest {
         assertNotNull(pc.finish())
     }
 
-    @Test(timeout = 10000) fun aCheckedSecretIsNotUsedForTheNextPc() {
+    @Test(timeout = 10000) fun aScannedCodeStaysForItsPc() {
         session.open()
         session.scanned(secret)
-        val bad = Pc("qr").begin()
-        bad.sendProof(other)
-        bad.assertFailed("wrong")
-        val next = Pc("qr").begin()
-        next.sendProof()
+        repeat(7) {   // other PCs, or somebody who guesses: none of them is a failure
+            val bad = Pc("qr").begin()
+            bad.sendProof(other)
+            bad.assertFailed("busy")
+        }
         assertEquals(State.Waiting, session.state)
+        assertTrue(session.isOpen)
+        val right = Pc("qr").begin()
+        right.sendProof()
+        right.said("proof")
+        assertEquals("busy", refused(Pc("qr", "Other").start()))   // now it has the place
+    }
+
+    @Test(timeout = 10000) fun aPcThatWaitsForItsScanDoesNotBlockOthers() {
+        session.open()
+        val idle = Pc("qr", "Idle").begin()
+        idle.sendProof(other)
+        val byQr = Pc("qr").begin()
+        idle.assertFailed("busy")
+        val byDigits = Pc("digits").begin()
+        byQr.assertFailed("busy")
+        assertEquals("busy", refused(Pc("qr", "Idle").start()))
+        byDigits.send(step("ok"))
+        session.confirmDigits()
+        assertNotNull(byDigits.finish())
+    }
+
+    @Test(timeout = 10000) fun waitingPcsThatLeaveAreNoFailures() {
+        session.open()
+        repeat(7) { Pc("qr").begin().attempt.gone() }
+        repeat(7) { Pc("qr").begin().send(step("fail").put("reason", "cancelled")) }
+        assertEquals(State.Waiting, session.state)
+        assertTrue(session.isOpen)
+    }
+
+    @Test(timeout = 10000) fun aCodeWithoutItsPcIsGivenUp() {
+        session.open()
         session.scanned(secret)
-        next.said("proof")
+        now += 9_000
+        session.scanned(secret)   // the camera sees it again: the time goes on
+        now += 1_000
+        assertEquals(State.Failed("no_pc"), session.state)
+        assertTrue(session.isOpen)
+        session.open()
+        assertEquals(State.Waiting, session.state)
+        val pc = Pc("qr").begin()
+        pc.sendProof()
+        assertTrue(session.scanned(secret))
+        pc.said("proof")
+        now += 20_000   // a code that was checked has no such limit
+        assertEquals(State.Waiting, session.state)
+    }
+
+    @Test(timeout = 10000) fun aPcThatNeverComesBackIsDropped() {
+        val pc = readyPc()
+        assertNotNull(pc.finish())   // the network took the token, and lost it
+        assertTrue(pcs.list().isEmpty())
+        assertTrue(PairedPcs(storage).find(pc.token!!) == null)   // also not after a restart
+        now += 10_000
+        val end = System.nanoTime() + 3_000_000_000
+        while (session.state !is State.Failed && System.nanoTime() < end) Thread.sleep(10)
+        assertEquals(State.Failed("lost"), session.state)
+        assertNull(pcs.find(pc.token!!))
+        assertTrue(State.Done("Desk") !in states)
+    }
+
+    @Test(timeout = 10000) fun aPcThatCameBackStays() {
+        val pc = readyPc()
+        assertNotNull(pc.finish())
+        pc.comesBack()
+        now += 60_000
+        Thread.sleep(600)
+        assertEquals(State.Done("Desk"), session.state)
+        assertEquals(1, pcs.list().size)
+        assertNotNull(PairedPcs(storage).find(pc.token!!))
     }
 
     @Test(timeout = 10000) fun digitsNeedBothSides() {
@@ -361,6 +436,7 @@ class PairingSessionTest {
         val pc = readyPc()
         assertNotNull(pc.finish { session.close(); now += 200_000; pc.token = hexBytes(it.getString("token"), 32) })
         assertNotNull(pcs.find(pc.token!!))
+        pc.comesBack()
         assertEquals(State.Done("Desk"), session.state)
         assertFalse(session.isOpen)
     }

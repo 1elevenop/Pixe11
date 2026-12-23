@@ -24,6 +24,8 @@ import java.util.concurrent.TimeUnit
 
 class StreamServerTest {
     private class FakeListener : ServerListener {
+    val oldRefused = java.util.concurrent.atomic.AtomicInteger()
+    override fun onOldRefused() { oldRefused.incrementAndGet() }
         val authed = LinkedBlockingQueue<Unit>()
         val gone = LinkedBlockingQueue<Unit>()
         val keyframes = LinkedBlockingQueue<Unit>()

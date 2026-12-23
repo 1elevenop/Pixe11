@@ -62,7 +62,13 @@ class PhoneIdentity(private val newContext: () -> SSLContext, val fingerprint: B
 
         internal fun load(place: KeyPlace, log: (String) -> Unit): PhoneIdentity {
             val (key, certificate) = try {
-                place.read()?.also(::tryOut)
+                try {
+                    place.read()?.also(::tryOut)
+                } catch (e: Exception) {   // the KeyStore can fail for a moment, and a new key costs every pairing
+                    log("reading this phone's key failed ($e), trying once more")
+                    Thread.sleep(300)
+                    place.read()?.also(::tryOut)
+                }
             } catch (e: Exception) {
                 log("this phone's key cannot be used ($e): making a new one, PCs must pair again")
                 place.delete()

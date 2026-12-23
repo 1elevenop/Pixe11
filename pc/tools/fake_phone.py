@@ -276,7 +276,7 @@ class _Session:
             mac = bytes.fromhex(expect("proof")["mac"])
             wait(lambda: phone.scanned is not None)
             if mac != pairing.proof(phone.scanned, "pc", f, np, nh):
-                say(step="fail", reason="wrong")
+                say(step="fail", reason="busy")  # as the phone: another PC may have that code
                 return False
             say(step="proof", mac=pairing.proof(phone.scanned, "phone", f, np, nh).hex())
             expect("ok")

@@ -54,8 +54,15 @@ class PhoneIdentityTest {
             val place = Place(entry) { good }
             load(place)
             assertEquals(listOf("delete", "make"), place.calls)
-            assertEquals(1, logs.size)
+            assertEquals(2, logs.size)
         }
+    }
+
+    @Test fun aKeyStoreThatFailsForAMomentCostsNoPairing() {
+        var first = true
+        val place = Place({ if (first) { first = false; throw ProviderException() } else good }, { null })
+        assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(good.second.encoded), load(place).fingerprint)
+        assertTrue(place.calls.isEmpty())
     }
 
     @Test fun aBadNewKeyIsNotReplacedAgain() {

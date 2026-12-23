@@ -23,6 +23,9 @@ interface ServerListener {
      */
     fun onClientAuthed()
 
+    /** A PC with an old version was refused because old versions are not allowed. Any server thread. */
+    fun onOldRefused() {}
+
     /** The service should produce a keyframe soon (fresh client, or the send queue dropped video). */
     fun onKeyframeNeeded()
 
@@ -335,7 +338,10 @@ class StreamServer(
                         if (pc != null) null else JSONObject().put("reason", "not_paired")
                     }
                     allowOld() -> checkAuth(payload, address)
-                    else -> JSONObject().put("reason", "update_needed")   // whatever the code: not a wrong one
+                    else -> {   // whatever the code: not a wrong one
+                        listener.onOldRefused()
+                        JSONObject().put("reason", "update_needed")
+                    }
                 }
                 if (verdict != null) {
                     log("auth refused: $verdict")
@@ -609,7 +615,7 @@ class StreamServer(
         } catch (e: Exception) {
             null
         }
-        return hexBytes(hex, TOKEN_BYTES)?.let { pairing?.pcs?.find(it) }
+        return hexBytes(hex, TOKEN_BYTES)?.let { pairing?.pcs?.find(it) }?.also { pairing?.connected(it.id) }
     }
 
     private fun codeMatches(payload: ByteArray): Boolean = try {

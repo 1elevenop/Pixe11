@@ -23,7 +23,9 @@ log = logging.getLogger("phonecam.pair_flow")
 
 ADDRESSES = "paired_at"  # setting: address -> F, as JSON
 MAX_ADDRESSES = 50
+MAX_CODES = 2  # QR codes in a row without the user: a window that nobody looks at must not ask the phone for ever
 OPEN_ON_PHONE = "On the phone, tap Pair a PC. The same number then shows on both."
+RAN_OUT = "The code has run out."
 PROBLEMS = {
     "cancelled": "Pairing was cancelled on the phone. Nothing was saved.",
     "wrong": "The check between the phone and this PC failed. Nothing was saved. If it happens again, "
@@ -95,11 +97,12 @@ class PairFlow(QObject):
         self._settings = settings
         self._target: Target | None = None  # set while the panel is open
         self._run: _Run | None = None
+        self._codes = 0  # shown since the user last did something
         panel.cancelled.connect(self.cancel)
         panel.digits_wanted.connect(self._by_digits)
         panel.qr_wanted.connect(self._by_qr)
         panel.pair_again.connect(self._by_qr)
-        panel.expired.connect(self._by_qr)
+        panel.expired.connect(self._renew)
         panel.confirmed.connect(self._confirm)
 
     # -- the saved phones
@@ -120,6 +123,9 @@ class PairFlow(QObject):
     def known(self, target: Target) -> bool:
         """This name or this address belongs to a saved phone: it must never be reached without encryption."""
         return self.expected(target) is not None or self.expected(Target("", 0, target.key)) is not None
+
+    def any_saved(self) -> bool:
+        return bool(self.phones.names())
 
     def remember(self, target: Target, f: bytes) -> None:
         """The phone `f` was reached at this address."""
@@ -164,8 +170,17 @@ class PairFlow(QObject):
             self.changed.emit()
 
     def _by_qr(self) -> None:
+        self._codes = 0
+        self._renew()
+
+    def _renew(self) -> None:
         if self._target is None:
             return
+        if self._codes >= MAX_CODES:
+            self._stop_run()
+            self.panel.show_problem(RAN_OUT, again=True)
+            return
+        self._codes += 1
         secret = secrets.token_bytes(pairing.SECRET_LEN)
         self._start(secret)
         self.panel.show_qr(pairing.qr_text(secret, platform.node() or "PC"), self._target.shown_name)
@@ -203,7 +218,7 @@ class PairFlow(QObject):
         if paired is None:
             log.info("not paired: %s", reason)
             if reason == "timeout" and run.secret is not None:
-                self._by_qr()  # as when the panel's own clock runs out
+                self._renew()  # as when the panel's own clock runs out
             else:
                 self.panel.show_problem(PROBLEMS.get(reason, PROBLEMS["lost"]), again=True)
             return

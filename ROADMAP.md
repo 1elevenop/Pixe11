@@ -102,7 +102,9 @@ Design and plan: `docs/superpowers/specs/2026-12-23-secure-pairing-design.md`, `
 - ✅ The packaged PC app starts, speaks TLS 1.3 and shows the code
 - ❌ Scan a real QR code from a monitor (both themes, dim room)
 - ❌ Redmi 1080p30 for 70 s in good light (at least 29 fps), S25 Ultra 1080p60, Wi-Fi break, USB tethering, reinstall
-- ❌ Review of the security part by a fresh reviewer
+- ✅ Review by a fresh reviewer, 2026-12-24: no break in the pairing itself. Fixed: the old protocol at a new address of a
+  paired phone, a waiting PC that blocked others, "Paired" on the phone although the PC never got the token
+- ❌ A list on the PC to forget a phone (an old version of the same model as a paired phone is refused until then)
 - ❌ v0.6.0 published
 
 ## Logo "One Pixel" (goes out with 0.6)

@@ -1212,6 +1212,8 @@ class MainWindow(QMainWindow):
     def set_allow_old(self, on: bool) -> None:
         self._settings.setValue("security/allow_old", bool(on))
         self._phone_form.setRowVisible(self.code_edit, bool(on))
+        if not on:
+            self._settings.remove("security/old_approved")  # turned on again, it asks again
         if not on and self._connected and self.source_mode() == "phone" and self._pipeline.phone_f is None:
             self._disconnect()  # also while it reconnects: this client still may use the old protocol
 
@@ -1220,7 +1222,34 @@ class MainWindow(QMainWindow):
         for phone in getattr(self, "_usb_list", []):
             if key == usb.ADDRESS_PREFIX + phone.serial:
                 return phone.model
-        return next((p.name for p in getattr(self, "_wifi_phones", []) if key == f"{p.host}:{p.port}"), None)
+        names = [p.name for p in getattr(self, "_wifi_phones", []) if key == f"{p.host}:{p.port}"]
+        # Anybody can announce a second name for an address: the name of a saved phone must not disappear behind it.
+        return next((n for n in names if self.pair_flow.expected(Target("", 0, key, n))), names[0] if names else None)
+
+    def _old_approved(self) -> list[str]:
+        """The addresses where the user said yes to a connection without encryption."""
+        try:
+            stored = json.loads(self._settings.value("security/old_approved", "[]", type=str))
+        except ValueError:
+            return []
+        return [a for a in stored if isinstance(a, str)] if isinstance(stored, list) else []
+
+    def _may_be_old(self, target: Target) -> bool:
+        """Without a saved phone the switch is enough. With one, an unknown address could be that phone, or somebody
+        who plays it, so the user decides for each address."""
+        return not self.pair_flow.any_saved() or target.key in self._old_approved()
+
+    def _ask_old(self, target: Target) -> bool:
+        box = QMessageBox(self)
+        box.setWindowTitle("Not encrypted")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(f"{target.shown_name} answers without encryption.\n\nIs this a phone with Pixe11 0.5 or older? If it "
+                    "is a phone that you have paired, press Cancel: somebody may be pretending to be it.")
+        yes = box.addButton("Connect without encryption", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        box.exec()
+        return box.clickedButton() is yes
 
     def _connect(self) -> None:
         self.pair_flow.cancel()
@@ -1268,7 +1297,7 @@ class MainWindow(QMainWindow):
         self._update_buttons()
         log.info("connecting to %s:%d", target.host, target.port)
         self._pipeline.connect(target.host, target.port, code, tokens=self.pair_flow.tokens(),
-                               allow_old=self.allow_old() and len(code) == 4, paired=self.pair_flow.known(target))
+                               allow_old=self.allow_old() and len(code) == 4 and self._may_be_old(target), paired=self.pair_flow.known(target))
 
     def _on_paired(self, target: Target) -> None:
         if target is self._target and self.source_mode() == "phone" and not self._connected:
@@ -1284,8 +1313,13 @@ class MainWindow(QMainWindow):
             if not self.pair_flow.known(target):
                 text += " To use it anyway, turn on \"Allow old versions\" in Settings (the gear)."
             self._on_message(text)
-        else:
+        elif len(self.code_edit.text().strip()) != 4:
             self._on_message("This phone has an old version. Enter the 4-digit code shown on it.")
+        elif self._may_be_old(target):
+            self._on_message("The phone does not allow old versions. Update Pixe11 on both, or allow them on the phone.")
+        elif self._ask_old(target):
+            self._settings.setValue("security/old_approved", json.dumps([*self._old_approved(), target.key][-50:]))
+            self._connect_phone(target)
 
     def _start_local(self, source) -> None:
         self.message_label.clear()

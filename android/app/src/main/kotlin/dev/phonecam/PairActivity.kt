@@ -47,6 +47,7 @@ class PairActivity : Activity(), SurfaceHolder.Callback {
     private var scannedPc: String? = null
     private var confirmed: String? = null   // the digits the user said yes to
     private var asked = false
+    private var leaving = false   // "Paired" is shown; it closes by itself
     private val leave = Runnable { finish() }
     private val stateHook: () -> Unit = { render() }
 
@@ -120,6 +121,17 @@ class PairActivity : Activity(), SurfaceHolder.Callback {
         render()
     }
 
+    /** Every way out frees the camera first: MainActivity opens it again before this screen's onStop. */
+    override fun finish() {
+        stopScanner()
+        super.finish()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (!leaving) super.onBackPressed()   // "Paired": see DONE_MS
+    }
+
     override fun onStop() {
         main.removeCallbacks(leave)
         stopScanner()
@@ -166,11 +178,12 @@ class PairActivity : Activity(), SurfaceHolder.Callback {
         match.visibility = visible(ui.match)
         again.visibility = visible(ui.again)
         allowCamera.visibility = visible(ui.allowCamera)
-        cancel.text = if (ui.done) "Done" else if (ui.again) "Close" else "Cancel"
+        cancel.visibility = visible(!ui.done)
+        cancel.text = if (ui.again) "Close" else "Cancel"
         if (ui.scan && s != null) startScanner() else stopScanner()
         preview.visibility = if (ui.scan) View.VISIBLE else View.INVISIBLE
-        main.removeCallbacks(leave)
-        if (ui.done) main.postDelayed(leave, DONE_MS)
+        if (ui.done && !leaving) main.postDelayed(leave, DONE_MS)
+        leaving = ui.done
     }
 
     private fun visible(on: Boolean) = if (on) View.VISIBLE else View.GONE

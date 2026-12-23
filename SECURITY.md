@@ -27,6 +27,7 @@ We try to answer within 7 days.
 - The PC knows a phone by its certificate and tells you when another phone takes its place. The phone knows a PC by a
   random 256-bit token. The phone stores only a hash of it. The PC stores it encrypted for your Windows user (DPAPI).
 - **Paired PCs** on the phone lists the PCs that may connect. Remove one there and its stream ends.
+- Somebody on your network can disturb pairing (keep the phone busy or end it), but not pair without you.
 - **Not covered:** an unlocked phone in somebody else's hands, a PC with malware on it, and who may use the Pixe11
   camera on the PC. Others on the network can still see that a Pixe11 phone is there, its name, and how much it sends.
 
@@ -34,9 +35,9 @@ We try to answer within 7 days.
 
 **Allow old versions (not encrypted)** is off by default on both sides. It is for a phone or PC with Pixe11 0.5 or
 older. While it is on, others on the network can see and hear a stream of an old version, and only the 4-digit code
-protects it. Use it only on a network you trust, or over a USB cable. The PC never uses it with a paired phone that it
-knows by its name in the list or by its address. At a new address that you type yourself it cannot know that, so turn
-the switch off again when you do not need it.
+protects it. Use it only on a network you trust, or over a USB cable. The PC never uses it with a paired phone,
+known by its name in the list or by its address. Once you have paired a phone, the PC asks you before it connects
+without encryption at any other address. Say no if it should be a phone that you paired.
 
 - The 4-digit pairing code stops casual connections. After 5 wrong codes from one network address the
   phone locks pairing for that address for a while. All addresses together get 60 wrong codes, then 1

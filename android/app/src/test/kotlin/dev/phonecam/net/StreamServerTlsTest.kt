@@ -34,6 +34,8 @@ import javax.net.ssl.X509ExtendedTrustManager
 
 class StreamServerTlsTest {
     private class FakeListener : ServerListener {
+    val oldRefused = java.util.concurrent.atomic.AtomicInteger()
+    override fun onOldRefused() { oldRefused.incrementAndGet() }
         val authed = LinkedBlockingQueue<Unit>()
         val gone = LinkedBlockingQueue<Unit>()
         val controls = LinkedBlockingQueue<JSONObject>()
@@ -283,6 +285,7 @@ class StreamServerTlsTest {
         assertEquals(0, gate.failures)
         assertNull(listener.failures.poll())
         assertFalse(server.clientConnected)
+        assertEquals(8, listener.oldRefused.get())   // so that the phone can say: update the PC
     }
 
     @Test(timeout = 20000)
@@ -602,10 +605,12 @@ class StreamServerTlsTest {
         assertEquals(1, pairedPcs.list().size)
         session.confirmDigits(digits)
         val given = assertStreams(pc)
-        assertEquals(PairingSession.State.Done("Desk"), session.state)
+        assertEquals(shown, session.state)
         assertEquals(pairedPcs.find(given)!!.id, server.currentPcId)
         assertTrue("digits in the log", logs.none { digits in it })
         assertComesBack(given)
+        assertEquals(PairingSession.State.Done("Desk"), session.state)
+        assertEquals(2, pairedPcs.list().size)
     }
 
     @Test(timeout = 20000)

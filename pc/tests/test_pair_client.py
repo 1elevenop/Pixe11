@@ -151,9 +151,26 @@ def test_the_time_ends(phone):
 
 def test_a_wrong_secret(phone):
     phone.scanned = bytes(16)
+    talk = Talk("qr", phone.port, window=0.6)
+    assert talk.end() is None and talk.error == "timeout"
+    assert len(phone.pair_starts) > 1 and not phone.tokens  # the phone lets others in, so it asked again
+
+
+def test_another_pc_took_the_place(phone):
+    """The phone says "busy" to a PC that waits for its scan when another one comes; this one asks again."""
+    first = True
+
+    def tamper(msg):
+        nonlocal first
+        if msg["step"] == "proof" and first:
+            first = False
+            return {"step": "fail", "reason": "busy"}
+        return msg
+
+    phone.tamper = tamper
+    phone.scanned = SECRET
     talk = Talk("qr", phone.port)
-    assert talk.end() is None and talk.error == "wrong"
-    assert not phone.tokens
+    assert talk.end() and not first
 
 
 @pytest.mark.parametrize("how", ["qr", "digits"])
@@ -300,8 +317,8 @@ def relay(phone):
 
 def test_man_in_the_middle_fails_by_qr(phone, relay):
     phone.scanned = SECRET
-    talk = Talk("qr", relay.port)
-    assert talk.end() is None and talk.error in ("wrong", "lost")
+    talk = Talk("qr", relay.port, window=1.0)
+    assert talk.end() is None and talk.error in ("wrong", "lost", "timeout")
     assert phone.pair_starts and not phone.tokens
 
 

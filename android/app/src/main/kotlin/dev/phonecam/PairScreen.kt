@@ -44,5 +44,6 @@ private fun failureText(reason: String): String = when (reason) {
     PairingSession.LOST -> "The connection to the PC ended. Nothing was saved."
     PairingSession.FULL -> "This phone has too many paired PCs. Remove one under Paired PCs."
     PairingSession.NOT_SAVED -> "The phone could not save the pairing. Is its storage full?"
+    PairingSession.NO_PC -> "No PC answered with that code. Look at the newest code on the PC, and check that both are on the same network."
     else -> "Nothing was saved."
 }

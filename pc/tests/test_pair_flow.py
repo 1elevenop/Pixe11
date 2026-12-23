@@ -282,3 +282,58 @@ def test_a_cable_phone_is_remembered_by_its_serial(qapp, win):
     flow.remember(Target("127.0.0.1", 5000, "usb:s1"), b"\x01" * 32)
     assert flow.known(Target("127.0.0.1", 6000, "usb:s1"))
     assert not flow.known(Target("127.0.0.1", 5000, "usb:s2"))
+
+
+def test_codes_end_when_nobody_looks(qapp, win, start, monkeypatch):
+    """A window in the tray must not ask the phone for ever: it would be in the way of other PCs."""
+    monkeypatch.setattr(pair_client, "WINDOW_S", 0.3)
+    monkeypatch.setattr(pair_client.pair_qr, "__kwdefaults__", {"window": 0.3})
+    phone = start()
+    win.connect_to(address(phone), "")
+    assert pump(qapp, lambda: state(win) == "qr", 5)
+    win.hide()
+    assert pump(qapp, lambda: win.pair_panel._state == "problem", 5)
+    assert win.pair_flow._run is None
+    count = len(phone.pair_starts)
+    pump(qapp, lambda: False, 0.5)
+    assert len(phone.pair_starts) == count
+    win.show()
+    win.pair_panel.again_button.click()
+    assert state(win) == "qr"
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_with_a_saved_phone_each_old_address_is_asked_for(qapp, win, start, monkeypatch, yes):
+    """The device at a new address could be the saved phone, or play it: the switch alone is no consent."""
+    pair(qapp, win, start())
+    win._disconnect()
+    win.set_allow_old(True)
+    asked = []
+    monkeypatch.setattr(win, "_ask_old", lambda target: asked.append(target.key) or yes)
+    old = start(tls=False)
+    win.connect_to(address(old), old.code)
+    if yes:
+        assert pump(qapp, lambda: win.state_label.text() == "Streaming · Not encrypted", 8)
+        win._disconnect()
+        win.connect_to(address(old), old.code)  # the answer is kept
+        assert pump(qapp, lambda: win.state_label.text() == "Streaming · Not encrypted", 8)
+    else:
+        assert pump(qapp, lambda: asked, 8)
+        pump(qapp, lambda: False, 0.3)
+        assert old.auths == [] and not win._connected  # not even the code was sent
+    assert asked == [address(old)]
+    win.set_allow_old(False)
+    win.set_allow_old(True)
+    assert not win._old_approved()
+
+
+def test_a_second_name_does_not_hide_a_saved_phone(qapp, win, start):
+    phone = start()
+    pair(qapp, win, phone)
+    win._disconnect()
+    win.set_allow_old(True)
+    fake = start(tls=False)
+    win._on_phones([FoundPhone("AAA", "127.0.0.1", fake.port), FoundPhone(phone.name, "127.0.0.1", fake.port)])
+    win.connect_to(address(fake), fake.code)
+    assert pump(qapp, lambda: "Update Pixe11 on the phone" in win.message_label.text(), 6)
+    assert fake.auths == []

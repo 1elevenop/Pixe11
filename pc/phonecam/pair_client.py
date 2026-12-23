@@ -115,8 +115,12 @@ class _Again(Exception):
 def _attempt(host: str, port: int, cancel: threading.Event, deadline: float,
              steps: Callable[["_Talk"], str]) -> Paired:
     talk = None
+
+    def over() -> bool:
+        return cancel.is_set() or time.monotonic() >= deadline
+
     try:
-        tls, f = secure.wrap(net.connect(host, port, cancel.is_set), stopped=cancel.is_set)
+        tls, f = secure.wrap(net.connect(host, port, over), stopped=over)
         talk = _Talk(tls, f, cancel, deadline)
         name = steps(talk)
         talk.say(step="ok")
@@ -130,9 +134,7 @@ def _attempt(host: str, port: int, cancel: threading.Event, deadline: float,
         if talk is not None and not talk.phone_ended:
             talk.say_fail({"stopped": "cancelled"}.get(e.reason, e.reason))
         if e.reason in _RETRY:
-            if talk is not None and talk.begun:
-                raise PairError("lost") from None
-            raise _Again(e.reason) from None
+            raise _Again(e.reason) from None  # also from a phone that has let another PC in before us
         raise
     except (OSError, ProtocolError) as e:
         if cancel.is_set():

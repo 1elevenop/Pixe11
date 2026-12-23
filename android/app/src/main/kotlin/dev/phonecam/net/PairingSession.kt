@@ -69,9 +69,11 @@ class PairingSession(
     private var opened = false
     private var openedAt = 0L
     private var failures = 0
-    private var secret: ByteArray? = null          // scanned, not used for a check yet
+    private var secret: ByteArray? = null          // scanned, no proof was right for it yet
+    private var scannedAt = 0L
     private val spent = mutableListOf<ByteArray>()   // secrets that paired a PC
     private var attempt: Attempt? = null
+    private var first: First? = null               // paired, but it has not come back with its token yet
     private var now: State = State.Closed
     private val news = ArrayDeque<State>()
     private var telling = false
@@ -114,6 +116,7 @@ class PairingSession(
         if (!opened || secret.size != SECRET_BYTES || spent.any { MessageDigest.isEqual(it, secret) }) return@change false
         val checked = attempt?.checked
         if (checked != null) return@change MessageDigest.isEqual(checked, secret)
+        if (this.secret?.let { MessageDigest.isEqual(it, secret) } != true) scannedAt = clock()
         this.secret = secret.copyOf()
         attempt?.checkProof()
         true
@@ -128,25 +131,40 @@ class PairingSession(
         if (s is State.Digits && (shown == null || shown == s.text)) attempt?.confirmed()
     }
 
-    /** A PC sent its first PAIR message. [f]: this phone's fingerprint. */
+    /** The paired PC [id] came with its token, so it has saved the pairing. */
+    internal fun connected(id: String) {
+        pcs.confirm(id)
+        change {
+            val f = first?.takeIf { it.id == id } ?: return@change
+            first = null
+            f.came = true
+            if (!opened) show(State.Done(f.pcName))
+        }
+    }
+
+    /**
+     * A PC sent its first PAIR message. [f]: this phone's fingerprint. It takes the place of a PC that only waits
+     * for its QR code to be scanned: that one asks again, and may be a PC that nobody is looking at.
+     */
     internal fun start(payload: ByteArray, f: ByteArray): Start {
         val name = phoneName()
         val full = pcs.full
         return change {
             if (!opened) return@change Refused(CLOSED)
-            if (attempt != null) return@change Refused(BUSY)
+            if (attempt?.waitsForScan == false) return@change Refused(BUSY)
             val msg = parse(payload)
             val pcName = msg?.opt("name") as? String
             val how = msg?.opt("how")
             val np = hexBytes(msg?.opt("np"), NONCE_BYTES)
             if (msg?.opt("step") != "start" || pcName == null || !(how == "digits" || how == "qr" && np != null)) {
-                failed(WRONG)
-                return@change Refused(WRONG)
+                log("a bad start of a pairing")
+                return@change Refused(WRONG)   // not counted: nobody has seen anything of it
             }
             if (full) {
                 show(State.Failed(FULL))
                 return@change Refused(FULL)
             }
+            attempt?.drop(BUSY)
             Attempt(PairedPcs.cleanName(pcName), name, f, if (how == "qr") np else null).also {
                 attempt = it
                 show(State.Waiting)
@@ -175,6 +193,9 @@ class PairingSession(
             private set
 
         val sending: Boolean get() = phase == Phase.SENDING
+
+        /** By QR, and no scanned code has fitted it. Many can come and go; none of them is a failure. */
+        val waitsForScan: Boolean get() = qr && checked == null
         val paired: Boolean get() = lock.withLock { phase == Phase.PAIRED }
         val failed: Boolean get() = lock.withLock { phase == Phase.FAILED }
 
@@ -234,7 +255,7 @@ class PairingSession(
          */
         fun finish(send: (JSONObject) -> Unit): PairedPc? {
             val token = try {
-                pcs.add(pcName)
+                pcs.add(pcName, pending = true)
             } catch (e: TooManyPcsException) {
                 change { end(FULL) }
                 return null
@@ -262,10 +283,14 @@ class PairingSession(
                 attempt = null
                 checked?.let { spent.add(it) }
                 shut()
-                show(State.Done(pcName))
                 true
             }
-            if (done) return pc
+            if (done) {
+                // The network can take the token without the PC ever getting it. So "paired" is said, and the PC is
+                // listed, only when it comes back with the token.
+                awaitFirst(First(pc.id, pcName))
+                return pc
+            }
             pcs.remove(pc.id)
             change { if (phase == Phase.SENDING) fail(LOST, tellPc = false) }
             return null
@@ -279,8 +304,13 @@ class PairingSession(
         fun checkProof() {
             val mac = proof ?: return
             val s = secret ?: return
+            // Another PC's code, or somebody in the middle. The scanned secret stays for the next PC: nobody can
+            // guess it. When none comes in time, expire() says so.
+            if (!MessageDigest.isEqual(PairingProof.proof(s, "pc", f, np!!, nh), mac)) {
+                log("a PC whose code was not the scanned one")
+                return drop(BUSY)
+            }
             secret = null
-            if (!MessageDigest.isEqual(PairingProof.proof(s, "pc", f, np!!, nh), mac)) return end(WRONG)
             checked = s
             proof = null
             say(step("proof").put("mac", PairingProof.proof(s, "phone", f, np!!, nh).toHex()))
@@ -297,6 +327,7 @@ class PairingSession(
         /** Ends it, whatever it is doing. While the token is being sent, [finish] decides after that. */
         private fun end(reason: String, tellPc: Boolean = true, wire: String = reason) {
             if (phase == Phase.SENDING) lost = true
+            else if (phase == Phase.TALKING && waitsForScan) drop(if (tellPc) wire else null)
             else if (phase != Phase.FAILED && phase != Phase.PAIRED) fail(reason, tellPc, wire)
         }
 
@@ -337,6 +368,11 @@ class PairingSession(
     }
 
     private fun expire() {
+        if (opened && secret != null && clock() - scannedAt >= SCAN_MS && attempt?.checked == null) {
+            secret = null
+            log("no PC with the scanned code")
+            show(State.Failed(NO_PC))
+        }
         if (!opened || clock() - openedAt < WINDOW_MS) return
         val a = attempt
         shut()
@@ -373,6 +409,28 @@ class PairingSession(
         }
     }
 
+    private class First(val id: String, val pcName: String) { var came = false }
+
+    /** Waits [FIRST_MS] for the PC to come with its token, else drops it. */
+    private fun awaitFirst(mine: First) {
+        val since = clock()
+        change { first = mine }
+        Thread({
+            while (change {
+                    if (!mine.came && clock() - since < FIRST_MS) changed.await(WATCH_STEP_MS, TimeUnit.MILLISECONDS)
+                    !mine.came && clock() - since < FIRST_MS
+                }) { /* wait on */ }
+            if (pcs.dropPending(mine.id)) {
+                log("the PC did not come back with its token")
+                change {
+                    if (first !== mine) return@change
+                    first = null
+                    if (!opened && now != State.Closed) show(State.Failed(LOST))
+                }
+            }
+        }, "pixe11-first-connect").apply { isDaemon = true }.start()
+    }
+
     /** Closes window [mine] in time also when nobody calls. In steps, as [clock] may run on while this sleeps. */
     private fun watch(mine: Int) {
         while (true) {
@@ -388,6 +446,12 @@ class PairingSession(
         const val WINDOW_MS = 120_000L
         const val MAX_FAILURES = 5
 
+        /** How long a scanned code waits for its PC, which asks every second. */
+        const val SCAN_MS = 10_000L
+
+        /** How long a paired PC may take to connect with its token. It does so at once. */
+        const val FIRST_MS = 10_000L
+
         // Reasons that also go over the network.
         const val CLOSED = "closed"
         const val BUSY = "busy"
@@ -401,6 +465,8 @@ class PairingSession(
         const val LOST = "lost"
         /** The phone's storage failed. */
         const val NOT_SAVED = "not_saved"
+        /** No PC has the scanned code. */
+        const val NO_PC = "no_pc"
 
         private val REASONS = setOf(CLOSED, BUSY, WRONG, CANCELLED, TIMEOUT, FULL)
         private const val SECRET_BYTES = 16
