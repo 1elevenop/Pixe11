@@ -87,7 +87,7 @@ Results are in the spec. Scripts and the test app: `.claude/spikes-0.6` in the m
  "qr":"pixe11:1:000102030405060708090a0b0c0d0e0f:Desk%20PC"}
 ```
 
-  Also: digits keep leading zeros (always 6 characters); `parse_qr` returns None for another prefix, version 2, a 15-byte secret and an empty text; a name with `:` and `आ` survives a round trip (percent-encoded UTF-8, at most 40 characters).
+  Also: digits keep leading zeros (always 6 characters); `parse_qr` returns None for another prefix, version 2, a 15-byte secret and an empty text; a name with `:` and `आ` survives a round trip (percent-encoded UTF-8, everything except letters, digits and `-_.~`). In the QR text the encoded name is at most 24 characters, cut between whole characters, never inside one (a long code is hard to scan; the full name goes over the connection): 40 x `आ` gives 2 of them, 40 x `a` gives 24.
 - [ ] **Step 2:** Run both, expect failures: `uv run python -m pytest -q tests/test_pairing.py`; `gradlew.bat testDebugUnitTest --offline --tests "dev.phonecam.net.PairingProofTest"`.
 - [ ] **Step 3:** Implement as in the spec: HMAC-SHA256 over the ASCII label and the raw bytes; digits = first 4 bytes, big-endian unsigned, modulo 1 000 000.
 - [ ] **Step 4:** Both pass. **Step 5:** Commit.
