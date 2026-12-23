@@ -48,6 +48,10 @@ import dev.phonecam.media.VideoEncoder
 import dev.phonecam.net.Advertiser
 import dev.phonecam.net.AuthGate
 import dev.phonecam.net.MsgType
+import dev.phonecam.net.PairedPcs
+import dev.phonecam.net.PairingSession
+import dev.phonecam.net.PhoneIdentity
+import dev.phonecam.net.PrefsPcStorage
 import dev.phonecam.net.ServerListener
 import dev.phonecam.net.StreamServer
 import dev.phonecam.net.TetherAddressWatcher
@@ -85,6 +89,19 @@ class StreamService : Service() {
     private val ctlThread = HandlerThread("phonecam-control").apply { start() }
     private val ctl = Handler(ctlThread.looper)
 
+    /** The PCs that may connect, and the window in which a new one pairs. For the screen; set in onCreate. */
+    lateinit var pairedPcs: PairedPcs
+        private set
+    lateinit var pairing: PairingSession
+        private set
+    /** "Allow old versions" as stored. Read by the server's threads. */
+    @Volatile private var allowOld = false
+
+    /** This phone has no key, so no PC can pair or connect encrypted. */
+    @Volatile var noTls = false
+        private set
+    /** A PC with an old version was refused since the last connection. */
+    @Volatile private var oldRefused = false
     private lateinit var server: StreamServer
     private lateinit var camera: CameraController
     private lateinit var wifi: WifiAddressWatcher
@@ -172,11 +189,13 @@ class StreamService : Service() {
         streaming -> "Streaming ${cfg.width}x${cfg.height} @ ${cfg.fps} fps" + (if (audio == null) "  ·  no mic" else "")
         server.clientConnected && audio != null -> "Streaming mic only"
         server.clientConnected -> "Connected, sending nothing"
+        oldRefused -> "Update Pixe11 on the PC. This version is not encrypted."
         else -> "Waiting for PC"
-    } + failedPairings.let { n -> if (n > 0) "  ·  $n failed pairing attempt${if (n == 1) "" else "s"}" else "" })
+    } + (if (server.clientConnected && server.currentPcId == null) "  ·  not encrypted" else "") + failedPairings.let { n -> if (n > 0) "  ·  $n failed pairing attempt${if (n == 1) "" else "s"}" else "" })
 
     private val listener = object : ServerListener {
         override fun onClientAuthed() {
+            oldRefused = false
             // Synchronously, on the reader thread: ordered ahead of any mic command that follows.
             mic.newSession()
             post("authed") {
@@ -188,6 +207,10 @@ class StreamService : Service() {
                 else server.setConfig(cfg.toJson(cameraId))   // the PC's stream widgets still get a CONFIG
                 startAudio()
             }
+        }
+        override fun onOldRefused() {
+            oldRefused = true
+            main.post { refresh() }
         }
         override fun onKeyframeNeeded() { encoder?.requestKeyframe() }
         override fun onClientGone() = post("gone") {
@@ -246,6 +269,7 @@ class StreamService : Service() {
     override fun onCreate() {
         super.onCreate()
         code = pairingCode(this)
+        allowOld = loadAllowOld(this)
         failedPairings = pairingFailures(this)
         cameraManager = getSystemService(CameraManager::class.java)
         sending = loadSending(this)
@@ -266,8 +290,12 @@ class StreamService : Service() {
             initialUsed = sharedTriesUsed(this, System.currentTimeMillis()),
             startedAt = SystemClock.elapsedRealtime(),
         )
+        pairedPcs = PairedPcs(PrefsPcStorage(prefs(this)), ::log)
+        pairing = PairingSession(pairedPcs, { Build.MODEL }, SystemClock::elapsedRealtime, ::log)
         // elapsedRealtime also runs in deep sleep, so a wait ends when the PC was told that it ends.
-        server = StreamServer(PORT, code, listener, ::log, gate = gate, clock = SystemClock::elapsedRealtime)
+        server = StreamServer(
+            PORT, code, listener, ::log, gate = gate, clock = SystemClock::elapsedRealtime, allowOld = { allowOld }, pairing = pairing,
+        )
         advertiser = Advertiser(this, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
         tether = TetherAddressWatcher(this) { refresh() }
@@ -304,10 +332,17 @@ class StreamService : Service() {
             wifi.start()
             tether.start()
             post("server start") {
+                server.identity = try {
+                    PhoneIdentity.load(::log)   // the first time it makes the key: not on the main thread
+                } catch (e: Exception) {
+                    log("no TLS, making or reading the key failed: $e")
+                    noTls = true
+                    null
+                }
                 try {
                     server.start()
                     serverError = null
-                    advertiser.start(PORT)
+                    advertiser.start(PORT, tls = !noTls)
                 } catch (e: Exception) {
                     serverError = "Port $PORT unavailable: ${e.message}"
                     log(serverError!!)
@@ -362,6 +397,14 @@ class StreamService : Service() {
         } else {
             applyCameraTargets()   // no PC: only the preview follows the camera switch
         }
+        main.post { refresh() }
+    }
+
+    /** The Activity has already stored it. Off: a PC that is connected that way is cut off. */
+    fun setAllowOld(on: Boolean) = post("allow old") {
+        allowOld = on
+        oldRefused = false
+        if (!on) server.cutOld()
         main.post { refresh() }
     }
 
@@ -786,7 +829,7 @@ class StreamService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("${address ?: "USB cable only"}  ·  code $code")
+            .setContentTitle("${address ?: "USB cable only"}${if (allowOld) "  ·  code $code" else ""}")
             .setContentText(statusLine())
             .setOngoing(true)
             .setContentIntent(open)

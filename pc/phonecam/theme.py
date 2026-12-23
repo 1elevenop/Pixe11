@@ -430,6 +430,9 @@ QLabel[role="value"], QFrame[role="card"] QLabel[role="value"] {{ color: {c["acc
 QLabel[role="secondary"] {{ color: {c["text_2"]}; }}
 QLabel[role="error"], QFrame[role="card"] QLabel[role="error"] {{ color: {c["danger"]}; }}
 QLabel[role="hint"], QFrame[role="card"] QLabel[role="hint"] {{ color: {c["text_3"]}; }}
+QLabel[role="digits"], QFrame[role="card"] QLabel[role="digits"] {{
+    font-family: "{MONO}"; font-size: {t["display"] * 2}px; font-weight: 500; color: {c["text"]};
+}}
 QLabel[role="brand"] {{ font-size: {t["title"]}px; font-weight: 500; color: {c["text"]}; }}
 
 /* status dot: blue light when live, green ready, amber waiting, red failed */
@@ -570,6 +573,12 @@ QStatusBar QLabel[role="value"] {{ color: {c["text_2"]}; }}
 QStatusBar::item {{ border: none; }}
 QPushButton[role="icon"] {{ padding: 0; min-height: 0; background: transparent; border-color: transparent; }}
 QPushButton[role="icon"]:hover {{ background: {c["raised"]}; border-color: {c["border"]}; }}
+QPushButton[role="quiet"] {{
+    background: transparent; color: {c["accent_text"]}; border-color: transparent;
+    padding: {s["xs"]}px {s["s"]}px;
+}}
+QPushButton[role="quiet"]:hover {{ background: {c["raised"]}; border-color: {c["border"]}; }}
+QPushButton[role="quiet"]:focus {{ border-color: {c["accent"]}; }}
 QToolTip {{
     background: {c["surface"]}; color: {c["text"]}; border: 1px solid {c["border_strong"]};
     border-radius: 6px; padding: {s["xs"]}px {s["s"]}px; font-size: {t["small"]}px;

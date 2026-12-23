@@ -2,7 +2,7 @@
 
 The live plan: ✅ done · ❌ not done · ➖ dropped. Update the marks, and add new items and measured numbers, in the
 same change as the work. Every step and measurement up to 2026-12-16 is in `docs/roadmap-history.md` (§ numbers
-below point there). Current release: **v0.5.0** (2026-12-18).
+below point there). Current release: **v0.5.1** (2026-12-23).
 
 ## Open
 
@@ -62,7 +62,7 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 native Zoom and Teams apps and the Windows 10 path, an own microphone driver, a click sound for photos, and the
 idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of the UI (all still there).
 
-## 0.5.1 (built 2026-12-23, not released yet)
+## 0.5.1 (released 2026-12-23)
 
 - ✅ Updater: swaps only Pixe11's own files, so the user's files in the folder stay; puts everything back when a file
   is locked; waits until Pixe11 has closed; a message stays on screen when an old copy is kept. The Windows zip is now
@@ -87,10 +87,27 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
   the same day, 70 s each: 1080p30 and 720p30 both 29.6 fps, added delay under 25 ms from start to end. Its software
   H.264 encoder takes 3.3 of 8 cores at 1080p30, 1.8 at 720p30. The cause of the first run was not found
 - ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on the S25 Ultra
-- ❌ Publish v0.5.1
-- ❌ Encrypted pairing and stream (`SECURITY.md`: the stream is not encrypted)
+- ✅ v0.5.1 published on 2026-12-23
 
-## Logo "One Pixel" (not released yet)
+## 0.6: secure pairing (built, not released)
+
+Design and plan: `docs/superpowers/specs/2026-12-23-secure-pairing-design.md`, `docs/superpowers/plans/2026-12-23-secure-pairing.md`.
+
+- ✅ TLS on port 4747, pairing by QR code or 6 digits, Paired PCs on the phone, old versions only with a switch (off)
+- ✅ Redmi over adb, 2026-12-24: paired by numbers, reconnected without a code, locking the phone ends the pairing on the
+  PC within 1 s, removing a PC ends its stream, the scanner's camera runs. 1080p30 in a dark room at 15 % battery: 19.6 fps
+  with TLS, 19.5 without, in turns; the released 0.5.1 app gave 18.2 right after, so 0.6 is not slower
+- ✅ 0.6 with the released 0.5.1 on the Redmi, each side: refused with the switch off, streams with it on
+- ✅ Network check over Wi-Fi: 7.8 MB of pairing and stream, no JSON, token, name or H.264 start code readable
+- ✅ The packaged PC app starts, speaks TLS 1.3 and shows the code
+- ❌ Scan a real QR code from a monitor (both themes, dim room)
+- ❌ Redmi 1080p30 for 70 s in good light (at least 29 fps), S25 Ultra 1080p60, Wi-Fi break, USB tethering, reinstall
+- ✅ Review by a fresh reviewer, 2026-12-24: no break in the pairing itself. Fixed: the old protocol at a new address of a
+  paired phone, a waiting PC that blocked others, "Paired" on the phone although the PC never got the token
+- ❌ A list on the PC to forget a phone (an old version of the same model as a paired phone is refused until then)
+- ❌ v0.6.0 published
+
+## Logo "One Pixel" (goes out with 0.6)
 
 - ✅ New logo "One Pixel" in cobalt (`art/logo`, the user's choice): PC, phone, README and media kit. The bunny stays as
   the mascot. The slot and the eyes stay open at 16 px

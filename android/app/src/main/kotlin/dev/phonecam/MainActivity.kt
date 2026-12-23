@@ -32,7 +32,7 @@ import dev.phonecam.ui.CornerBracketsDrawable
 import dev.phonecam.ui.DotGridDrawable
 
 /**
- * Landscape control screen: Start/Stop the service, show IP:port and pairing code, camera preview
+ * Landscape control screen: Start/Stop the service, show IP:port, pair a PC, camera preview
  * (attached to the service while this Activity is visible), and a "Dim screen" black overlay.
  *
  * Orientation is sensorLandscape: both landscape directions. Turning between them neither restarts
@@ -50,6 +50,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var address: TextView
     private lateinit var tether: Button
     private lateinit var codeView: TextView
+    private lateinit var codeRow: View
+    private lateinit var pairRow: View
+    private lateinit var allowOld: Switch
+    private var openingPair = false   // PairActivity needs the camera: do not attach the preview again before onStop
+    private val stateHook: () -> Unit = { onServiceState() }
     private lateinit var status: TextView
     private lateinit var dimOverlay: View
     private lateinit var toggle: Button
@@ -91,7 +96,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             val s = (binder as StreamService.LocalBinder).service
             service = s
-            s.onStateChanged = { onServiceState() }
+            s.onStateChanged = stateHook
             onServiceState()
         }
 
@@ -125,6 +130,21 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 Toast.makeText(this, "Open Settings and search for USB tethering", Toast.LENGTH_LONG).show()
         }
         codeView = findViewById(R.id.code)
+        codeRow = findViewById(R.id.codeRow)
+        pairRow = findViewById(R.id.pairRow)
+        findViewById<Button>(R.id.pair).setOnClickListener {
+            openingPair = true
+            detach()   // returns when the camera is free for the scanner
+            startActivity(Intent(this, PairActivity::class.java))
+        }
+        findViewById<Button>(R.id.pairedPcs).setOnClickListener { showPairedPcs() }
+        allowOld = findViewById(R.id.allowOld)
+        allowOld.isChecked = loadAllowOld(this)
+        allowOld.setOnCheckedChangeListener { _, on ->
+            saveAllowOld(this, on)
+            service?.setAllowOld(on)
+            render()
+        }
         status = findViewById(R.id.status)
         dimOverlay = findViewById(R.id.dimOverlay)
         preview.holder.addCallback(this)
@@ -180,7 +200,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         findViewById<View>(R.id.updateCard).visibility = if (show) View.VISIBLE else View.GONE
         if (show) findViewById<TextView>(R.id.updateText).text =
             "Pixe11 ${release!!.version} is out. You have $local. Update now downloads and installs it; " +
-            "your pairing code and settings stay."
+            "your paired PCs and settings stay."
     }
 
     // -- one-click update (ApkInstaller.kt) -------------------------------------------------------
@@ -275,6 +295,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onStart() {
         super.onStart()
+        openingPair = false
         bind()
         usbCable.start()
         render()
@@ -300,7 +321,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun unbind() {
-        service?.onStateChanged = null
+        service?.let { if (it.onStateChanged === stateHook) it.onStateChanged = null }   // PairActivity may have its own
         service = null
         attached = false
         if (bound) unbindService(connection)
@@ -372,7 +393,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun maybeAttach() {
         val s = service ?: return
         val size = s.previewSize ?: return
-        if (attached || !surfaceReady || surfaceW != size.width || surfaceH != size.height) return
+        if (attached || openingPair || !surfaceReady || surfaceW != size.width || surfaceH != size.height) return
         s.attachPreview(preview.holder.surface)
         attached = true
     }
@@ -406,6 +427,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         address.text = if (s == null) "Not running" else s.address ?: "No Wi-Fi · USB cable only"
         tether.visibility = if (usbCable.offer) View.VISIBLE else View.GONE
         status.text = s?.statusLine() ?: "Press Start to stream"
+        codeRow.visibility = if (allowOld.isChecked) View.VISIBLE else View.GONE
+        pairRow.visibility = if (s != null) View.VISIBLE else View.GONE
         codeView.text = s?.code ?: pairingCode(this)   // the service rotates it after many wrong codes
         status.compoundDrawableTintList = ColorStateList.valueOf(getColor(when (
             statusTone(running = s != null, pcConnected = s?.pcConnected == true, error = s?.hasError == true)) {
@@ -451,6 +474,28 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             val what = if (u.camera && u.mic) "Camera + mic" else if (u.camera) "Camera" else "Mic"
             "$what ${formatDuration(u.elapsedMs())}"
         } else "Not in use"
+    }
+
+    /** The PCs that may connect; a tap asks whether to remove one, which also ends its stream. */
+    private fun showPairedPcs() {
+        val pcs = service?.pairedPcs ?: return
+        val list = pcs.list().sortedByDescending { it.lastUsed }
+        val fmt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        AlertDialog.Builder(this)
+            .setTitle(if (list.isEmpty()) "Paired PCs: none yet" else "Paired PCs (tap one to remove it)")
+            .setItems(list.map { "${it.name}\nLast used ${fmt.format(Date(it.lastUsed))}" }.toTypedArray()) { _, i ->
+                AlertDialog.Builder(this)
+                    .setTitle("Remove ${list[i].name}?")
+                    .setMessage("It can no longer connect until you pair it again.")
+                    .setPositiveButton("Remove") { _, _ ->
+                        if (!pcs.remove(list[i].id))
+                            Toast.makeText(this, "The phone could not save this. Try again.", Toast.LENGTH_LONG).show()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     /** The last 100 sessions, newest first; Clear empties the log. */

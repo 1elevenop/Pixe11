@@ -30,6 +30,7 @@ class MsgType(IntEnum):
     CONTROL = 7
     STATUS = 8
     CONFIG = 9
+    PAIR = 10  # only inside TLS
 
 
 def encode(t: MsgType, payload: bytes) -> bytes:

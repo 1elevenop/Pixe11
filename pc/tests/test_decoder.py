@@ -48,7 +48,8 @@ def _wait(cond, timeout=15.0):
 @pytest.fixture
 def capture(fake_phone):
     col = _Collector()
-    client = PhoneClient("127.0.0.1", fake_phone.port, fake_phone.code, col)
+    client = PhoneClient("127.0.0.1", fake_phone.port, col, token_for=lambda f: None,
+                         code=fake_phone.code, allow_old=True)
     client.start()
     try:
         yield col, client

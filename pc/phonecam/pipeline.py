@@ -4,7 +4,7 @@ The source is the phone (decoded stream, with its mic) or a local source from so
 image or a PC webcam, no audio). Only one runs at a time.
 
 Threads:
-- the PhoneClient reader thread calls the ClientListener methods below. It only enqueues
+- the PhoneClient thread calls the ClientListener methods below. It only enqueues
   video packets / CONFIG markers into a bounded queue and pushes audio straight to AudioOut.
 - one decode thread: decode -> nv12_transform -> vcam.send -> preview, and emits stats
   once per second. When packets pile up (a Wi-Fi burst) it decodes them all but outputs only
@@ -221,7 +221,10 @@ class Pipeline:
 
     # -- public API (call from one controlling thread, e.g. the UI) ------
 
-    def connect(self, host: str, port: int, code: str) -> None:
+    def connect(self, host: str, port: int, code: str = "", *, tokens: dict[bytes, bytes] | None = None,
+                allow_old: bool = False, paired: bool = False) -> None:
+        """Connect to the phone. `tokens`: the saved phones, F -> token. `code` is for the old, unencrypted protocol,
+        which is used only with `allow_old`, and never with a `paired` phone (see PhoneClient)."""
         self.disconnect()
         self._audio_ok = self._audio.start()
         self._audio_error = "" if self._audio_ok else (self._audio.error or "audio output unavailable")
@@ -239,8 +242,15 @@ class Pipeline:
         self._stop.clear()
         self._thread = threading.Thread(target=self._decode_loop, name="phonecam-decode", daemon=True)
         self._thread.start()
-        self._client = PhoneClient(host, port, code, self)
+        self._client = PhoneClient(host, port, self, token_for=dict(tokens or {}).get, code=code,
+                                   allow_old=allow_old, paired=paired)
         self._client.start()
+
+    @property
+    def phone_f(self) -> bytes | None:
+        """The SHA-256 of the connected phone's certificate; None in the old protocol, or without a phone."""
+        client = self._client
+        return client.phone_f if client is not None else None
 
     def disconnect(self) -> None:
         """Stop the client, the decode thread and audio, and close the virtual camera.

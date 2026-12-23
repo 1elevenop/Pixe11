@@ -46,6 +46,11 @@ class Recorder:
         self.status.append(msg)
 
 
+def old_client(port: int, listener, code: str = "1234") -> PhoneClient:
+    """A client that may use the old protocol, as the app does against a phone with Pixe11 0.5."""
+    return PhoneClient("127.0.0.1", port, listener, token_for=lambda f: None, code=code, allow_old=True)
+
+
 def wait_until(pred, timeout=5.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -57,7 +62,7 @@ def wait_until(pred, timeout=5.0) -> bool:
 
 def test_receives_hello_config_video(fake_phone):
     rec = Recorder()
-    client = PhoneClient("127.0.0.1", fake_phone.port, "1234", rec)
+    client = old_client(fake_phone.port, rec)
     client.start()
     try:
         assert rec.hello_event.wait(5)
@@ -76,7 +81,7 @@ def test_receives_hello_config_video(fake_phone):
 
 def test_send_control_reaches_phone(fake_phone):
     rec = Recorder()
-    client = PhoneClient("127.0.0.1", fake_phone.port, "1234", rec)
+    client = old_client(fake_phone.port, rec)
     assert client.send_control({"cmd": "torch", "on": True}) is False  # not streaming yet
     client.start()
     try:
@@ -91,12 +96,12 @@ def test_auth_fail_stops_without_retry():
     phone = FakePhone(code="9999")
     phone.start()
     rec = Recorder()
-    client = PhoneClient("127.0.0.1", phone.port, "1234", rec)
+    client = old_client(phone.port, rec)
     client.start()
     try:
         assert wait_until(lambda: client.state == "auth_failed")
         time.sleep(3)
-        assert phone.connections == 1
+        assert len(phone.auths) == 1
         assert client.state == "auth_failed"
         assert rec.states == ["connecting", "auth_failed"]
     finally:
@@ -111,13 +116,13 @@ def test_rate_limited_is_reported_apart_from_a_wrong_code():
     rec = Recorder()
     fails = []
     rec.on_auth_fail = lambda reason, retry, retrying=False: fails.append((reason, retry))
-    client = PhoneClient("127.0.0.1", phone.port, "1234", rec)
+    client = old_client(phone.port, rec)
     client.start()
     try:
         assert wait_until(lambda: client.state == "rate_limited")
         assert rec.states == ["connecting", "rate_limited"]
         assert fails == [("rate_limited", 60)]
-        assert phone.connections == 1  # no automatic retry into the lockout
+        assert len(phone.auths) == 1  # no automatic retry into the lockout
     finally:
         client.stop()
         phone.stop()
@@ -146,7 +151,7 @@ def test_auth_fail_payload_parsing(payload, expected):
 
 def test_reconnects_after_server_restart(fake_phone):
     rec = Recorder()
-    client = PhoneClient("127.0.0.1", fake_phone.port, "1234", rec)
+    client = old_client(fake_phone.port, rec)
     client.start()
     try:
         assert wait_until(lambda: client.state == "streaming")
@@ -162,7 +167,7 @@ def test_reconnects_after_server_restart(fake_phone):
 def test_a_broken_message_reconnects(fake_phone):
     fake_phone.first_hello = b"[" * 100_000 + b"]" * 100_000  # nested too deeply to parse
     rec = Recorder()
-    client = PhoneClient("127.0.0.1", fake_phone.port, "1234", rec)
+    client = old_client(fake_phone.port, rec)
     client.start()
     try:
         assert wait_until(lambda: rec.states.count("streaming") == 2)
@@ -180,7 +185,7 @@ def test_stop_returns_promptly_mid_backoff():
     port = phone.port
     phone.stop()
     rec = Recorder()
-    client = PhoneClient("127.0.0.1", port, "1234", rec)
+    client = old_client(port, rec)
     client.start()
     assert wait_until(lambda: client.state == "reconnecting")
     t0 = time.monotonic()
@@ -192,7 +197,7 @@ def test_stop_returns_promptly_mid_backoff():
 def test_listener_exception_does_not_kill_reader(fake_phone):
     rec = Recorder()
     rec.raise_on_video = True
-    client = PhoneClient("127.0.0.1", fake_phone.port, "1234", rec)
+    client = old_client(fake_phone.port, rec)
     client.start()
     try:
         assert rec.video10.wait(5)
@@ -206,7 +211,7 @@ def test_lockout_while_reconnecting_with_an_accepted_code_is_waited_out(fake_pho
     rec = Recorder()
     fails = []
     rec.on_auth_fail = lambda reason, retry, retrying=False: fails.append((reason, retry, retrying))
-    client = PhoneClient("127.0.0.1", fake_phone.port, "1234", rec)
+    client = old_client(fake_phone.port, rec)
     client.start()
     try:
         assert wait_until(lambda: client.state == "streaming")
@@ -234,7 +239,7 @@ def test_stop_interrupts_a_hanging_connect(monkeypatch):
 
     monkeypatch.setattr(net.select, "select", never_ready)
     rec = Recorder()
-    client = PhoneClient("127.0.0.1", 9, "1234", rec)
+    client = old_client(9, rec)
     client.start()
     time.sleep(0.3)
     t0 = time.monotonic()

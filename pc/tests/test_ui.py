@@ -18,6 +18,7 @@ from phonecam.pipeline import Pipeline  # noqa: E402
 from phonecam import ui as ui_mod  # noqa: E402
 from phonecam.ui import MainWindow, parse_address  # noqa: E402
 from phonecam.vcam import VirtualCamOutput  # noqa: E402
+from tools.fake_phone import FakePhone  # noqa: E402
 from test_pipeline import FakeAudio, Opener  # noqa: E402
 
 
@@ -59,6 +60,13 @@ class FakeBrowser:
 @pytest.fixture
 def settings(tmp_path):
     return QSettings(str(tmp_path / "phonecam.ini"), QSettings.Format.IniFormat)
+
+
+@pytest.fixture
+def fake_phone(fake_phone, settings):
+    """A phone with Pixe11 0.5, and this PC allows that."""
+    settings.setValue("security/allow_old", True)
+    return fake_phone
 
 
 def pump(app, cond, timeout):
@@ -212,7 +220,7 @@ def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
         assert pump(qapp, lambda: "fps" in win.fps_label.text() and "--" not in win.fps_label.text(), 3.0)
         # on a slow PC the first stats come before the first frame, so before the camera opens
         assert pump(qapp, lambda: win.vcam_label.text() == "Virtual camera: Fake Cam", 5.0), win.vcam_label.text()
-        assert win.state_label.text() == "Streaming"
+        assert win.state_label.text() == "Streaming · Not encrypted"
         # the signal path shows the real stream, and its links flow only while video does
         path = win.signal_path
         assert path.flowing and win.state_dot.property("tone") == "live"
@@ -680,7 +688,7 @@ def test_connect_to_streams_from_fake_phone(qapp, settings, fake_phone):
     win, _ = make_window(settings)
     try:
         win.connect_to(f"127.0.0.1:{fake_phone.port}", fake_phone.code)
-        assert pump(qapp, lambda: win.state_label.text() == "Streaming", 5.0)
+        assert pump(qapp, lambda: win.state_label.text() == "Streaming · Not encrypted", 5.0)
     finally:
         win.close()
 
@@ -728,7 +736,7 @@ def test_usb_phones_are_listed_and_connect_through_the_forward(qapp, settings, f
         assert win.address_edit.text() == "usb:s1"
         win.code_edit.setText(fake_phone.code)
         win._connect()
-        assert pump(qapp, lambda: win.state_label.text() == "Streaming", 5.0)
+        assert pump(qapp, lambda: win.state_label.text() == "Streaming · Not encrypted", 5.0)
         assert watcher.enabled is True  # still watched, so a replug restores the forward
         win._disconnect()
         win.connect_to("usb:gone", fake_phone.code)  # not on the cable: a message, no connection
@@ -784,7 +792,7 @@ def test_tethered_phone_is_listed_connects_and_the_internet_warning_clears(qapp,
         win._on_phone_clicked(win.phone_list.item(0))
         win.code_edit.setText(fake_phone.code)
         win._connect()
-        assert pump(qapp, lambda: win.state_label.text() == "Streaming", 5.0)
+        assert pump(qapp, lambda: win.state_label.text() == "Streaming · Not encrypted", 5.0)
         assert watcher.enabled is True and watcher.probe is False
         assert win.signal_path.links[0] == "usb · tcp"
 

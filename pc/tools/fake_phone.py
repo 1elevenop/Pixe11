@@ -5,11 +5,15 @@ Probe a server:   uv run python tools/fake_phone.py --probe 127.0.0.1:4747
 """
 
 import argparse
+import hashlib
 import json
+import os
 import socket
+import ssl
 import sys
 import threading
 import time
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 
@@ -18,6 +22,7 @@ if __package__ in (None, ""):  # run as a script: make `phonecam` importable
 
 import av  # noqa: E402
 
+from phonecam import pairing  # noqa: E402
 from phonecam.protocol import (  # noqa: E402
     FrameReader,
     MsgType,
@@ -32,6 +37,85 @@ AUDIO_CHUNK = bytes(960)  # 10 ms of s16le mono 48 kHz silence
 AUDIO_PERIOD = 0.010
 STATUS_PERIOD = 1.0
 AUTH_TIMEOUT = 5.0
+TEST_CERT = Path(__file__).resolve().parent.parent / "tests" / "data" / "test-phone.pem"
+_TLS_HANDSHAKE = b"\x16"  # the first byte of a TLS connection; the old protocol starts with AUTH (2)
+
+
+class Wire:
+    """What one connection sent to the phone: every byte as it came (`raw`), and what was inside TLS (`plain`)."""
+
+    def __init__(self) -> None:
+        self.raw = bytearray()
+        self.plain = bytearray()
+
+
+class _PlainConn:
+    """A TCP connection that keeps what it receives."""
+
+    def __init__(self, conn: socket.socket, wire: Wire) -> None:
+        self._conn = conn
+        self._wire = wire
+
+    def recv(self, size: int) -> bytes:
+        data = self._conn.recv(size)
+        self._wire.raw += data
+        return data
+
+    def sendall(self, data: bytes) -> None:
+        self._conn.sendall(data)
+
+
+class _TlsConn(_PlainConn):
+    """The phone's side of TLS for a reader and a sender thread. An SSLSocket must not be used by two threads, so
+    this is an SSLObject behind a lock, which nobody holds while waiting for the network."""
+
+    def __init__(self, conn: socket.socket, wire: Wire, cert: Path,
+                 newest: ssl.TLSVersion) -> None:
+        super().__init__(conn, wire)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.maximum_version = newest
+        context.load_cert_chain(cert)
+        self._in, self._out = ssl.MemoryBIO(), ssl.MemoryBIO()
+        self._ssl = context.wrap_bio(self._in, self._out, server_side=True)
+        self._ssl_lock = threading.Lock()
+        self._send_lock = threading.Lock()  # taken before _ssl_lock: records go out in the order they were made
+        try:
+            while True:
+                try:
+                    self._ssl.do_handshake()
+                    break
+                except ssl.SSLWantReadError:
+                    self._conn.sendall(self._out.read())
+                    self._receive()
+        finally:
+            self._conn.sendall(self._out.read())  # the last flight, or the alert that says what was wrong
+
+    def _receive(self) -> None:
+        data = super().recv(65536)
+        if not data:
+            raise ConnectionError("peer closed")
+        with self._ssl_lock:
+            self._in.write(data)
+
+    def recv(self, size: int) -> bytes:
+        while True:
+            with self._ssl_lock:
+                try:
+                    data = self._ssl.read(size)
+                    self._wire.plain += data
+                    return data
+                except ssl.SSLWantReadError:
+                    pass
+            self._receive()
+
+    def sendall(self, data: bytes) -> None:
+        view = memoryview(data)
+        with self._send_lock:
+            while view:
+                with self._ssl_lock:
+                    view = view[self._ssl.write(view):]  # one TLS record at a time
+                    records = self._out.read()
+                self._conn.sendall(records)
 
 
 class _Encoder:
@@ -79,6 +163,9 @@ class _Session:
     def __init__(self, phone: "FakePhone", conn: socket.socket) -> None:
         self._phone = phone
         self._conn = conn
+        self.wire = Wire()
+        self._io = _PlainConn(conn, self.wire)
+        self._secure = False
         self._send_lock = threading.Lock()
         self._lock = threading.Lock()  # guards the two fields below, written by the reader thread
         self._force_keyframe = True  # keyframe immediately for a new client
@@ -100,10 +187,10 @@ class _Session:
 
     def _send(self, data: bytes) -> None:
         with self._send_lock:
-            self._conn.sendall(data)
+            self._io.sendall(data)
 
     def _recv_messages(self, reader: FrameReader) -> list[tuple[MsgType, bytes]]:
-        data = self._conn.recv(65536)
+        data = self._io.recv(65536)
         if not data:
             raise ConnectionError("peer closed")
         return reader.feed(data)
@@ -111,25 +198,125 @@ class _Session:
     def _authenticate(self) -> bool:
         reader = FrameReader()
         self._conn.settimeout(AUTH_TIMEOUT)
+        if self._phone.tls and self._conn.recv(1, socket.MSG_PEEK) == _TLS_HANDSHAKE:
+            self._io = _TlsConn(self._conn, self.wire, self._phone.cert, self._phone.newest_tls)
+            self._secure = True
         while True:
             for msg_type, payload in self._recv_messages(reader):
+                if msg_type == MsgType.PAIR and self._secure:
+                    return self._pair(json.loads(payload), reader)
                 if msg_type != MsgType.AUTH:
                     continue
                 try:
-                    code = json.loads(payload).get("code")
-                except (ValueError, AttributeError):
-                    code = None
-                if code == self._phone.code:
+                    msg = json.loads(payload)
+                except ValueError:
+                    msg = None
+                msg = msg if isinstance(msg, dict) else {}
+                self._phone.auths.append(msg)
+                refused = self._refusal(msg)
+                if refused is None:
                     self._send(encode(MsgType.AUTH_OK, b""))
                     return True
-                self._send(encode_json(MsgType.AUTH_FAIL, self._phone.auth_fail))
+                self._send(encode_json(MsgType.AUTH_FAIL, refused))
                 return False
+
+    def _pair(self, start: dict, reader: FrameReader) -> bool:
+        """The phone's side of pairing, as PairingSession.kt. True: paired, and AUTH_OK is sent."""
+        phone = self._phone
+        phone.pair_starts.append(start)
+        self._conn.settimeout(None)
+        inbox: list[dict] = []
+        gone = threading.Event()
+
+        def read() -> None:  # so that a wait for the user also sees the PC leave
+            try:
+                while not gone.is_set():
+                    for msg_type, payload in self._recv_messages(reader):
+                        if msg_type != MsgType.PAIR:
+                            gone.set()
+                            return
+                        inbox.append(json.loads(payload))
+            except (OSError, ProtocolError, ValueError):
+                gone.set()
+
+        def say(**msg) -> None:
+            msg = phone.tamper(msg)
+            if msg is None:  # the link breaks here
+                self.close()
+                raise ConnectionError("dropped by the test")
+            self._send(encode_json(MsgType.PAIR, msg))
+
+        def wait(ready) -> None:
+            while not ready():
+                if any(m.get("step") == "fail" for m in inbox):
+                    phone.pair_fails.append(inbox[-1]["reason"])
+                    raise ConnectionError("the PC gave up")
+                if gone.is_set() or self.closed.is_set():
+                    raise ConnectionError("the PC is gone")
+                if not phone.window.is_set():
+                    say(step="fail", reason="cancelled")
+                    raise ConnectionError("the window was closed")
+                time.sleep(0.005)
+
+        def expect(step: str) -> dict:
+            wait(lambda: any(m.get("step") != "fail" for m in inbox))
+            msg = inbox.pop(0)
+            if msg.get("step") != step:
+                raise ConnectionError(f"{msg.get('step')} instead of {step}")
+            return msg
+
+        if not phone.window.is_set():
+            self._send(encode_json(MsgType.PAIR, {"step": "fail", "reason": "closed"}))
+            return False
+        threading.Thread(target=read, name="fakephone-pair", daemon=True).start()
+        f, nh = phone.fingerprint, os.urandom(32)
+        if start["how"] == "qr":
+            np = bytes.fromhex(start["np"])
+            say(step="nonce", nh=nh.hex(), name=phone.name)
+            mac = bytes.fromhex(expect("proof")["mac"])
+            wait(lambda: phone.scanned is not None)
+            if mac != pairing.proof(phone.scanned, "pc", f, np, nh):
+                say(step="fail", reason="busy")  # as the phone: another PC may have that code
+                return False
+            say(step="proof", mac=pairing.proof(phone.scanned, "phone", f, np, nh).hex())
+            expect("ok")
+        else:
+            say(step="commit", commit=pairing.commit(nh).hex())
+            np = bytes.fromhex(expect("nonce")["np"])
+            phone.digits = pairing.digits(f, np, nh)
+            say(step="nonce", nh=nh.hex(), name=phone.name)
+            expect("ok")
+            wait(phone.digits_ok.is_set)
+        token = os.urandom(32)
+        say(step="token", token=token.hex())
+        phone.tokens[token] = start["name"]
+        if gone.wait(phone.auth_ok_delay):  # the PC left before it was sure: the real phone forgets it
+            del phone.tokens[token]
+            return False
+        self._send(encode(MsgType.AUTH_OK, b""))
+        gone.wait(5)  # our PC app connects again; the reader above has this connection
+        return False
+
+    def _refusal(self, msg: dict) -> dict | None:
+        """The AUTH_FAIL payload for this AUTH, or None when it is right."""
+        if self._secure:
+            try:
+                token = bytes.fromhex(msg.get("token", ""))
+            except (TypeError, ValueError):
+                token = b""
+            return None if token in self._phone.tokens else {"reason": "not_paired"}
+        if self._phone.tls and not self._phone.allow_old:
+            return {"reason": "update_needed"}
+        return None if msg.get("code") == self._phone.code else self._phone.auth_fail
 
     def _read_controls(self) -> None:
         reader = FrameReader()
         try:
             self._conn.settimeout(None)
             while not self.closed.is_set():
+                if self._phone.deaf.is_set():
+                    self.closed.wait(0.02)
+                    continue
                 for msg_type, payload in self._recv_messages(reader):
                     if msg_type != MsgType.CONTROL:
                         continue
@@ -180,6 +367,9 @@ class _Session:
         window_start, window_frames = start, 0
         fps_measured = float(fps)
         while not self.closed.is_set():
+            if self._phone.silent.is_set():
+                self.closed.wait(0.02)
+                continue
             now = time.monotonic()
             pts_us = int((now - start) * 1_000_000)
             if now >= next_audio:
@@ -198,7 +388,10 @@ class _Session:
                     encoder = _Encoder(width, height, fps, bitrate)
                     self._send(self._config_message(width, height, fps, bitrate))
                     force = True
-                keyframe, data = encoder.next_packet(force)
+                if self._phone.frame is None:
+                    keyframe, data = encoder.next_packet(force)
+                else:
+                    keyframe, data = True, self._phone.frame
                 self._send(encode(MsgType.VIDEO, pack_video(keyframe, pts_us, data)))
                 window_frames += 1
                 next_video += 1.0 / fps
@@ -220,6 +413,11 @@ class _Session:
 
 
 class FakePhone:
+    """By default a phone with Pixe11 0.5: the old protocol with `code`, and it closes on a TLS hello.
+
+    `tls=True` is a 0.6 phone: TLS with the certificate and key in `cert`, and AUTH with one of `tokens` (token
+    bytes -> the PC's name). It refuses the old protocol with "update_needed" unless `allow_old`."""
+
     def __init__(
         self,
         code: str = "1234",
@@ -228,7 +426,17 @@ class FakePhone:
         fps: int = 30,
         port: int = 0,
         host: str = "127.0.0.1",
+        *,
+        tls: bool = False,
+        tokens: dict[bytes, str] | None = None,
+        allow_old: bool = False,
+        cert: Path = TEST_CERT,
     ) -> None:
+        self.tls = tls
+        self.tokens = dict(tokens or {})
+        self.allow_old = allow_old
+        self.cert = cert
+        self.newest_tls = ssl.TLSVersion.MAXIMUM_SUPPORTED  # Android 9 has only 1.2
         self.code = code
         self.width = width
         self.height = height
@@ -236,14 +444,35 @@ class FakePhone:
         self.port = port
         self.host = host
         self.controls: list[dict] = []
-        self.connections = 0
+        self.connections = 0  # TCP connections
+        self.auths: list[dict] = []  # every AUTH that came
+        self.wires: list[Wire] = []  # what each connection sent, oldest first
+        self.silent = threading.Event()  # set: the stream pauses, the connection stays
+        self.deaf = threading.Event()  # set: nothing is read from the connection
+        self.frame: bytes | None = None  # send these bytes as every video frame instead of encoding a picture
         self.auth_fail: dict = {"reason": "bad_code"}  # AUTH_FAIL payload for a wrong code
         self.rotation: int | None = None  # STATUS "rotation" (None: omitted, like an old phone)
         self.first_hello: bytes | None = None  # raw HELLO payload for the next session only
+        # Pairing: `window` is "Pair a PC" open on the phone; `scanned` and `digits_ok` are what its user does.
+        self.name = "Fake phone"
+        self.window = threading.Event()
+        self.scanned: bytes | None = None  # the secret of the QR code
+        self.digits: str | None = None  # what the phone shows
+        self.digits_ok = threading.Event()
+        self.pair_starts: list[dict] = []
+        self.pair_fails: list[str] = []  # the reasons a PC gave
+        self.tamper: Callable[[dict], dict | None] = lambda msg: msg  # changes a PAIR message; None drops the link
+        self.auth_ok_delay = 0.0
         self._listener: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
         self._session: _Session | None = None
         self._stopping = threading.Event()
+
+    @property
+    def fingerprint(self) -> bytes:
+        """F: the SHA-256 of this phone's certificate."""
+        text = self.cert.read_text(encoding="ascii")
+        return hashlib.sha256(ssl.PEM_cert_to_DER_cert(text[text.index("-----BEGIN CERTIFICATE"):])).digest()
 
     def start(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -268,7 +497,9 @@ class FakePhone:
                 break
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             self.connections += 1
-            self._replace_session(_Session(self, conn))
+            session = _Session(self, conn)
+            self.wires.append(session.wire)
+            self._replace_session(session)
 
     def _replace_session(self, session: _Session) -> None:
         old, self._session = self._session, session

@@ -1,0 +1,1 @@
+test-phone.p12: a throwaway key and certificate for StreamServerTlsTest (password: pixe11-test). Public on purpose; no phone uses it.

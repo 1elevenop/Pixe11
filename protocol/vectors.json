@@ -22,5 +22,11 @@
     "type": 6,
     "payload_hex": "00000000000027100100ffff7f00",
     "frame_hex": "060000000e00000000000027100100ffff7f00"
+  },
+  {
+    "name": "pair_ok",
+    "type": 10,
+    "payload_hex": "7b2273746570223a226f6b227d",
+    "frame_hex": "0a0000000d7b2273746570223a226f6b227d"
   }
 ]

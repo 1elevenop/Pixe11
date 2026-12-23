@@ -1,7 +1,12 @@
 # PhoneCam wire protocol (version 1)
 
 Transport: TCP, port 4747. mDNS service type `_phonecam._tcp`. Over a USB cable: an adb forward to that port, or
-USB tethering, where the phone is the gateway of the PC's tethering adapter.
+USB tethering, where the phone is the gateway of the PC's tethering adapter. The TXT record `tls=1` says that the
+phone speaks TLS. It is only a hint for the list of phones: anybody can send it.
+
+Since 0.6 everything below runs inside TLS on the same port (see TLS and Pairing). The first byte of a connection
+tells the phone which protocol it is: `0x16` is TLS, `0x02` is an AUTH of the old, unencrypted protocol. The old
+protocol works only while "Allow old versions (not encrypted)" is on, on both sides. It is off by default.
 
 ## Framing
 
@@ -16,20 +21,63 @@ Maximum payload is 8 MiB (8388608 bytes). A receiver must treat an unknown type 
 | id | name | dir | payload |
 |---|---|---|---|
 | 1 | HELLO | phone to PC | JSON capabilities |
-| 2 | AUTH | PC to phone | JSON `{"code":"1234","client":"phonecam-pc","version":1}` |
+| 2 | AUTH | PC to phone | Inside TLS: JSON `{"token":"<64 hex>","client":"phonecam-pc","version":2}`. Old protocol: `{"code":"1234","client":"phonecam-pc","version":1}` |
 | 3 | AUTH_OK | phone to PC | empty |
-| 4 | AUTH_FAIL | phone to PC | JSON `{"reason":"bad_code"}` or `{"reason":"rate_limited","retry_after_s":30}`, then the phone closes the connection (see Pairing below) |
+| 4 | AUTH_FAIL | phone to PC | JSON `{"reason":"bad_code"}` or `{"reason":"rate_limited","retry_after_s":30}` (old protocol), `{"reason":"not_paired"}` (unknown token) or `{"reason":"update_needed"}` (the old protocol is off), then the phone closes the connection |
 | 5 | VIDEO | phone to PC | `flags:u8` (bit0 = keyframe), `pts_us:i64` BE, then Annex-B data. Keyframes always start with SPS/PPS (and VPS for hevc) |
 | 6 | AUDIO | phone to PC | `pts_us:i64` BE, then PCM (s16le, mono, 48 kHz, 10 ms chunks of 960 bytes) |
 | 7 | CONTROL | PC to phone | JSON `{"cmd":...}` |
 | 8 | STATUS | phone to PC | JSON `{"battery":int,"charging":bool,"temp_c":float,"fps":float,"bitrate_kbps":int}` once per second, plus `"hot":true` only while the battery is at or above 45 C, `"rotation"` (see STATUS below), and `"video":false` / `"audio":false` (see STATUS below) |
 | 9 | CONFIG | phone to PC | JSON `{"codec":"h264","width":1920,"height":1080,"fps":30,"bitrate_kbps":16000,"camera":"0"}`, sent before the first VIDEO and on every change (see CONFIG below) |
+| 10 | PAIR | both | JSON `{"step":...}`, only inside TLS and before AUTH_OK (see Pairing) |
 
 ## Session order
 
 PC sends AUTH; the phone replies AUTH_OK, then HELLO, CONFIG, then VIDEO / AUDIO / STATUS. No media is sent before AUTH_OK. On a bad code the phone sends AUTH_FAIL and closes.
 
+## TLS
+
+- TLS 1.3, or 1.2 with ECDHE and AES-GCM or ChaCha20-Poly1305. No session resumption and no early data.
+- The phone makes an EC P-256 key and a certificate for itself, once. `F` is the SHA-256 of that certificate (DER).
+  Names and dates in it mean nothing.
+- The PC compares `F` with its saved phones before it sends anything. An unknown `F`: it closes the connection and
+  offers to pair. A known one: AUTH with the token of that phone.
+- A phone from before 0.6 closes the connection on a TLS hello. The PC then tries once more, after 0.3 s of silence, to
+  tell it from a broken link. It never uses the old protocol once TLS has worked, or
+  for a saved phone, known by its name in the list or its address. When any phone is saved, the PC asks the user before
+  it uses the old protocol at another address.
+
 ## Pairing
+
+Only while "Pair a PC" is open on the phone (2 minutes), one PC at a time; 5 failed attempts close it
+(only those by digits, or after the phone has checked a proof). Until AUTH_OK a
+message is at most 1024 bytes. Hex is lowercase. `np` and `nh` are random 32-byte values of the PC and the phone.
+
+| Step | Direction | Payload |
+|---|---|---|
+| start | PC to phone | `{"step":"start","how":"qr","name":"<PC>","np":"<hex>"}` or `{"step":"start","how":"digits","name":"<PC>"}` |
+| commit | phone to PC, digits | `{"step":"commit","commit":"<hex>"}` |
+| nonce | PC to phone, digits | `{"step":"nonce","np":"<hex>"}` |
+| nonce | phone to PC | `{"step":"nonce","nh":"<hex>","name":"<phone>"}` |
+| proof | both, qr | `{"step":"proof","mac":"<hex>"}`: the PC first, the phone after it has scanned and checked |
+| ok | PC to phone | `{"step":"ok"}`: the phone's proof is right (qr), or the user confirmed (digits) |
+| token | phone to PC | `{"step":"token","token":"<hex>"}`, then AUTH_OK and a normal session |
+| fail | both | `{"step":"fail","reason":"closed"\|"busy"\|"wrong"\|"cancelled"\|"timeout"\|"full"}`, then the connection closes |
+
+- **QR:** the code holds `pixe11:1:<S as hex>:<PC name>`; `S` is 16 random bytes for one pairing, 2 minutes long. The name
+  is percent-encoded UTF-8, at most 24 characters. `mac` = HMAC-SHA256(`S`, who + F + np + nh), who = `pc` or `phone`.
+- **Digits:** `commit` = SHA-256("commit" + nh). The PC checks it, then both show the first 4 bytes of
+  SHA-256("digits" + F + np + nh), big-endian, modulo 1 000 000, as 6 digits. The user confirms on both.
+- **Token:** 32 random bytes. The phone stores only its SHA-256. It keeps the pairing only if the token went out, so
+  the PC saves nothing before AUTH_OK. The PC must connect with the token (AUTH) within 10 s: only then the phone knows
+  that it arrived, says "Paired" and lists the PC. Otherwise it drops the pairing. Pixe11 closes this connection after
+  AUTH_OK and connects again at once.
+- **closed / busy** do not count as failures: the PC asks again every second while its code is shown. A PC that waits for
+  its scan gets `busy` when another one starts, or when the scanned code was not its own. The scanned `S` then waits up
+  to 10 s for the right PC.
+- `protocol/pairing_vectors.json` has values for the proofs, the digits and the QR text.
+
+## Pairing code (old protocol only)
 
 The phone counts wrong codes for each network address, and for all addresses together. There is no time window. An IPv4 or link-local IPv6 address counts as a whole. Other IPv6 addresses count as their /64 network, so devices in one global IPv6 /64 share one lock.
 

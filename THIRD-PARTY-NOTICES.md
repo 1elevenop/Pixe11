@@ -18,6 +18,7 @@ inside the packaged PC app (`dist/Pixe11/_internal/`).
 | python-sounddevice | 0.5.6 | MIT | https://github.com/spatialaudio/python-sounddevice |
 | PortAudio (bundled by sounddevice) | | MIT | https://github.com/PortAudio/portaudio |
 | python-zeroconf | 0.154.0 | LGPL-2.1-or-later (`licenses/LGPL-2.1.txt`) | https://github.com/python-zeroconf/python-zeroconf |
+| segno (draws the pairing QR code) | 1.6.6 | BSD-3-Clause, Copyright (c) 2016-2025 Lars Heuer | https://github.com/heuer/segno |
 | ifaddr | 0.2.0 | MIT | https://github.com/ifaddr/ifaddr |
 | cffi | 2.1.1 | MIT-0 | https://github.com/python-cffi/cffi |
 | pycparser | 3.12 | BSD-3-Clause | https://github.com/eliben/pycparser |
@@ -63,9 +64,15 @@ removed and the GRU states are inputs and outputs, so that they run one frame at
 
 ## Phone app
 
-No third-party libraries. The Geist fonts are bundled under the SIL OFL 1.1
+One third-party library, ZXing (below). The Geist fonts are bundled under the SIL OFL 1.1
 (`android/app/src/main/assets/licenses/geist-OFL.txt`). Three Lucide icons (smartphone, radio, timer)
 are bundled as vector drawables under the ISC licence (`android/app/src/main/assets/licenses/lucide-ISC.txt`).
+
+## QR code reader (phone app)
+
+Scanning the pairing code uses **ZXing** ("Zebra Crossing") `com.google.zxing:core` 3.5.4, its barcode decoder only,
+by the ZXing authors, licensed under the **Apache License 2.0** (`licenses/Apache-2.0.txt`). It is used unchanged.
+Source: https://github.com/zxing/zxing.
 
 ## Not included
 

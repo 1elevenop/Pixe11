@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+import pytest
 import socket
 import threading
 
@@ -49,6 +51,7 @@ def test_finds_registered_service_and_reports_removal():
 
 
 class _Info:
+    properties = {}
     def __init__(self, addresses: list[str], port: int = 4747) -> None:
         self._addresses = addresses
         self.port = port
@@ -131,3 +134,12 @@ def test_stop_is_safe_from_inside_on_change():
     finally:
         browser.stop()
         registrar.close()
+
+
+@pytest.mark.parametrize("properties, tls", [({b"tls": b"1"}, True), ({}, False), (None, False), ({b"tls": None}, False)])
+def test_the_tls_mark(properties, tls):
+    info = SimpleNamespace(port=4747, properties=properties, parsed_addresses=lambda: ["10.0.0.5"])
+    seen = []
+    browser = PhoneBrowser(seen.append)
+    browser.add_service(SimpleNamespace(get_service_info=lambda *_a, **_k: info), "_t.", "P._t.")
+    assert seen == [[FoundPhone("P", "10.0.0.5", 4747, tls)]]
