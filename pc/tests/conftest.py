@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtWidgets import QApplication
 
 from phonecam import theme
 from tools.fake_phone import FakePhone
@@ -8,8 +9,13 @@ from tools.fake_phone import FakePhone
 def _default_theme():
     """The theme tokens are module state: every test starts and ends on Midnight + the default cobalt."""
     theme.set_theme("dark", theme.DEFAULT_ACCENT)
+    clean = dict(theme.COLORS)
     yield
-    theme.restyle("dark", theme.DEFAULT_ACCENT)  # also the app's stylesheet, if a test changed it
+    # Restyle only after a change. Windows stay open after their tests (deleting them crashed the run, see below),
+    # and restyling 200 of them took 3-4 s after every later test.
+    app = QApplication.instance()
+    if theme.COLORS != clean or (app is not None and app.styleSheet() not in ("", theme.stylesheet())):
+        theme.restyle("dark", theme.DEFAULT_ACCENT)
 
 
 @pytest.fixture(autouse=True)
