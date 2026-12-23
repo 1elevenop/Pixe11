@@ -63,9 +63,15 @@ removed and the GRU states are inputs and outputs, so that they run one frame at
 
 ## Phone app
 
-No third-party libraries. The Geist fonts are bundled under the SIL OFL 1.1
+One third-party library, ZXing (below). The Geist fonts are bundled under the SIL OFL 1.1
 (`android/app/src/main/assets/licenses/geist-OFL.txt`). Three Lucide icons (smartphone, radio, timer)
 are bundled as vector drawables under the ISC licence (`android/app/src/main/assets/licenses/lucide-ISC.txt`).
+
+## QR code reader (phone app)
+
+Scanning the pairing code uses **ZXing** ("Zebra Crossing") `com.google.zxing:core` 3.5.4, its barcode decoder only,
+by the ZXing authors, licensed under the **Apache License 2.0** (`licenses/Apache-2.0.txt`). It is used unchanged.
+Source: https://github.com/zxing/zxing.
 
 ## Not included
 

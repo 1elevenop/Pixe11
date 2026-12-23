@@ -72,6 +72,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.google.zxing:core:3.5.4") // the QR decoder only (Apache 2.0, THIRD-PARTY-NOTICES.md)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
