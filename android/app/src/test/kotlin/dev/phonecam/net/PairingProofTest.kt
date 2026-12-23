@@ -5,6 +5,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PairingProofTest {
@@ -37,59 +38,39 @@ class PairingProofTest {
         assertParses("Desk PC", v.getString("qr"))
     }
 
-    @Test
-    fun digitsKeepLeadingZeros() {
-        // The hash starts with a byte >= 0x80, so this also checks that it is read unsigned.
-        val n = ByteArray(32).also { it[31] = 10 }
-        assertEquals("009767", PairingProof.digits(f, np, n))
-    }
+    private fun objects(key: String) =
+        v.getJSONArray(key).let { a -> List(a.length()) { a.getJSONObject(it) } }
 
     @Test
-    fun nameIsPercentEncoded() {
-        assertEquals(prefix + "a%20b%2A~%2B-_.", PairingProof.qrText(secret, "a b*~+-_."))
-        val name = "Desk: आ"
-        val text = PairingProof.qrText(secret, name)
-        assertEquals(prefix + "Desk%3A%20%E0%A4%86", text)
-        assertParses(name, text)
-        assertParses("", PairingProof.qrText(secret, ""))
+    fun extraDigitsMatch() {
+        // These keep leading zeros. The first hash starts with a byte >= 0x80, so it also
+        // checks that the hash is read unsigned.
+        val cases = objects("extra_digits")
+        assertTrue(cases.isNotEmpty())
+        for (case in cases) {
+            assertEquals(case.getString("digits"), PairingProof.digits(f, np, hex(case.getString("nh"))))
+        }
     }
 
+    /** Percent encoding, and a long name cut between characters. */
     @Test
-    fun longNameIsCutBetweenCharacters() {
-        val smile = "\uD83D\uDE00"
-        for ((name, kept) in listOf(
-            "आ".repeat(40) to "आ".repeat(2),
-            "a".repeat(40) to "a".repeat(24),
-            "a".repeat(23) + "आb" to "a".repeat(23),
-            smile.repeat(3) to smile.repeat(2),
-        )) {
-            assertParses(kept, PairingProof.qrText(secret, name))
+    fun namesMatch() {
+        val cases = objects("names")
+        assertTrue(cases.isNotEmpty())
+        for (case in cases) {
+            val qr = case.getString("qr")
+            assertEquals(qr, PairingProof.qrText(secret, case.getString("name")))
+            assertParses(case.getString("read_back"), qr)
         }
     }
 
     @Test
     fun parseQrRejects() {
-        val s = v.getString("secret")
-        for (text in listOf(
-            "",
-            "hello",
-            "pixe12:1:$s:PC",
-            "pixe11:2:$s:PC",
-            "pixe11:1:${s.take(30)}:PC",
-            "pixe11:1:${s.uppercase()}:PC",
-            prefix + "PC:x",
-            prefix + "a b",
-            prefix + "a+b",
-            prefix + "%2",
-            prefix + "%FF",
-            prefix + "%41",
-            prefix + "%2a",
-            prefix + "a".repeat(25),
-            prefix + "a".repeat(100_000),
-            prefix + "PC\n",
-            prefix + "आ",
-            prefix + "\uD800",
-        )) {
+        val rejected = v.getJSONArray("rejected")
+        assertTrue(rejected.length() > 0)
+        // The long text is built here; it is too big for the vector file.
+        val texts = List(rejected.length()) { rejected.getString(it) } + (prefix + "a".repeat(100_000))
+        for (text in texts) {
             assertNull(text, PairingProof.parseQr(text))
         }
     }

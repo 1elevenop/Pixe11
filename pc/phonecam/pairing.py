@@ -56,7 +56,7 @@ def qr_text(secret: bytes, name: str) -> str:
     _check(secret, SECRET_LEN, "secret")
     encoded = ""
     for char in name:
-        piece = quote(char, safe="")
+        piece = quote(char, safe="", errors="replace")  # a lone surrogate: "?", as Kotlin
         if len(encoded) + len(piece) > MAX_QR_NAME:
             break
         encoded += piece
