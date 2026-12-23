@@ -76,8 +76,14 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
 - ✅ Pairing (phone): wrong codes count for each device, with a shared limit for all; new code after 100 wrong codes
 - ✅ A message that cannot be read leads to a reconnect
 - ✅ Android unit tests: 235 (the test that failed at random is fixed)
-- ❌ Check the update in the packaged app with a local server (`docs/releasing.md`)
-- ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on real phones
+- ✅ Update checked in the packaged app with a local server, 2026-12-23: normal update, the user's own files, locked files,
+  bad downloads and broken zips; every failure gave the old version back. After a failed update the button is now
+  Download (before, the message named a button that was not there)
+- ✅ Tests, 2026-12-23: PC suite 866 passed, the 3 real camera tests too; on the Redmi 0.5.1 installs over 0.5.0, keeps
+  the pairing code and settings, streams 1080p30 and reconnects
+- ❌ The Redmi falls 0.5-0.8 s behind after about 25 s at 1080p30 (28-29 fps, 2-5 % of the frames missing), on the phone
+  and not on the link. Battery at 3-4 %, software H.264 encoder: repeat it charged, and at 720p30
+- ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on the S25 Ultra
 - ❌ Publish v0.5.1
 - ❌ Encrypted pairing and stream (`SECURITY.md`: the stream is not encrypted)
 
