@@ -15,7 +15,7 @@ datas = [("phonecam/fonts", "phonecam/fonts"),   # Geist TTFs + OFL licence
          ("../THIRD-PARTY-NOTICES.md", "."),
          ("../licenses", "licenses")]
 for dist in ("av", "numpy", "PySide6", "shiboken6", "sounddevice", "zeroconf", "ifaddr", "cffi", "pycparser",
-             "onnxruntime-directml"):
+             "onnxruntime-directml", "segno"):
     datas += copy_metadata(dist)  # each package's *.dist-info, licence files included
 # ONNX Runtime (the Depth effect): its DLLs (onnxruntime.dll, DirectML.dll, onnxruntime_providers_shared.dll) come
 # with PyInstaller's own onnxruntime hook; its licence and third-party notices live in the package, not the dist-info.

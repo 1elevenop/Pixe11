@@ -18,6 +18,7 @@ inside the packaged PC app (`dist/Pixe11/_internal/`).
 | python-sounddevice | 0.5.6 | MIT | https://github.com/spatialaudio/python-sounddevice |
 | PortAudio (bundled by sounddevice) | | MIT | https://github.com/PortAudio/portaudio |
 | python-zeroconf | 0.154.0 | LGPL-2.1-or-later (`licenses/LGPL-2.1.txt`) | https://github.com/python-zeroconf/python-zeroconf |
+| segno (draws the pairing QR code) | 1.6.6 | BSD-3-Clause, Copyright (c) 2016-2025 Lars Heuer | https://github.com/heuer/segno |
 | ifaddr | 0.2.0 | MIT | https://github.com/ifaddr/ifaddr |
 | cffi | 2.1.1 | MIT-0 | https://github.com/python-cffi/cffi |
 | pycparser | 3.12 | BSD-3-Clause | https://github.com/eliben/pycparser |
