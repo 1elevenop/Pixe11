@@ -318,6 +318,8 @@ class StreamServerTlsTest {
         val old = plainPc()
         old.auth(codeAuth("1234"))
         assertNotNull(listener.authed.poll(3, TimeUnit.SECONDS))
+        assertEquals(MsgType.AUTH_OK, old.read().first)   // what was sent before the cut
+        assertEquals(MsgType.HELLO, old.read().first)
         server.cutOld()
         assertClosed(old)
         assertNotNull(listener.gone.poll(3, TimeUnit.SECONDS))
