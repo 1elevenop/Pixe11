@@ -1011,6 +1011,24 @@ def test_look_button_shows_the_ampersand(qapp):
     assert panel.look_buttons["bw"].text() == "Black && White Film"  # displays as "Black & White Film"
 
 
+def test_card_titles_keep_their_height_when_the_window_is_a_little_too_short(qapp, settings):
+    """Cards that almost fit must scroll: the titles were squeezed to 8 px, showing only a strip of their icons."""
+    win, _ = make_window(settings)
+    for card in win.cards():
+        card.set_expanded(card.key in ("stream", "camera_output"), animate=False)
+    win.show()
+    qapp.processEvents()
+    panel, view = win.controls, win._controls_scroll.viewport()
+    chrome = win.height() - view.height()
+    for missing in (1, 20, 60):
+        win.resize(win.width(), panel.sizeHint().height() + chrome - missing)
+        qapp.processEvents()
+        assert view.height() < panel.sizeHint().height()
+        for card in win.cards():
+            assert card.tab.height() >= card.tab.sizeHint().height(), (missing, card.key)
+    win.close()
+
+
 def test_cards_are_numbered_collapsible_and_remembered(qapp, settings):
     win, _ = make_window(settings)
     cards = win.cards()
