@@ -22,5 +22,5 @@
     <color name="px_on_danger">#000000</color>
     <color name="px_ripple">#29ECE9DF</color>
     <color name="px_ripple_on_fill">#33000000</color>
-    <color name="launcher_bg">#000000</color>         <!-- the bunny tile, the same in both themes -->
+    <color name="launcher_bg">#2057D4</color>         <!-- the logo tile, the same in both themes -->
 </resources>

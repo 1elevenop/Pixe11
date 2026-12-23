@@ -28,7 +28,7 @@ uv run python -m pytest -q tests --ignore=tests/test_ui.py  # the rest, about 6 
 uv run python -m pytest -q tests/test_ui.py                 # about 1.5 min
 uv run python -m pytest -q tests/test_looks.py -k 30_fps    # measures speed: run it alone
 uv run python -m pytest -q tests/test_effects.py -k name   # one file / one test: prefer targeted files while iterating
-uv run python tools/make_mascot_assets.py     # rebuild every logo/icon (PC + Android res) from art/mascot
+uv run python tools/make_mascot_assets.py     # rebuild every logo/icon (PC + Android res) from art/logo and art/mascot
 uv run python -m tools.screenshots            # README shots of the PC app (idle Midnight/Light, live look)
 uv run python -m tools.make_media_kit         # docs/media-kit: logos, icons, colour/type sheets, social preview
 uv run python -m tools.bench_pipeline         # per-stage ms of the 1080p output chain
@@ -153,7 +153,7 @@ makes it an ordinary MP4. `SoundTrack` keeps the sound in time with the video, a
 - Cards (`widgets.Card`) are numbered and collapsible, and their open state is remembered; a card's key picks its icon (`widgets.CARD_ICONS`).
 - The right-hand panel has a fixed width measured by `MainWindow._fit_controls` (again on first show). A combo that grows to its contents on show clips every row, so panel combos use `AdjustToMinimumContentsLengthWithIcon`.
 - Bottom-right: the usage timer and the gear that opens `settings_panel.SettingsPanel` (accent, Midnight/Light, usage history). "In use" = Pixe11 is delivering video to the virtual camera / phone audio to VB-Cable (`camera_active` / `mic_active` in the stats); it does not ask whether an app is watching: softcam's connected flag goes off about 0.5 s after the app closes, but it is also on for an app that only waits for another size, and it does not cover the Windows camera or the mic. Logic in `usage.py` (phone: `UsageLog.kt`, card 02).
-- Logo: `art/mascot/bunny-logo.png` (the user's black-and-white angry bunny) is the source of every icon, built by `tools/make_mascot_assets.py`. It has no red, so `theme.accent_logo` leaves it unchanged. The earlier goggles logo (`head-goggles-logo.*`) is kept but not used.
+- Logo: "One Pixel", `art/logo/master-white.svg` / `master-black.svg` (approved: scale it, never redraw it). `tools/make_mascot_assets.py` builds every icon from it: white on a cobalt `#2057D4` tile, the mark larger at 48 px and below so the slot and the eyes stay open at 16 px. The logo never follows the theme or the accent. The window icon is `pixe11.ico` (one drawing per size), not the PNG. The bunny in `art/mascot` is the mascot (`mascot-figure.png`, shown while there is no video); `bunny-logo.png` and `head-goggles-logo.*` are earlier logos, kept but not built.
 
 ## Android architecture
 

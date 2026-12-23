@@ -90,6 +90,12 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
 - ❌ Publish v0.5.1
 - ❌ Encrypted pairing and stream (`SECURITY.md`: the stream is not encrypted)
 
+## Logo "One Pixel" (not released yet)
+
+- ✅ New logo "One Pixel" in cobalt (`art/logo`, the user's choice): PC, phone, README and media kit. The bunny stays as
+  the mascot. The slot and the eyes stay open at 16 px
+- ✅ New phone screenshots with the new logo (Redmi Note 8 Pro), and the media kit rebuilt with them
+
 ## Done
 
 **Phone app** (Kotlin, Android 9+, no third-party libraries)

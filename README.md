@@ -93,7 +93,7 @@ Logos, app icons, the colour and type sheets, screenshots and the social preview
 - `android/` - Kotlin phone app (Camera2, MediaCodec, foreground service). No third-party libraries.
 - `pc/` - Python/PySide6 Windows app (sources, decode, preview, LUT, looks, virtual camera, audio out).
 - `pc/native/pixe11-cam/` and `pc/native/pixe11-mfcam/` - the virtual camera drivers (built from softcam and VCamSample, both MIT).
-- `art/mascot/` - the bunny logo (source of every icon).
+- `art/logo/` - the One Pixel logo (source of every icon). `art/mascot/` - the bunny, the app's mascot.
 - `docs/media-kit/` - press and brand assets. `docs/screenshots/` - the screenshots above.
 - `protocol.md` - the phone-to-PC wire protocol. `docs/superpowers/` - design specs and plans.
 
