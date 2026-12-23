@@ -23,8 +23,9 @@ TOKEN_LEN = 32
 MAX_NAME = 60
 _ENTROPY = b"pixe11-paired-1"
 _UI_FORBIDDEN = 0x1  # CRYPTPROTECT_UI_FORBIDDEN
-_KEY = re.compile(r"paired/([0-9a-f]{64})/(?:name|token)")
+_KEY = re.compile(r"paired/([0-9a-fA-F]{64})/(?:name|token)")
 _DIRECTION = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+_BREAKS = frozenset("\t\n\v\f\r\x85\u2028\u2029")  # they separate words: a space takes their place
 
 
 class _Blob(ctypes.Structure):
@@ -85,9 +86,10 @@ def unprotect(data: bytes) -> bytes | None:
 
 def _clean_name(name: object) -> str:
     """One line of at most MAX_NAME characters, without control and direction characters; never empty."""
-    text = "".join(c for c in (name if isinstance(name, str) else "")
-                   if c not in _DIRECTION and unicodedata.category(c) not in ("Cc", "Cs", "Zl", "Zp"))
-    text = text.strip()[:MAX_NAME].strip()
+    text = "".join(" " if c in _BREAKS else c for c in (name if isinstance(name, str) else "")
+                   if c in _BREAKS or (c not in _DIRECTION and unicodedata.category(c) not in ("Cc", "Cs")))
+    text = re.sub(" {2,}", " ", text).strip()[:MAX_NAME]
+    text = re.sub(r"[\s\u200d]+$", "", text)  # the cut can end on a space or on a joiner with nothing to join
     # Joiners stay (emoji and Devanagari need them), but a name of only invisible characters is no name.
     visible = any(unicodedata.category(c) != "Cf" and not c.isspace() for c in text)
     return text if visible else "Phone"
@@ -97,6 +99,19 @@ def _group(f: bytes) -> str:
     if len(f) != F_LEN:
         raise ValueError(f"f must be {F_LEN} bytes, not {len(f)}")
     return f"paired/{f.hex()}"
+
+
+def _keys(settings: QSettings, f: bytes) -> list[str]:
+    """The stored keys of the phone `f`, however their hex is spelled."""
+    return [key for key in settings.allKeys() if (m := _KEY.fullmatch(key)) and m[1].lower() == f.hex()]
+
+
+def _replace(settings: QSettings, f: bytes, values: dict[str, object]) -> None:
+    """Remove what is stored for `f`, then set `values`. In this order: keys ignore case on Windows."""
+    for group in {key.rsplit("/", 1)[0] for key in _keys(settings, f)}:
+        settings.remove(group)  # the group, not its keys: the registry would keep an empty key with F in its name
+    for key, value in values.items():
+        settings.setValue(key, value)
 
 
 class PairedPhones:
@@ -123,20 +138,42 @@ class PairedPhones:
         return token
 
     def save(self, f: bytes, name: str, token: bytes) -> None:
-        """Store the pairing, over an earlier one of the same phone. OSError when the token cannot be protected."""
+        """Store the pairing, over an earlier one of the same phone.
+
+        Raises OSError when the token cannot be protected or the change did not reach the disk; what was saved
+        before stays as it was.
+        """
         group = _group(f)
         if len(token) != TOKEN_LEN:
             raise ValueError(f"token must be {TOKEN_LEN} bytes, not {len(token)}")
         stored = base64.b64encode(protect(token)).decode("ascii")  # first: a failure changes nothing
-        self._settings.setValue(f"{group}/name", _clean_name(name))
-        self._settings.setValue(f"{group}/token", stored)
-        self._settings.sync()
+        self._write(f, {f"{group}/name": _clean_name(name), f"{group}/token": stored})
 
     def remove(self, f: bytes) -> None:
-        self._settings.remove(_group(f))
-        self._settings.sync()
+        """Forget the phone `f`. Raises OSError when the change did not reach the disk; the pairing then stays."""
+        _group(f)  # only the length check
+        self._write(f, {})
 
     def names(self) -> dict[bytes, str]:
         """Every saved phone, also one whose token cannot be read, so that the user can remove it."""
-        found = {m[1] for key in self._settings.allKeys() if (m := _KEY.fullmatch(key))}
+        found = {m[1].lower() for key in self._settings.allKeys() if (m := _KEY.fullmatch(key))}
         return {bytes.fromhex(f): _clean_name(self._settings.value(f"paired/{f}/name")) for f in sorted(found)}
+
+    def _write(self, f: bytes, values: dict[str, str]) -> None:
+        """Put `values` in place of what is stored for `f`, or undo that and raise OSError."""
+        # A new object for the same store: status() keeps its first error for good, so the owner's cannot tell
+        # whether this write worked. Both see the same values, also those the owner has not synced yet.
+        disk = QSettings(self._settings.fileName(), self._settings.format())
+        disk.setFallbacksEnabled(False)
+        old = {key: disk.value(key) for key in _keys(disk, f)}
+        if not old and not values:
+            return
+        _replace(disk, f, values)
+        disk.sync()
+        # The registry may not report a failed delete in status(), so look at what is there too.
+        if (disk.status() == QSettings.Status.NoError and len(_keys(disk, f)) == len(values)
+                and all(disk.value(key) == value for key, value in values.items())):
+            return
+        _replace(disk, f, old)
+        disk.sync()
+        raise OSError("The pairing could not be written to the disk.")

@@ -4,8 +4,11 @@ import base64
 import ctypes
 import json
 import logging
+import os
 import shutil
+import stat
 from ctypes import wintypes
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QSettings
@@ -58,6 +61,25 @@ def test_unprotect_of_rubbish_is_none():
     blob = bytearray(protect(TOKEN))
     blob[-1] ^= 1
     assert unprotect(bytes(blob)) is None
+
+
+@pytest.mark.parametrize("function, call", [
+    ("CryptProtectData", protect), ("CryptUnprotectData", unprotect),
+])
+def test_dpapi_flags_are_ui_forbidden_only(monkeypatch, function, call):
+    """0x1 and nothing else: with 0x4 (LOCAL_MACHINE) every user of the PC could decrypt the token."""
+    flags = []
+
+    def fake(*args):
+        flags.append(args[5])
+        return 0  # refused: nothing to read back or free
+
+    monkeypatch.setattr(paired, "_windows", lambda: (SimpleNamespace(**{function: fake}), None))
+    try:
+        call(TOKEN)
+    except OSError:
+        pass
+    assert flags == [0x1]
 
 
 def test_round_trip_through_the_file(phones, path):
@@ -151,7 +173,7 @@ def test_unreadable_token_means_not_paired(phones, settings, monkeypatch, caplog
     assert phones.names() == {F: "Galaxy"}  # still listed, so the user can remove it
 
 
-def test_the_entropy_is_the_fixed_one(phones, settings):
+def test_the_entropy_is_the_fixed_one():
     assert paired._ENTROPY == b"pixe11-paired-1"
 
 
@@ -173,13 +195,19 @@ def test_dpapi_failure_stores_nothing(phones, path, monkeypatch):
     with pytest.raises(OSError):
         phones.save(F2, "Other", TOKEN2)
     monkeypatch.undo()
+    assert phones.names() == {F: "Old"}  # nothing half written that a later sync would take to the disk
     again = reread(path)
     assert again.names() == {F: "Old"}
     assert again.get(F) == TOKEN
 
 
 @pytest.mark.parametrize("given, kept", [
-    ("Galaxy\x00 S\n25\x7f\x85", "Galaxy S25"),
+    ("Galaxy\x00 S\x7f25\x9f", "Galaxy S25"),
+    ("Galaxy\nS25", "Galaxy S25"),
+    ("a\tb\r\nc\vd\fe\x85f\u2028g\u2029h", "a b c d e f g h"),
+    ("  My    phone \n\n 2  ", "My phone 2"),
+    ("x" * 59 + "\u200d\U0001F4BB", "x" * 59),
+    ("x" * 57 + " \u200d \U0001F4BB", "x" * 57),
     ("\u202eevil\u202c \u2066x\u2069\u200e\u200f\u061c\u2028", "evil x"),
     ("\ud800ok", "ok"),
     ("x" * 100, "x" * 60),
@@ -202,6 +230,89 @@ def test_a_hand_edited_name_is_cleaned_on_reading(phones, settings):
     assert phones.names() == {F: "A"}
     settings.remove(f"paired/{F.hex()}/name")
     assert phones.names() == {F: "Phone"}
+
+
+def test_upper_case_key(phones, settings, path):
+    phones.save(F2, "B", TOKEN2)
+    stored = base64.b64encode(protect(TOKEN)).decode()
+    settings.setValue(f"paired/{F.hex().upper()}/name", "Upper")
+    settings.setValue(f"paired/{F.hex().upper()}/token", stored)
+    assert phones.get(F) == TOKEN
+    assert phones.names() == {F: "Upper", F2: "B"}
+    phones.save(F, "New", TOKEN2)
+    assert reread(path).names() == {F: "New", F2: "B"}
+    assert reread(path).get(F) == TOKEN2
+    phones.remove(F)
+    assert reread(path).names() == {F2: "B"}
+
+
+def test_both_spellings_in_one_file(path):
+    low, up = F.hex(), F.hex().upper()
+    path.write_text(f"[paired]\n{up}\\name=Upper\n{up}\\token=x\n{low}\\name=Lower\n{low}\\token=y\n",
+                    encoding="ascii")
+    phones = PairedPhones(ini(path))
+    assert list(phones.names()) == [F]
+    phones.remove(F)
+    assert phones.names() == {}
+    assert low not in path.read_text().lower()
+
+
+@pytest.fixture
+def read_only(path):
+    """Call it to stop the disk from taking changes to the settings file, and again (False) to allow them."""
+    def switch(on=True):
+        os.chmod(path, stat.S_IREAD if on else stat.S_IREAD | stat.S_IWRITE)
+
+    yield switch
+    if path.exists():
+        switch(False)
+
+
+@pytest.mark.parametrize("change", [
+    lambda phones: phones.save(F, "New", TOKEN2),
+    lambda phones: phones.save(F2, "Other", TOKEN2),
+    lambda phones: phones.remove(F),
+], ids=["overwrite", "new phone", "remove"])
+def test_a_failed_write_raises_and_changes_nothing(phones, settings, path, read_only, change):
+    phones.save(F, "Old", TOKEN)
+    read_only()
+    settings.setValue("window/unsynced", "mine")
+    with pytest.raises(OSError) as error:
+        change(phones)
+    assert F.hex() not in str(error.value) and F2.hex() not in str(error.value)
+    assert phones.names() == {F: "Old"}
+    assert phones.get(F) == TOKEN
+    assert phones.get(F2) is None
+    assert settings.value("window/unsynced") == "mine"
+    read_only(False)
+    settings.sync()  # whatever was left pending goes out now
+    again = reread(path)
+    assert again.names() == {F: "Old"}
+    assert again.get(F) == TOKEN
+    assert ini(path.with_name("copy.ini")).value("window/unsynced") == "mine"
+    change(phones)  # the earlier failure does not stick
+    assert reread(path).names() != {F: "Old"}
+
+
+@pytest.mark.parametrize("remove", [False, True], ids=["save", "remove"])
+def test_a_change_keeps_what_others_have_not_synced(phones, settings, path, remove):
+    phones.save(F, "A", TOKEN)
+    settings.setValue("window/unsynced", "mine")
+    if remove:
+        phones.remove(F)
+    else:
+        phones.save(F2, "B", TOKEN2)
+    assert settings.value("window/unsynced") == "mine"
+    reread(path)
+    assert ini(path.with_name("copy.ini")).value("window/unsynced") == "mine"
+    assert phones.names() == ({} if remove else {F: "A", F2: "B"})
+
+
+def test_removing_an_unknown_phone_needs_no_write(phones, settings, path, read_only):
+    phones.save(F, "A", TOKEN)
+    read_only()
+    settings.setValue("window/unsynced", "mine")
+    phones.remove(F2)
 
 
 def test_other_keys_are_not_phones(phones, settings):
