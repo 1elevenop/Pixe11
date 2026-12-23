@@ -1,19 +1,26 @@
 package dev.phonecam.net
 
 import org.json.JSONObject
+import java.io.EOFException
 import java.io.IOException
+import java.io.PushbackInputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLSocket
 
 interface ServerListener {
-    /** A client passed auth and is now the current client. Runs on that client's reader thread. */
+    /**
+     * A client passed auth, or was just paired, and is now the current client. Runs on one of that client's
+     * threads, before its first [onControl].
+     */
     fun onClientAuthed()
 
     /** The service should produce a keyframe soon (fresh client, or the send queue dropped video). */
@@ -58,9 +65,13 @@ interface ServerListener {
  * that fail to authenticate within [authTimeoutMs]. Only [current] is guarded by [lock]; sockets
  * and queues are individually thread-safe. Listener callbacks are never invoked under [lock].
  *
- * With an [identity] the first byte picks the protocol: TLS (the same frames inside, AUTH with a token that
- * [tokenOk] knows), or the old unencrypted one with the pairing code, only while [allowOld]. Without an
+ * With an [identity] the first byte picks the protocol: TLS (the same frames inside, AUTH with the token of a
+ * paired PC, or PAIR), or the old unencrypted one with the pairing code, only while [allowOld]. Without an
  * identity (this phone could not make a key) there is only the old one.
+ *
+ * [pairing] has the pairing window and, in its `pcs`, the paired PCs; null: no PC can pair or use TLS. A PC that
+ * was just paired goes on as the current client on the same connection. While it pairs, its writer thread sends
+ * the PAIR messages. Removing a PC from `pcs` ends its stream.
  *
  * Closing: always the plain socket first, then the TLS one over it. SSLSocket.close() waits for a blocked
  * write, which only the plain socket's close ends. [sockets] and the auth timer know the plain ones only; the
@@ -83,13 +94,19 @@ class StreamServer(
     /** Set it before [start]. */
     @Volatile var identity: PhoneIdentity? = null,
     private val allowOld: () -> Boolean = { false },
-    private val tokenOk: (ByteArray) -> Boolean = { false },
+    private val pairing: PairingSession? = null,
     private val firstByte: FirstByte = SocketFirstByte(),
     private val newServerSocket: () -> ServerSocket = { ServerSocket() },
 ) {
-    /** [io] carries the frames: [socket] itself, or the TLS socket over it. */
-    private class Client(private val socket: Socket, val io: Socket, val queue: SendQueue) {
+    /** [io] carries the frames: [socket] itself, or the TLS socket over it. [pcId]: the paired PC, null in the old protocol. */
+    private class Client(private val socket: Socket, val io: Socket, val queue: SendQueue, val pcId: String?) {
         @Volatile private var closed = false
+
+        /** Ends the connection from any thread, also the main one: its own threads then clean up. */
+        fun cut() {
+            queue.close()
+            try { socket.close() } catch (_: IOException) {}
+        }
         fun close() {
             if (closed) return
             closed = true
@@ -119,7 +136,14 @@ class StreamServer(
     @Volatile var code: String = code
         private set
 
+    init {
+        pairing?.pcs?.onRemoved = ::cutPc
+    }
+
     val clientConnected: Boolean get() = synchronized(lock) { current != null }
+
+    /** The [PairedPc.id] of the current client; null without one, or when it uses the old protocol. */
+    val currentPcId: String? get() = synchronized(lock) { current?.pcId }
 
     /** Actual bound port (useful when constructed with port 0), or -1 if not started. */
     val localPort: Int get() = serverSocket?.localPort ?: -1
@@ -127,6 +151,7 @@ class StreamServer(
     @Synchronized
     fun start() {
         if (!stopped) return
+        identity?.let { pairing?.pcs?.bindTo(it.fingerprint) }
         val ss = newServerSocket()
         ss.reuseAddress = true
         ss.bind(InetSocketAddress(port))   // all interfaces
@@ -142,12 +167,13 @@ class StreamServer(
         log("listening on ${ss.localPort}")
     }
 
-    /** Closes the listener and every connection, then joins all server threads. Idempotent. */
+    /** Closes the listener, the pairing window and every connection, then joins all server threads. Idempotent. */
     @Synchronized
     fun stop() {
         if (stopped) return
         stopped = true
         try { serverSocket?.close() } catch (_: IOException) {}
+        pairing?.close()
         timer?.shutdownNow()
         val old: Client?
         synchronized(lock) {
@@ -247,8 +273,18 @@ class StreamServer(
     private fun handle(socket: Socket, address: String) {
         var client: Client? = null
         var tls: SSLSocket? = null
-        var preAuthHeld = true
-        fun releasePreAuth() { if (preAuthHeld) { preAuthHeld = false; givePreAuthBack(address) } }
+        var writer: Thread? = null
+        var talk: PairingTalk? = null
+        val preAuthHeld = AtomicBoolean(true)
+        fun releasePreAuth() { if (preAuthHeld.getAndSet(false)) givePreAuthBack(address) }
+        fun refuse(type: MsgType, answer: JSONObject) {
+            releasePreAuth()   // before the answer: the client may connect again as soon as it reads it
+            framed(socket, tls).getOutputStream().run {
+                write(Protocol.json(type, answer))
+                flush()
+            }
+            socket.shutdownOutput()   // the plain one: older SSLSockets do not support it
+        }
         try {
             socket.tcpNoDelay = true
             socket.sendBufferSize = 1 shl 20
@@ -268,40 +304,61 @@ class StreamServer(
                     return
                 }
             }
-            val io: Socket = tls ?: socket
-            val input = io.getInputStream()
+            val io = framed(socket, tls)
+            val input = PushbackInputStream(io.getInputStream(), 1)   // for PairingTalk.read
 
             // Pre-auth frames are capped (rejected before allocation); full-size reader afterwards.
             val (type, payload) = FrameReader(input, maxAuthPayload).read()
-            if (type != MsgType.AUTH) {
-                log("first message was $type, closing")
-                return
-            }
-            val verdict = when {
-                !old -> checkToken(payload)
-                id == null || allowOld() -> checkAuth(payload, address)
-                else -> JSONObject().put("reason", "update_needed")   // whatever the code: not a wrong one
-            }
-            if (verdict != null) {
-                releasePreAuth()   // before the answer: the client may connect again as soon as it reads it
-                log("auth refused: $verdict")
-                io.getOutputStream().write(Protocol.json(MsgType.AUTH_FAIL, verdict))
-                io.getOutputStream().flush()
-                socket.shutdownOutput()   // the plain one: older SSLSockets do not support it
-                return
-            }
-            if (deadline != null && !deadline.cancel(false)) return  // timed out concurrently
+            if (type == MsgType.PAIR && id != null && !old) {
+                val attempt = when (val start = pairing?.start(payload, id.fingerprint)) {
+                    is PairingSession.Attempt -> start
+                    else -> {
+                        val reason = (start as? PairingSession.Refused)?.reason ?: PairingSession.CLOSED
+                        log("pairing refused: $reason")
+                        refuse(MsgType.PAIR, PairingSession.failMessage(reason))
+                        return
+                    }
+                }
+                talk = PairingTalk(attempt, socket, io, ::releasePreAuth)
+                if (deadline != null && !deadline.cancel(false)) return  // timed out concurrently
+                writer = startWriter(talk::run)
+                client = talk.read(input) ?: return
+            } else {
+                if (type != MsgType.AUTH) {
+                    log("first message was $type, closing")
+                    return
+                }
+                var pc: PairedPc? = null
+                val verdict = when {
+                    !old -> {
+                        pc = findPc(payload)
+                        if (pc != null) null else JSONObject().put("reason", "not_paired")
+                    }
+                    id == null || allowOld() -> checkAuth(payload, address)
+                    else -> JSONObject().put("reason", "update_needed")   // whatever the code: not a wrong one
+                }
+                if (verdict != null) {
+                    log("auth refused: $verdict")
+                    refuse(MsgType.AUTH_FAIL, verdict)
+                    return
+                }
+                if (deadline != null && !deadline.cancel(false)) return  // timed out concurrently
 
-            client = register(socket, io)
-            releasePreAuth()
-            startWriter(client)
+                val c = register(socket, io, pc?.id)
+                client = c
+                releasePreAuth()
+                if (removedMeanwhile(c)) return
+                writer = startWriter { writeLoop(c) }
+                welcome()
+            }
+
             val reader = FrameReader(input)
-            log("client authed")
-            listener.onClientAuthed()
-            listener.onKeyframeNeeded()
-
             while (true) {
                 val (t, p) = reader.read()
+                if (t == MsgType.PAIR) {
+                    log("PAIR after AUTH_OK, closing")
+                    return
+                }
                 if (t == MsgType.CONTROL) {
                     val msg = try { JSONObject(String(p, Charsets.UTF_8)) } catch (e: Exception) {
                         log("bad CONTROL json: $e")
@@ -315,14 +372,122 @@ class StreamServer(
             if (!stopped) log("connection ended: $e")
         } finally {
             releasePreAuth()
-            val wasCurrent = client?.let { release(it) } ?: false
             closeQuietly(socket)
+            // The pairing may have made a client that this thread has not seen yet.
+            if (client == null && writer != null) client = talk?.end()
+            else talk?.attempt?.gone()
+            val wasCurrent = client?.let { release(it) } ?: false
             tls?.let { closeQuietly(it) }
+            if (wasCurrent) notifyGone()
+            writer?.join()   // the closed socket ends it; see FirstByte.release
             firstByte.release(socket)
             sockets.remove(socket)
             threads.remove(Thread.currentThread())
-            if (wasCurrent) notifyGone()
         }
+    }
+
+    /** The socket that carries the frames. */
+    private fun framed(socket: Socket, tls: SSLSocket?): Socket = tls ?: socket
+
+    /**
+     * One connection that pairs. The reader thread calls [read], the writer thread [run]: it sends what [attempt]
+     * says and, once the PC is paired, makes it the current client and goes on as its writer.
+     */
+    private inner class PairingTalk(
+        val attempt: PairingSession.Attempt, private val socket: Socket, private val io: Socket,
+        private val releasePreAuth: () -> Unit,
+    ) {
+        /** The client after the pairing, once the listener knows it; null when the pairing failed. */
+        private val result = CompletableFuture<Client?>()
+
+        // The session ends the attempt with its window; this is for a PC that then does not read.
+        private val limit = timer?.schedule(
+            { closeQuietly(socket) }, PairingSession.WINDOW_MS + authTimeoutMs, TimeUnit.MILLISECONDS
+        )
+
+        /** Passes on what the PC sends until the pairing is over. Null: it failed. */
+        fun read(input: PushbackInputStream): Client? {
+            while (true) {
+                val first = input.read()   // alone: only once it is there it is known what kind of frame it starts
+                if (first < 0) throw EOFException()
+                if (attempt.failed) continue   // the rest is read away, so that the PC gets the answer
+                input.unread(first)
+                if (attempt.paired) return result.get()
+                val (type, payload) = FrameReader(input, maxAuthPayload).read()
+                if (type != MsgType.PAIR) {
+                    log("$type while pairing, closing")
+                    return null
+                }
+                attempt.receive(payload)
+            }
+        }
+
+        /** The connection is closed: ends the attempt and waits for the writer thread's part of it. */
+        fun end(): Client? {
+            attempt.gone()
+            return result.get()
+        }
+
+        fun run() {
+            var client: Client? = null
+            var answered = false
+            try {
+                while (client == null) {
+                    when (val step = attempt.next() ?: break) {
+                        is PairingSession.Say -> send(step.json)
+                        is PairingSession.SayFail -> {
+                            releasePreAuth()
+                            send(step.json)
+                            socket.shutdownOutput()
+                            timer?.schedule({ closeQuietly(socket) }, LINGER_MS, TimeUnit.MILLISECONDS)
+                            answered = true
+                            return
+                        }
+                        PairingSession.Finish -> {
+                            val pc = attempt.finish(::send) ?: continue
+                            client = register(socket, io, pc.id)
+                            releasePreAuth()
+                            if (removedMeanwhile(client)) return
+                            welcome()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (!stopped) log("pairing ended: $e")
+                client?.cut()
+            } finally {
+                limit?.cancel(false)
+                if (client == null) attempt.gone()
+                if (client == null && !answered) closeQuietly(socket)   // wakes the reader
+                result.complete(client)
+            }
+            client?.let(::writeLoop)
+        }
+
+        private fun send(json: JSONObject) {
+            io.getOutputStream().write(Protocol.json(MsgType.PAIR, json))
+            io.getOutputStream().flush()
+        }
+    }
+
+    private fun welcome() {
+        log("client authed")
+        listener.onClientAuthed()
+        listener.onKeyframeNeeded()
+    }
+
+    /** Ends the stream of a PC that was removed from the list. */
+    private fun cutPc(id: String) {
+        val c = synchronized(lock) { current?.takeIf { it.pcId == id } } ?: return
+        log("the PC was removed, closing its connection")
+        c.cut()
+    }
+
+    /** The PC was removed between the check of its token and [register], too early for [cutPc]. */
+    private fun removedMeanwhile(c: Client): Boolean {
+        if (c.pcId == null || pairing?.pcs?.contains(c.pcId) == true) return false
+        c.cut()
+        return true
     }
 
     /** Detaches and closes [c]. True if it was the current client (caller then reports gone). */
@@ -343,12 +508,12 @@ class StreamServer(
         try { listener.onClientGone() } catch (e: Exception) { log("onClientGone threw: $e") }
     }
 
-    private fun register(socket: Socket, io: Socket): Client {
+    private fun register(socket: Socket, io: Socket, pcId: String?): Client {
         val queue = SendQueue(clock = clock)
         queue.onNeedKeyframe = { listener.onKeyframeNeeded() }
         queue.waitForKeyframe()   // a new client must start on a keyframe
         val hello = Protocol.json(MsgType.HELLO, listener.helloJson())
-        val client = Client(socket, io, queue)
+        val client = Client(socket, io, queue, pcId)
         // Writer stalled for too long (peer vanished): drop the client and report it gone.
         queue.onDead = {
             log("send queue stalled, dropping client")
@@ -366,24 +531,28 @@ class StreamServer(
         return client
     }
 
-    private fun startWriter(client: Client) {
+    private fun startWriter(work: () -> Unit): Thread {
         val t = Thread({
-            try {
-                val out = client.io.getOutputStream()
-                while (true) {
-                    val frame = client.queue.take() ?: break
-                    out.write(frame)
-                }
-            } catch (e: Exception) {
-                if (!stopped) log("writer ended: $e")
-            } finally {
-                client.close()   // unblocks the reader if the write side failed
-                threads.remove(Thread.currentThread())
-            }
+            try { work() } finally { threads.remove(Thread.currentThread()) }
         }, "phonecam-writer")
         t.isDaemon = true
         threads.add(t)
         t.start()
+        return t
+    }
+
+    private fun writeLoop(client: Client) {
+        try {
+            val out = client.io.getOutputStream()
+            while (true) {
+                val frame = client.queue.take() ?: break
+                out.write(frame)
+            }
+        } catch (e: Exception) {
+            if (!stopped) log("writer ended: $e")
+        } finally {
+            client.close()   // unblocks the reader if the write side failed
+        }
     }
 
     /**
@@ -424,18 +593,16 @@ class StreamServer(
     }
 
     /**
-     * AUTH inside TLS: null when [tokenOk] knows the token, else the AUTH_FAIL payload. A code is never
-     * accepted here: a device in the middle could pass it on. A token cannot be guessed, so no count.
+     * AUTH inside TLS: the PC with this token, or null. A code is never accepted here: a device in the middle
+     * could pass it on. A token cannot be guessed, so no count.
      */
-    private fun checkToken(payload: ByteArray): JSONObject? {
+    private fun findPc(payload: ByteArray): PairedPc? {
         val hex = try {
-            JSONObject(String(payload, Charsets.UTF_8)).opt("token") as? String
+            JSONObject(String(payload, Charsets.UTF_8)).opt("token")
         } catch (e: Exception) {
             null
         }
-        val known = hex != null && TOKEN.matches(hex) &&
-            tokenOk(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
-        return if (known) null else JSONObject().put("reason", "not_paired")
+        return hexBytes(hex, TOKEN_BYTES)?.let { pairing?.pcs?.find(it) }
     }
 
     private fun codeMatches(payload: ByteArray): Boolean = try {
@@ -457,7 +624,9 @@ class StreamServer(
         const val TLS_HANDSHAKE = 0x16
         val OLD_AUTH = MsgType.AUTH.id
 
-        /** 256 bits as lowercase hex. */
-        val TOKEN = Regex("[0-9a-f]{64}")
+        const val TOKEN_BYTES = 32
+
+        /** How long a PC may take to read why its pairing failed. */
+        const val LINGER_MS = 1000L
     }
 }

@@ -10,8 +10,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.io.PushbackInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -40,12 +42,22 @@ class StreamServerTlsTest {
         override fun onControl(msg: JSONObject) { controls.add(msg) }
         override fun onClientGone() { gone.add(Unit) }
         override fun onKeyframeNeeded() {}
-        override fun helloJson(): JSONObject = JSONObject().put("device", "test-phone")
+        @Volatile var onHello: () -> Unit = {}
+        override fun helloJson(): JSONObject = JSONObject().put("device", "test-phone").also { onHello() }
         override fun onAuthFailures(failures: Int, sharedUsed: Int, wrongCode: Boolean) { this.failures.add(failures) }
     }
 
     /** Java has no MSG_PEEK: an accepted socket whose first byte can be put back stands in for it. */
     private class PeekSocket : Socket() {
+        /** A write that fails takes its time to return, like a writer thread that is not scheduled. */
+        override fun getOutputStream(): OutputStream = object : FilterOutputStream(super.getOutputStream()) {
+            override fun write(b: ByteArray, off: Int, len: Int) = try {
+                out.write(b, off, len)
+            } catch (e: IOException) {
+                Thread.sleep(200)
+                throw e
+            }
+        }
         private var pushback: PushbackInputStream? = null
         @Synchronized override fun getInputStream(): InputStream = pushback()
         @Synchronized fun pushback(): PushbackInputStream =
@@ -63,7 +75,12 @@ class StreamServerTlsTest {
             val input = (s as PeekSocket).pushback()
             return input.read().also { if (it >= 0) input.unread(it) }
         }
-        override fun release(s: Socket) { released.add(s.isClosed) }
+        /** Per released socket: were writer threads still alive? */
+        val writersAtRelease = LinkedBlockingQueue<Boolean>()
+        override fun release(s: Socket) {
+            writersAtRelease.add(Thread.getAllStackTraces().keys.any { it.name == "phonecam-writer" })
+            released.add(s.isClosed)
+        }
     }
 
     private object TrustAll : X509ExtendedTrustManager() {
@@ -115,20 +132,23 @@ class StreamServerTlsTest {
     }, fingerprint)
 
     private val token = ByteArray(32) { (it * 7 + 200).toByte() }
-    private val offered = Collections.synchronizedList(mutableListOf<ByteArray>())
     private val logs = Collections.synchronizedList(mutableListOf<String>())
     private val listener = FakeListener()
     private val gate = AuthGate()
     private val firstByte = TestFirstByte()
     private val threadsBefore = Thread.getAllStackTraces().keys
     @Volatile private var allowOld = false
+    private val storage = TestPcStorage(savedPc("known", token))
+    private val pairedPcs = PairedPcs(storage)
+    @Volatile private var now = 0L
+    private val session = PairingSession(pairedPcs, { "Test phone" }, { now }, { logs.add(it) })
     private var server = newServer()
     private val pcs = mutableListOf<PlainPc>()
 
     private fun newServer(authTimeoutMs: Long = 5000) = StreamServer(
         port = 0, code = "1234", listener = listener, log = { logs.add(it) }, authTimeoutMs = authTimeoutMs,
         gate = gate, clock = { 0L }, identity = identity, allowOld = { allowOld },
-        tokenOk = { offered.add(it); MessageDigest.isEqual(it, token) },
+        pairing = session,
         firstByte = firstByte, newServerSocket = { PeekServerSocket() },
     )
 
@@ -199,8 +219,7 @@ class StreamServerTlsTest {
         assertEquals("TLSv1.3", pc.tls.session.protocol)
         val seen = MessageDigest.getInstance("SHA-256").digest(pc.tls.session.peerCertificates[0].encoded)
         assertArrayEquals(identity.fingerprint, seen)
-        assertEquals(1, offered.size)
-        assertArrayEquals(token, offered[0])
+        assertEquals("known", server.currentPcId)
 
         server.sendVideo(true, 5L, byteArrayOf(1, 2, 3))
         val (type, video) = pc.read()
@@ -235,7 +254,6 @@ class StreamServerTlsTest {
         } catch (e: SSLHandshakeException) {
             assertTrue("$e", "handshake_failure" in e.message.orEmpty())   // refused, not just cut off
         }
-        assertTrue(offered.isEmpty())
     }
 
     @Test(timeout = 20000)
@@ -278,7 +296,6 @@ class StreamServerTlsTest {
         pc.auth(codeAuth("1234"))
         assertEquals(MsgType.AUTH_OK, pc.read().first)
         assertEquals(MsgType.HELLO, pc.read().first)
-        assertTrue(offered.isEmpty())
     }
 
     @Test(timeout = 20000)
@@ -306,7 +323,6 @@ class StreamServerTlsTest {
             pc.auth(tokenAuth(hex(wrong)))
             assertRefused(pc, "not_paired")
         }
-        assertEquals(7, offered.size)
         assertEquals(0, gate.failures)
         assertTrue("a token in the log", logs.none { hex(wrong) in it })
         pairedPc()
@@ -319,13 +335,12 @@ class StreamServerTlsTest {
         val pc = tlsPc()
         pc.auth(codeAuth("1234"))
         assertRefused(pc, "not_paired")
-        assertTrue(offered.isEmpty())
         assertEquals(0, gate.failures)
         assertFalse(server.clientConnected)
     }
 
     @Test(timeout = 20000)
-    fun malformedTokensAreNotEvenCompared() {
+    fun malformedTokensAreRefused() {
         server.start()
         val good = hex(token)
         val bad = listOf(tokenAuth(""), tokenAuth(good.dropLast(2)), tokenAuth(good + "00"), tokenAuth("+1" + good.drop(2)),
@@ -338,7 +353,6 @@ class StreamServerTlsTest {
         val pc = tlsPc()
         pc.send(MsgType.AUTH, byteArrayOf(1, 2, 3))
         assertRefused(pc, "not_paired")
-        assertTrue(offered.isEmpty())
     }
 
     @Test(timeout = 20000)
@@ -442,6 +456,292 @@ class StreamServerTlsTest {
             assertFalse(server.clientConnected)
             shaking.forEach { it.join(3000) }
         }
+    }
+
+    @Test(timeout = 20000)
+    fun oversizeAuthIsRefused() {
+        server.start()
+        val pc = tlsPc()
+        pc.tls.startHandshake()
+        // Only the header: it is refused for the length, without waiting for the rest.
+        pc.io.getOutputStream().write(byteArrayOf(MsgType.AUTH.id.toByte(), 0, 0, 4, 1))
+        assertClosed(pc)
+        assertNull(listener.authed.poll())
+    }
+
+    @Test(timeout = 20000)
+    fun otherFirstMessageCloses() {
+        session.open()
+        server.start()
+        for (type in listOf(MsgType.CONTROL, MsgType.HELLO, MsgType.AUTH_OK, MsgType.VIDEO)) {
+            val pc = tlsPc()
+            pc.send(type, tokenAuth(hex(token)).toString().toByteArray())
+            assertClosed(pc)
+        }
+        assertNull(listener.authed.poll())
+        assertEquals(PairingSession.State.Waiting, session.state)
+    }
+
+    @Test(timeout = 20000)
+    fun theDescriptorIsReleasedAfterTheWriterEnded() {
+        server.start()
+        val pc = pairedPc()
+        blockTheWriter()
+        pc.close()
+        server.stop()
+        assertEquals(false, firstByte.writersAtRelease.poll(3, TimeUnit.SECONDS))
+    }
+
+    @Test(timeout = 20000)
+    fun anotherKeyRemovesThePcs() {
+        pairedPcs.bindTo(ByteArray(32))
+        val old = pairedPcs.add("Old")
+        server.start()
+        assertTrue(pairedPcs.list().isEmpty())
+        val pc = tlsPc()
+        pc.auth(tokenAuth(hex(old)))
+        assertRefused(pc, "not_paired")
+    }
+
+    // --- pairing ---
+
+    private fun pair(pc: PlainPc, json: JSONObject) = pc.send(MsgType.PAIR, json.toString().toByteArray())
+
+    private fun step(name: String) = JSONObject().put("step", name)
+
+    private fun readStep(pc: PlainPc, step: String): JSONObject {
+        val (type, payload) = pc.read()
+        assertEquals(MsgType.PAIR, type)
+        return JSONObject(String(payload)).also { assertEquals(it.toString(), step, it.getString("step")) }
+    }
+
+    private fun assertPairFails(pc: PlainPc, reason: String) {
+        assertEquals(reason, readStep(pc, "fail").getString("reason"))
+        assertClosed(pc)
+    }
+
+    private inline fun <reified T : PairingSession.State> awaitState(): T {
+        val end = System.nanoTime() + 5_000_000_000
+        while (session.state !is T && System.nanoTime() < end) Thread.sleep(5)
+        return session.state as T
+    }
+
+    /** Up to the digits; gives them as the PC works them out. */
+    private fun digitsPc(from: String = "127.0.0.1", name: String = "Desk"): Pair<TlsPc, String> {
+        val pc = tlsPc(from)
+        pair(pc, step("start").put("how", "digits").put("name", name))
+        val commit = readStep(pc, "commit").getString("commit")
+        val np = ByteArray(32) { it.toByte() }
+        pair(pc, step("nonce").put("np", hex(np)))
+        val nonce = readStep(pc, "nonce")
+        val nh = hexBytes(nonce.getString("nh"), 32)!!
+        assertEquals("Test phone", nonce.getString("name"))
+        assertEquals(hex(PairingProof.commit(nh)), commit)
+        return pc to PairingProof.digits(fingerprint, np, nh)
+    }
+
+    /** From the token on, the same connection is a normal session. Gives the token. */
+    private fun assertStreams(pc: TlsPc): ByteArray {
+        val given = hexBytes(readStep(pc, "token").getString("token"), 32)!!
+        assertEquals(MsgType.AUTH_OK, pc.read().first)
+        assertEquals(MsgType.HELLO, pc.read().first)
+        assertNotNull(listener.authed.poll(3, TimeUnit.SECONDS))
+        server.sendVideo(true, 5L, byteArrayOf(1, 2, 3))
+        assertEquals(MsgType.VIDEO, pc.read().first)
+        val long = "x".repeat(3000)   // more than a frame may have before AUTH_OK
+        pc.send(MsgType.CONTROL, JSONObject().put("cmd", long).toString().toByteArray())
+        assertEquals(long, listener.controls.poll(3, TimeUnit.SECONDS)?.getString("cmd"))
+        return given
+    }
+
+    private fun assertComesBack(given: ByteArray) {
+        tlsPc().tls.startHandshake()   // the paired PC gave its place before AUTH back, so two more fit
+        val again = tlsPc()
+        again.auth(tokenAuth(hex(given)))
+        assertEquals(MsgType.AUTH_OK, again.read().first)
+        assertTrue("a token in the log", logs.none { hex(given) in it })
+    }
+
+    @Test(timeout = 20000)
+    fun pairingByDigitsStreamsOnTheSameConnection() {
+        server = newServer(authTimeoutMs = 700)
+        server.start()
+        session.open()
+        val (pc, digits) = digitsPc()
+        val shown = awaitState<PairingSession.State.Digits>()
+        assertEquals(PairingSession.State.Digits(digits, "Desk"), shown)
+        pair(pc, step("ok"))
+        Thread.sleep(1000)   // longer than an AUTH may take
+        assertEquals(shown, session.state)
+        assertEquals(1, pairedPcs.list().size)
+        session.confirmDigits(digits)
+        val given = assertStreams(pc)
+        assertEquals(PairingSession.State.Done("Desk"), session.state)
+        assertEquals(pairedPcs.find(given)!!.id, server.currentPcId)
+        assertTrue("digits in the log", logs.none { digits in it })
+        assertComesBack(given)
+    }
+
+    @Test(timeout = 20000)
+    fun pairingByQrStreamsOnTheSameConnection() {
+        server.start()
+        session.open()
+        val secret = ByteArray(16) { (it + 1).toByte() }
+        val np = ByteArray(32) { (it + 9).toByte() }
+        val pc = tlsPc()
+        pair(pc, step("start").put("how", "qr").put("name", "Desk").put("np", hex(np)))
+        val nh = hexBytes(readStep(pc, "nonce").getString("nh"), 32)!!
+        pair(pc, step("proof").put("mac", hex(PairingProof.proof(secret, "pc", fingerprint, np, nh))))
+        Thread.sleep(200)
+        session.scanned(secret)
+        assertEquals(hex(PairingProof.proof(secret, "phone", fingerprint, np, nh)), readStep(pc, "proof").getString("mac"))
+        pair(pc, step("ok"))
+        val given = assertStreams(pc)
+        assertTrue("the secret in the log", logs.none { hex(secret) in it })
+        assertComesBack(given)
+    }
+
+    @Test(timeout = 20000)
+    fun closedAndBusyAreAnswered() {
+        server.start()
+        val early = tlsPc()
+        pair(early, step("start").put("how", "digits").put("name", "Desk"))
+        assertPairFails(early, "closed")
+        session.open()
+        val (first, digits) = digitsPc()
+        val second = tlsPc("127.0.0.2")
+        pair(second, step("start").put("how", "digits").put("name", "Other"))
+        assertPairFails(second, "busy")
+        pair(first, step("ok"))
+        session.confirmDigits(digits)
+        assertStreams(first)
+    }
+
+    @Test(timeout = 20000)
+    fun closingTheWindowTellsThePc() {
+        server.start()
+        session.open()
+        val (pc, _) = digitsPc()
+        session.close()
+        assertPairFails(pc, "cancelled")
+        assertEquals(1, pairedPcs.list().size)
+        assertEquals(PairingSession.State.Closed, session.state)
+    }
+
+    @Test(timeout = 20000)
+    fun aLostPcMakesRoomForTheNext() {
+        server.start()
+        session.open()
+        val (pc, _) = digitsPc()
+        pc.close()
+        assertEquals("lost", awaitState<PairingSession.State.Failed>().reason)
+        val (next, digits) = digitsPc()
+        pair(next, step("ok"))
+        session.confirmDigits(digits)
+        assertStreams(next)
+    }
+
+    @Test(timeout = 20000)
+    fun pairFramesOnlyBeforeAuthOk() {
+        session.open()
+        server.start()
+        val pc = pairedPc()
+        pair(pc, step("start").put("how", "digits").put("name", "Desk"))
+        assertClosed(pc)
+        assertNotNull(listener.gone.poll(3, TimeUnit.SECONDS))
+        allowOld = true
+        val old = plainPc()   // PAIR without TLS
+        pair(old, step("start").put("how", "digits").put("name", "Desk"))
+        assertClosed(old)
+        val oldSession = plainPc()
+        oldSession.auth(codeAuth("1234"))
+        assertEquals(MsgType.AUTH_OK, oldSession.read().first)
+        assertEquals(MsgType.HELLO, oldSession.read().first)
+        pair(oldSession, step("ok"))
+        assertClosed(oldSession)
+        assertEquals(PairingSession.State.Waiting, session.state)
+    }
+
+    @Test(timeout = 20000)
+    fun otherFramesWhilePairingClose() {
+        server.start()
+        session.open()
+        for (frame in listOf(MsgType.AUTH to tokenAuth(hex(token)), MsgType.CONTROL to JSONObject())) {
+            val (pc, _) = digitsPc()
+            pc.send(frame.first, frame.second.toString().toByteArray())
+            assertClosed(pc)
+        }
+        assertNull(listener.authed.poll())
+        assertEquals(1, pairedPcs.list().size)
+    }
+
+    @Test(timeout = 20000)
+    fun aNewPcReplacesTheStreamingOne() {
+        server.start()
+        val first = pairedPc()
+        session.open()
+        val (pc, digits) = digitsPc()
+        server.sendAudio(1L, ByteArray(4))   // the first one streams on
+        assertEquals(MsgType.AUDIO, first.read().first)
+        pair(pc, step("ok"))
+        session.confirmDigits(digits)
+        assertStreams(pc)
+        assertClosed(first)
+        assertNull(listener.gone.poll(200, TimeUnit.MILLISECONDS))
+        pc.close()
+        assertNotNull(listener.gone.poll(3, TimeUnit.SECONDS))
+    }
+
+    @Test(timeout = 20000)
+    fun aPairedPcThatSaysNothingIsReportedGone() {
+        server.start()
+        session.open()
+        val (pc, digits) = digitsPc()
+        pair(pc, step("ok"))
+        session.confirmDigits(digits)
+        assertNotNull(listener.authed.poll(3, TimeUnit.SECONDS))
+        pc.close()
+        assertNotNull(listener.gone.poll(3, TimeUnit.SECONDS))
+        assertFalse(server.clientConnected)
+    }
+
+    @Test(timeout = 20000)
+    fun removingThePcEndsItsStream() {
+        server.start()
+        val other = pairedPcs.find(pairedPcs.add("Other"))!!
+        val pc = pairedPc()
+        pairedPcs.remove(other.id)
+        server.sendAudio(1L, ByteArray(4))
+        assertEquals(MsgType.AUDIO, pc.read().first)
+        pairedPcs.remove("known")
+        assertClosed(pc)
+        assertNotNull(listener.gone.poll(3, TimeUnit.SECONDS))
+        assertFalse(server.clientConnected)
+        val again = tlsPc()
+        again.auth(tokenAuth(hex(token)))
+        assertRefused(again, "not_paired")
+    }
+
+    @Test(timeout = 20000)
+    fun aPcRemovedDuringItsAuthDoesNotStream() {
+        server.start()
+        listener.onHello = { pairedPcs.remove("known") }   // after the token was checked, before it is the client
+        val pc = tlsPc()
+        pc.auth(tokenAuth(hex(token)))
+        assertClosed(pc)
+        assertNull(listener.authed.poll())
+        assertFalse(server.clientConnected)
+    }
+
+    @Test(timeout = 20000)
+    fun stopDuringAPairingLeavesNothing() {
+        server.start()
+        session.open()
+        digitsPc()
+        server.stop()
+        assertNoServerThreads()
+        assertEquals(PairingSession.State.Closed, session.state)
+        assertEquals(1, pairedPcs.list().size)
     }
 
     private fun assertNoServerThreads() {
