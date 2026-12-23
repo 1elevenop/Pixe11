@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import functools
 import logging
 import re
 import unicodedata
@@ -35,18 +36,26 @@ def _blob(data: bytes) -> tuple[_Blob, ctypes.Array]:
     return _Blob(len(data), ctypes.addressof(buffer)), buffer
 
 
-def _crypt(function: str, data: bytes) -> bytes:
-    """CryptProtectData or CryptUnprotectData for the current user. OSError when Windows refuses."""
+@functools.cache
+def _windows() -> tuple[ctypes.WinDLL, ctypes.WinDLL]:
+    """crypt32 and kernel32 with their signatures, set up once: each new WinDLL object costs memory."""
     crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    call = getattr(crypt32, function)
     blob = ctypes.POINTER(_Blob)
     # The second argument is the description: a text going in, and never asked for coming out.
-    description = wintypes.LPCWSTR if function == "CryptProtectData" else ctypes.c_void_p
-    call.argtypes = (blob, description, blob, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, blob)
-    call.restype = wintypes.BOOL
+    for function, description in ((crypt32.CryptProtectData, wintypes.LPCWSTR),
+                                  (crypt32.CryptUnprotectData, ctypes.c_void_p)):
+        function.argtypes = (blob, description, blob, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, blob)
+        function.restype = wintypes.BOOL
     kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
     kernel32.LocalFree.restype = ctypes.c_void_p
+    return crypt32, kernel32
+
+
+def _crypt(function: str, data: bytes) -> bytes:
+    """CryptProtectData or CryptUnprotectData for the current user. OSError when Windows refuses."""
+    crypt32, kernel32 = _windows()
+    call = getattr(crypt32, function)
 
     data_in, _data_buffer = _blob(data)
     entropy, _entropy_buffer = _blob(_ENTROPY)

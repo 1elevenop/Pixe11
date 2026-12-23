@@ -235,7 +235,7 @@ def test_no_memory_growth():
         for _ in range(n):
             assert unprotect(protect(data)) == data
 
-    rounds(500)  # Windows grows its heaps over the first few hundred calls
+    rounds(50)
     before = _private_bytes()
     rounds(1000)
     assert _private_bytes() - before < 8 * 1024 * 1024
