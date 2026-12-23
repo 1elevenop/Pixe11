@@ -142,8 +142,8 @@ class NameLabel(QLabel):
         text = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, self.width())
         if text != self.text():
             self.setText(text)
-            # A tooltip is rich text when it looks like it, so the name is escaped.
-            self.setToolTip(escape(self._full) if text != self._full else "")
+            # Qt guesses whether a tooltip is rich text: say that it is, and escape the name.
+            self.setToolTip(f"<qt>{escape(self._full, quote=False)}</qt>" if text != self._full else "")
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -362,6 +362,10 @@ class PairPanel(QFrame):
         self._fit()
         self.expired.emit()
 
+    def _ask_if_blank(self) -> None:
+        if not self.code.has_code():  # the owner may have given a new one already
+            self._expire()
+
     def _hidden(self, spontaneous: bool) -> None:
         if spontaneous:
             return  # the window is minimised: the code is still valid when it comes back
@@ -380,7 +384,7 @@ class PairPanel(QFrame):
         super().showEvent(event)
         self._fit()
         if self._state == "qr" and not self.code.has_code():
-            QTimer.singleShot(0, self._expire)  # back from the tray: ask for a new code
+            QTimer.singleShot(0, self._ask_if_blank)  # back from the tray
 
     # -- layout
 

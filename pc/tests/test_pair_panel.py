@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 import segno
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QTextDocument
 from PySide6.QtGui import Qt as GuiQt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
@@ -256,6 +256,17 @@ def test_the_window_comes_back_from_the_tray(make):
     assert seen == ["expired"]  # asks for a new code instead of an empty square
 
 
+def test_a_code_given_as_the_window_returns_stays(make):
+    panel, seen = make()
+    panel.show_qr(TEXT, "Pixel 8")
+    panel.parentWidget().hide()
+    panel.parentWidget().show()
+    panel.show_qr(LONG_TEXT, "Pixel 8")
+    QTest.qWait(50)
+    assert seen == []
+    check_code(panel, LONG_TEXT)
+
+
 def test_a_minimised_window_keeps_the_code(make):
     panel, seen = make()
     panel.show_qr(TEXT, "Pixel 8")
@@ -436,6 +447,19 @@ def test_long_names_are_elided(make, size):
             text = panel.name_label.text()
             assert text.endswith("…") and len(text) > 5
             assert panel.name_label.fontMetrics().horizontalAdvance(text) <= panel.name_label.width()
+
+
+def test_the_tooltip_of_a_long_name_shows_it_literally(make):
+    panel, _ = make()
+    name = "Tom & Jerry's <b>phone</b> " + "W" * 60
+    for name in (name, name.replace("<b>", "").replace("</b>", "")):
+        panel.show_digits("123456", name)
+        QApplication.processEvents()
+        tip = panel.name_label.toolTip()
+        assert GuiQt.mightBeRichText(tip)  # else Qt would show the escapes
+        shown_tip = QTextDocument()
+        shown_tip.setHtml(tip)
+        assert shown_tip.toPlainText() == name
 
 
 def test_a_missing_name(make):
