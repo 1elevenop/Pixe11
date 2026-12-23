@@ -43,6 +43,7 @@ if __package__ in (None, ""):  # run as a script: make `phonecam` importable
 
 from phonecam.decoder import Decoder  # noqa: E402
 from phonecam.net import PhoneClient  # noqa: E402
+from phonecam.pair_client import PairError, Paired, pair_digits  # noqa: E402
 from phonecam.protocol import AudioPacket, VideoPacket  # noqa: E402
 
 
@@ -261,10 +262,29 @@ def _save_png(frame, path: str) -> None:
             fh.write(bytes(pkt))
 
 
+def pair_by_numbers(host: str, port: int) -> Paired | None:
+    print("On the phone, tap Pair a PC.")
+    confirmed = threading.Event()
+
+    def show(digits: str, phone: str) -> None:
+        def ask() -> None:
+            input(f"{phone} shows {digits[:3]} {digits[3:]}? Tap They match there, then press Enter (Ctrl+C: no). ")
+            confirmed.set()
+
+        threading.Thread(target=ask, daemon=True).start()
+
+    try:
+        return pair_digits(host, port, "Probe", show, confirmed, threading.Event())
+    except PairError as e:
+        print(f"not paired: {e.reason}")
+        return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("host")
-    ap.add_argument("code")
+    ap.add_argument("code", nargs="?", help="only for a phone with an old version, or with \"Allow old versions\" on; "
+                    "without it the probe pairs by numbers and forgets the pairing at the end")
     ap.add_argument("--port", type=int, default=4747)
     ap.add_argument("--seconds", type=float, default=5.0)
     ap.add_argument("--mic-test", action="store_true", help="mute the mic after 2 s and verify silence")
@@ -277,7 +297,15 @@ def main() -> int:
     logging.basicConfig(level=logging.WARNING)
 
     probe = _Probe(want=args.stream)
-    client = PhoneClient(args.host, args.port, probe, token_for=lambda f: None, code=args.code, allow_old=True)
+    tokens: dict[bytes, bytes] = {}
+    if args.code is None:
+        paired = pair_by_numbers(args.host, args.port)
+        if paired is None:
+            print("FAIL")
+            return 1
+        tokens[paired.f] = paired.token
+    client = PhoneClient(args.host, args.port, probe, token_for=tokens.get, code=args.code or "",
+                         allow_old=args.code is not None)
     client.start()
     deadline = time.monotonic() + 10.0
     while client.state in ("connecting", "reconnecting") and time.monotonic() < deadline:

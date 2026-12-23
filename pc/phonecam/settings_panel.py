@@ -152,7 +152,7 @@ class SettingsPanel(QFrame):
         lay.addWidget(set_props(QLabel("Phone connection"), role="section"))
         self.allow_old = QCheckBox("Allow old versions (not encrypted)")
         self.allow_old.setToolTip("For a phone with Pixe11 0.5 or older, with its 4-digit code. Others on the network\n"
-                                  "can then see and hear the stream. A paired phone always stays encrypted.")
+                                  "can then see and hear that stream. Turn it off when you don't need it.")
         self.allow_old.toggled.connect(self.allow_old_changed.emit)
         lay.addWidget(self.allow_old)
 

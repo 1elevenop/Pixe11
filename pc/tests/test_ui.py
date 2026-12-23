@@ -953,7 +953,7 @@ def test_image_source_and_vcam_switch(qapp, settings, tmp_path):
         win.set_image(str(img))
         assert win.image_label.text() == "away.png"
         win._connect()
-        assert pump(qapp, lambda: opener.frame_count() >= 3 and win.state_label.text() == "Streaming · Not encrypted", 5)
+        assert pump(qapp, lambda: opener.frame_count() >= 3 and win.state_label.text() == "Streaming", 5)
         assert pump(qapp, lambda: win.decode_label.text() == "Image", 3)
         assert win.vcam_button.text() == "Stop virtual camera"
         win.vcam_button.click()

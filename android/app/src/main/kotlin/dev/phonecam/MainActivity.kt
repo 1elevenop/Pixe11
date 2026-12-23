@@ -32,7 +32,7 @@ import dev.phonecam.ui.CornerBracketsDrawable
 import dev.phonecam.ui.DotGridDrawable
 
 /**
- * Landscape control screen: Start/Stop the service, show IP:port and pairing code, camera preview
+ * Landscape control screen: Start/Stop the service, show IP:port, pair a PC, camera preview
  * (attached to the service while this Activity is visible), and a "Dim screen" black overlay.
  *
  * Orientation is sensorLandscape: both landscape directions. Turning between them neither restarts
@@ -200,7 +200,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         findViewById<View>(R.id.updateCard).visibility = if (show) View.VISIBLE else View.GONE
         if (show) findViewById<TextView>(R.id.updateText).text =
             "Pixe11 ${release!!.version} is out. You have $local. Update now downloads and installs it; " +
-            "your pairing code and settings stay."
+            "your paired PCs and settings stay."
     }
 
     // -- one-click update (ApkInstaller.kt) -------------------------------------------------------

@@ -30,6 +30,8 @@ class QrScanner(
 
     // Camera thread only.
     private var closed = false
+    private var opening = false   // openCamera() has not answered yet
+    private val done = CountDownLatch(1)
     private var device: CameraDevice? = null
     private var frames: ImageReader? = null
     private val reader = QrReader()
@@ -37,15 +39,22 @@ class QrScanner(
 
     init { handler.post { guarded(::open) } }
 
-    /** Returns when the camera is closed. No callback after that. Any thread but the camera's own. */
+    /**
+     * Returns when the camera is closed. No callback after that. Any thread but the camera's own. A camera that is
+     * still opening is closed once it has: the thread lives until then, or it would stay open for good.
+     */
     fun close() {
-        val done = CountDownLatch(1)
         handler.post {
             shut()
-            done.countDown()
+            endIfClosed()
         }
-        thread.quitSafely()
         done.await(3, TimeUnit.SECONDS)
+    }
+
+    private fun endIfClosed() {
+        if (!closed || opening) return
+        done.countDown()
+        thread.quitSafely()
     }
 
     private fun shut() {
@@ -59,7 +68,7 @@ class QrScanner(
     private fun fail(why: String) {
         if (closed) return
         shut()
-        onFailed(why)
+        onFailed(why)   // the owner then calls close()
     }
 
     private fun guarded(block: () -> Unit) {
@@ -74,13 +83,25 @@ class QrScanner(
         } ?: return fail("no back camera")
         manager.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(camera: CameraDevice) {
-                if (closed) return camera.close()
+                opening = false
+                if (closed) {
+                    camera.close()
+                    return endIfClosed()
+                }
                 device = camera
                 guarded { start(camera) }
             }
-            override fun onDisconnected(camera: CameraDevice) { camera.close(); fail("disconnected") }
-            override fun onError(camera: CameraDevice, error: Int) { camera.close(); fail("error $error") }
+            override fun onDisconnected(camera: CameraDevice) = gone(camera, "disconnected")
+            override fun onError(camera: CameraDevice, error: Int) = gone(camera, "error $error")
         }, handler)
+        opening = true   // after the call: it can throw, and then no callback comes
+    }
+
+    private fun gone(camera: CameraDevice, why: String) {
+        val wasOpening = opening
+        opening = false
+        camera.close()
+        if (closed) { if (wasOpening) endIfClosed() } else fail(why)
     }
 
     @Suppress("DEPRECATION")   // the newer call needs API 28's SessionConfiguration for nothing we use

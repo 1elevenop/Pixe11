@@ -34,7 +34,9 @@ We try to answer within 7 days.
 
 **Allow old versions (not encrypted)** is off by default on both sides. It is for a phone or PC with Pixe11 0.5 or
 older. While it is on, others on the network can see and hear a stream of an old version, and only the 4-digit code
-protects it. Use it only on a network you trust, or over a USB cable. A paired phone or PC never uses it.
+protects it. Use it only on a network you trust, or over a USB cable. The PC never uses it with a paired phone that it
+knows by its name in the list or by its address. At a new address that you type yourself it cannot know that, so turn
+the switch off again when you do not need it.
 
 - The 4-digit pairing code stops casual connections. After 5 wrong codes from one network address the
   phone locks pairing for that address for a while. All addresses together get 60 wrong codes, then 1
