@@ -337,3 +337,48 @@ def test_from_adjustments_passes_overlays_through():
     layers = [overlay.Layer("C:/x/logo.png")]
     p = from_adjustments("Custom", Adjustments(contrast=15), overlays=layers)
     assert p.overlays == tuple(layers)
+
+
+def _preset_file(folder, *paths):
+    f = folder / "shared.json"
+    f.write_text(to_json(Preset("Shared", {"contrast": 10.0},
+                                overlays=tuple(overlay.Layer(p) for p in paths))), encoding="utf-8")
+    return f
+
+
+def test_import_drops_overlays_that_are_not_local(tmp_path):
+    store = PresetStore(tmp_path / "store")
+    local = overlay.Layer(r"C:\Logos\a.png")
+    asked = []
+
+    def keep(layers):
+        asked.append(layers)
+        return True
+
+    imported = store.import_file(_preset_file(tmp_path, "http://host/a.png", local.path), keep)
+    assert asked == [(local,)]
+    assert imported.overlays == (local,)
+    assert PresetStore(tmp_path / "store").get(imported.name).overlays == (local,)
+
+    asked.clear()
+    imported = store.import_file(_preset_file(tmp_path, "http://host/a.png"), keep)
+    assert asked == [] and imported.overlays == ()
+    assert PresetStore(tmp_path / "store").get(imported.name).overlays == ()
+
+
+@pytest.mark.parametrize("answer", [(), (lambda layers: False,)], ids=["not asked", "no"])
+def test_import_without_consent_keeps_colours_only(tmp_path, answer):
+    store = PresetStore(tmp_path / "store")
+    imported = store.import_file(_preset_file(tmp_path, r"C:\Logos\a.png"), *answer)
+    stored = PresetStore(tmp_path / "store").get(imported.name)
+    assert stored.values == {"contrast": 10.0}
+    assert stored.overlays == () and imported.overlays == ()
+
+
+def test_import_keeps_only_picture_gif_and_video_overlays(tmp_path):
+    store = PresetStore(tmp_path / "store")
+    good = [rf"C:\Logos\a{ext}" for ext in (".PNG", ".jpg", ".jpeg", ".webp", ".gif", ".Mp4", ".webm", ".mov", ".mkv")]
+    bad = [r"C:\Logos\list.m3u8", r"C:\Logos\list.txt", r"C:\Logos\png", r"C:\Logos\a.png.m3u8"]
+    imported = store.import_file(_preset_file(tmp_path, *bad, *good), lambda layers: True)
+    assert [layer.path for layer in imported.overlays] == good
+

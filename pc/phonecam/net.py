@@ -6,6 +6,7 @@ Listener callbacks run on the client's reader thread; listeners own any thread h
 import errno
 import json
 import logging
+import math
 import select
 import socket
 import threading
@@ -56,6 +57,15 @@ class _AuthFailed(Exception):
         self.retry_after_s = retry_after_s
 
 
+def _retry_seconds(value: object) -> int | None:
+    """The phone's "retry_after_s" as 1..3600 whole seconds; None when it is not a finite number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):  # an int is always finite
+        return None
+    return int(min(max(value, 1), 3600))  # clamp first: a huge int cannot become a float
+
+
 def _auth_fail_info(payload: bytes) -> tuple[str, int | None]:
     """AUTH_FAIL payload -> (reason, retry_after_s); tolerant of junk (then "bad_code")."""
     try:
@@ -65,9 +75,7 @@ def _auth_fail_info(payload: bytes) -> tuple[str, int | None]:
     if not isinstance(msg, dict):
         return "bad_code", None
     reason = msg.get("reason")
-    retry = msg.get("retry_after_s")
-    return (reason if isinstance(reason, str) else "bad_code",
-            int(retry) if isinstance(retry, (int, float)) and not isinstance(retry, bool) else None)
+    return reason if isinstance(reason, str) else "bad_code", _retry_seconds(msg.get("retry_after_s"))
 
 
 class PhoneClient:
@@ -175,6 +183,8 @@ class PhoneClient:
                 continue
             except (OSError, ProtocolError, ValueError) as e:
                 log.info("connection lost: %s", e)
+            except Exception:  # whatever the phone sent, the client thread must live on to reconnect
+                log.exception("connection dropped after an unexpected error")
             finally:
                 self._close_socket()
             if self._stop.is_set():

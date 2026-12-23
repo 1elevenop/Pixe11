@@ -130,6 +130,13 @@ def test_rate_limited_is_reported_apart_from_a_wrong_code():
     (b'{"reason":"rate_limited","retry_after_s":true}', ("rate_limited", None)),
     (b"", ("bad_code", None)),
     (b"[1]", ("bad_code", None)),
+    (b'{"reason":"rate_limited","retry_after_s":Infinity}', ("rate_limited", None)),
+    (b'{"reason":"rate_limited","retry_after_s":NaN}', ("rate_limited", None)),
+    (b'{"reason":"rate_limited","retry_after_s":1e999}', ("rate_limited", None)),
+    (b'{"reason":"rate_limited","retry_after_s":"30"}', ("rate_limited", None)),
+    (b'{"reason":"rate_limited","retry_after_s":1e300}', ("rate_limited", 3600)),
+    (b'{"reason":"rate_limited","retry_after_s":1' + b"0" * 400 + b"}", ("rate_limited", 3600)),
+    (b'{"reason":"rate_limited","retry_after_s":-5}', ("rate_limited", 1)),
 ])
 def test_auth_fail_payload_parsing(payload, expected):
     from phonecam.net import _auth_fail_info
@@ -148,6 +155,20 @@ def test_reconnects_after_server_restart(fake_phone):
         fake_phone.start()
         assert wait_until(lambda: client.state == "streaming", timeout=5)
         assert rec.states.count("streaming") == 2
+    finally:
+        client.stop()
+
+
+def test_a_broken_message_reconnects(fake_phone):
+    fake_phone.first_hello = b"[" * 100_000 + b"]" * 100_000  # nested too deeply to parse
+    rec = Recorder()
+    client = PhoneClient("127.0.0.1", fake_phone.port, "1234", rec)
+    client.start()
+    try:
+        assert wait_until(lambda: rec.states.count("streaming") == 2)
+        assert rec.states == ["connecting", "streaming", "reconnecting", "streaming"]
+        assert rec.hello_event.wait(5)
+        assert client._thread.is_alive()
     finally:
         client.stop()
 

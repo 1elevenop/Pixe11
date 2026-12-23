@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -418,6 +419,7 @@ class MainWindow(QMainWindow):
         self.update_bar.install.connect(self._install_update)
         self.update_bar.cancel.connect(lambda: self._update_cancel.set())
         self._update_cancel = threading.Event()
+        centre.addWidget(self._build_update_notice())
         centre.addWidget(self.update_bar)
         self.signal_path = SignalPath()
         centre.addWidget(self.signal_path)
@@ -564,9 +566,9 @@ class MainWindow(QMainWindow):
         self._bridge.update_checked.connect(self._on_update_checked)
         self._bridge.update_progress.connect(self._on_update_progress)
         self._bridge.update_staged.connect(self._on_update_staged)
+        self._update_status = ""
         if installer.app_dir() is not None:
             self._report_last_update(installer.take_result())
-        self._update_status = ""
         self._show_saved_release()
         self._update_timer = QTimer(self)  # hourly; check_updates itself asks GitHub at most every 6 h
         self._update_timer.setInterval(3600 * 1000)
@@ -633,6 +635,24 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         return row
 
+    def _build_update_notice(self) -> QFrame:
+        """What the last one-click update did, above the update bar until ✕ or "Check now"."""
+        self.update_notice = set_props(QFrame(), role="card")
+        lay = QHBoxLayout(self.update_notice)
+        lay.setContentsMargins(16, 10, 10, 10)
+        lay.setSpacing(10)
+        self.update_notice_label = QLabel()
+        self.update_notice_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.update_notice_label.setWordWrap(True)
+        lay.addWidget(self.update_notice_label, 1)
+        self.update_notice_close = set_props(QPushButton("✕"), role="icon")
+        self.update_notice_close.setFixedSize(28, 26)
+        self.update_notice_close.setAccessibleName("Close this message")
+        self.update_notice_close.clicked.connect(self.update_notice.hide)
+        lay.addWidget(self.update_notice_close, 0, Qt.AlignmentFlag.AlignTop)
+        self.update_notice.hide()
+        return self.update_notice
+
     def _build_source(self) -> Card:
         box = Card(1, "Source")
         lay = box.body
@@ -660,8 +680,10 @@ class MainWindow(QMainWindow):
         self.state_dot = set_props(QLabel(), role="dot", tone="idle")
         self.state_label = set_props(QLabel(STATE_TEXT["stopped"]), role="state")
         self.state_label.setWordWrap(True)
+        self.state_label.setTextFormat(Qt.TextFormat.PlainText)  # it names the source
         self.message_label = set_props(QLabel(), role="error")
         self.message_label.setWordWrap(True)
+        self.message_label.setTextFormat(Qt.TextFormat.PlainText)  # errors and server replies
         self.phone_battery_label = mono(QLabel())  # the connected phone's battery, under the state
         self.phone_battery_label.hide()
         self.phone_battery_label.setWordWrap(True)
@@ -694,6 +716,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.phone_list, 1)
         self.usb_hint = set_props(QLabel(), role="secondary")
         self.usb_hint.setWordWrap(True)
+        self.usb_hint.setTextFormat(Qt.TextFormat.PlainText)
         self.usb_hint.hide()
         lay.addWidget(self.usb_hint)
         self.internet_hint = set_props(QLabel(
@@ -745,6 +768,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(hint)
         self.image_label = mono(QLabel())
         self.image_label.setWordWrap(True)
+        self.image_label.setTextFormat(Qt.TextFormat.PlainText)
         lay.addWidget(self.image_label)
         choose = QPushButton("Choose file...")
         choose.clicked.connect(self._choose_image)
@@ -762,6 +786,7 @@ class MainWindow(QMainWindow):
         self.mic_hint = set_props(QLabel(mic_hint(cable, audio.mic_name() if cable else None)),
                                   role="secondary" if cable else "error")
         self.mic_hint.setWordWrap(True)
+        self.mic_hint.setTextFormat(Qt.TextFormat.PlainText)
         self.mic_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         box.add(self.mic_hint)
         self.vcam_button = QPushButton()
@@ -822,6 +847,8 @@ class MainWindow(QMainWindow):
         self.fps_label, self.mbps_label, self.decode_label = QLabel(), QLabel(), QLabel()
         self.battery_label, self.temp_label = QLabel(), QLabel()
         self.vcam_label, self.audio_label = QLabel(), QLabel()
+        for w in (self.decode_label, self.battery_label, self.vcam_label, self.audio_label):  # names, errors, phone values
+            w.setTextFormat(Qt.TextFormat.PlainText)
         for w in (self.fps_label, self.mbps_label, self.decode_label, self.battery_label,
                   self.temp_label, self.vcam_label, self.audio_label):
             bar.addWidget(w)
@@ -953,6 +980,7 @@ class MainWindow(QMainWindow):
                 return
         self._settings.setValue("updates/last_check", time.time())
         if manual:
+            self.update_notice.hide()
             self._set_update_status("Checking...")
         bridge = self._bridge
         fetch = updates.fetch_latest  # looked up now: the thread may start after a test has put the real one back
@@ -1030,13 +1058,15 @@ class MainWindow(QMainWindow):
         self.update_bar.set_busy(None)
         if staged is None:
             if error != "cancelled":
+                self.update_bar.set_one_click(False)  # the button becomes Download until the next start
                 self._on_message(f"Couldn't update: {error}. Use Download on the update bar instead.")
             return
         release, folder = self.update_bar.release, installer.app_dir()
         try:
             installer.launch_swap(staged, folder, release.version)
         except OSError as e:
-            self._on_message(f"Couldn't start the update: {e}")
+            self.update_bar.set_one_click(False)
+            self._on_message(f"Couldn't start the update: {e}. Use Download on the update bar instead.")
             return
         log.info("updating to %s: quitting for the swap", release.version)
         self.quit_app()
@@ -1048,12 +1078,22 @@ class MainWindow(QMainWindow):
             text = f"Updated to Pixe11 {result.version}."
             if result.cameras_changed:
                 text += " The cameras changed too: run Install cameras.cmd in the Pixe11 folder."
+            if result.kept:
+                text += f" The old copy is still in {result.kept}: it may have files that are not Pixe11's own. " \
+                        "Check it, then delete it."
         else:
-            text = f"The update to {result.version} didn't finish ({result.detail or 'unknown error'}). " \
-                   "Pixe11 is still the old version; use Download on the update bar."
+            self.update_bar.set_one_click(False)  # the button becomes Download until the next start
+            text = f"The update to {result.version} did not finish ({result.detail or 'unknown error'}). "
+            if result.kept:  # the app folder may have parts of both versions
+                text += f"The old files are in {result.kept}. Download Pixe11 again, close Pixe11, then unzip it " \
+                        "over your Pixe11 folder. The old files may include your own: check them before you " \
+                        "delete that folder."
+            else:
+                text += "Pixe11 is still the old version; use Download on the update bar."
         log.info("%s", text)
         self._set_update_status(text)
-        self._on_message(text)
+        self.update_notice_label.setText(text)
+        self.update_notice.show()
 
     def _show_saved_release(self) -> None:
         """The last release seen, so a known update shows at start without asking GitHub again."""
@@ -1290,7 +1330,9 @@ class MainWindow(QMainWindow):
         self._rec_tick.start()
 
     def _show_recording(self) -> None:
-        if self._recorder.recording:
+        if self._recorder.failed:  # the disk is full, the drive is gone...: _on_recording_done says why
+            self._stop_recording()
+        elif self._recorder.recording:
             self.capture_bar.set_recording(True, self._recorder.elapsed())
 
     def _stop_recording(self) -> None:
@@ -1309,10 +1351,14 @@ class MainWindow(QMainWindow):
         self._update_capture()
         if result is None:
             return
+        if result.kept:
+            self._last_capture = result.path
         if result.error:
-            self.capture_bar.show_saved(f"Video not saved properly: {result.error}", error=True)
+            start = "The recording could not be finished" if result.at_stop else "Recording stopped"
+            end = (f"The part before that is in {result.path.name}." if result.playable
+                   else f"{result.path.name} may not play." if result.kept else "Nothing could be saved.")
+            self.capture_bar.show_saved(f"{start}: {result.error}. {end}", error=True, openable=result.kept)
             return
-        self._last_capture = result.path
         dropped = f" · {result.dropped} frames dropped" if result.dropped else ""
         self.capture_bar.show_saved(f"Saved {result.path.name} · {format_duration(result.seconds)}{dropped}",
                                     openable=True)
@@ -1787,7 +1833,7 @@ class MainWindow(QMainWindow):
         self._depth_cancel = None
         self.controls.depth_section.set_status("")
         if error:
-            QMessageBox.warning(self, "Depth", f"The depth model could not be downloaded: {error}")
+            self._warn("Depth", f"The depth model could not be downloaded: {error}")
             self._depth_off()
             return
         self._update_depth(self.controls.effects())
@@ -1943,8 +1989,26 @@ class MainWindow(QMainWindow):
         if box.clickedButton() is download:
             QDesktopServices.openUrl(QUrl("https://vb-audio.com/Cable/"))
 
+    def _plain_box(self, icon: QMessageBox.Icon, title: str, text: str,
+                   buttons: QMessageBox.StandardButton) -> QMessageBox.StandardButton:
+        """A message box that shows `text` as written (it can quote a preset file or a download error)."""
+        box = QMessageBox(self)
+        box.setIcon(icon)
+        box.setWindowTitle(title)
+        box.setStandardButtons(buttons)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(text)
+        box.exec()
+        answer = box.standardButton(box.clickedButton())
+        box.deleteLater()
+        return answer
+
+    def _warn(self, title: str, text: str) -> None:
+        self._plain_box(QMessageBox.Icon.Warning, title, text, QMessageBox.StandardButton.Ok)
+
     def _ask_yes(self, title: str, text: str) -> bool:
-        return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        return self._plain_box(QMessageBox.Icon.Question, title, text, yes | no) == yes
 
     def _ask_open_path(self) -> str:
         path, _ = QFileDialog.getOpenFileName(self, "Import preset", "", "Pixe11 presets (*.json);;All files (*)")
@@ -1986,7 +2050,7 @@ class MainWindow(QMainWindow):
         preset = self.presets.get(name) if name else None
         if name and preset is None:
             self._refresh_presets("")  # the sliders keep their values
-            QMessageBox.warning(self, "Preset", f'The preset "{name}" no longer exists.')
+            self._warn("Preset", f'The preset "{name}" no longer exists.')
             return
         self.controls.set_effects(apply_preset(preset, self.controls.effects()))
         self._preset_text(preset)
@@ -2004,7 +2068,7 @@ class MainWindow(QMainWindow):
                 return name
             if (err := check_name(self.presets, name)) is None:
                 return name
-            QMessageBox.warning(self, title, err)
+            self._warn(title, err)
             text = name
 
     def _on_preset_save_as(self) -> None:
@@ -2023,13 +2087,13 @@ class MainWindow(QMainWindow):
                 break
             if (err := check_name(self.presets, name)) is None:
                 break
-            QMessageBox.warning(self, title, err)
+            self._warn(title, err)
             text = name
         try:
             self.presets.save(from_adjustments(name, self.controls.effects(), self.controls.ascii_section.text(),
                                                self.controls.overlays.layers()))
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, title, str(e))
+            self._warn(title, str(e))
             return
         self._refresh_presets(name)
 
@@ -2045,7 +2109,7 @@ class MainWindow(QMainWindow):
             self.presets.save(from_adjustments(p.name, self.controls.effects(), self.controls.ascii_section.text(),
                                                self.controls.overlays.layers()))
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, "Save preset", str(e))
+            self._warn("Save preset", str(e))
             return
         self._update_preset_marker()
 
@@ -2059,7 +2123,7 @@ class MainWindow(QMainWindow):
         try:
             self.presets.rename(p.name, new)
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, "Rename preset", str(e))
+            self._warn("Rename preset", str(e))
             return
         self._refresh_presets(new)
 
@@ -2070,7 +2134,7 @@ class MainWindow(QMainWindow):
         try:
             self.presets.delete(p.name)
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, "Delete preset", str(e))
+            self._warn("Delete preset", str(e))
             return
         self._refresh_presets("")  # the sliders keep their values
 
@@ -2084,16 +2148,24 @@ class MainWindow(QMainWindow):
         try:
             self.presets.export_file(name, Path(path))
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, "Export preset", str(e))
+            self._warn("Export preset", str(e))
 
     def _on_preset_import(self) -> None:
         path = self._ask_open_path()
         if not path:
             return
+
+        def keep_overlays(layers: tuple) -> bool:
+            paths = "\n".join(layer.path for layer in layers[:8])  # a long list would push the buttons off screen
+            if len(layers) > 8:
+                paths += f"\nand {len(layers) - 8} more"
+            return self._ask_yes("Import preset", "This preset puts these files from your PC on the camera:\n\n"
+                                 f"{paths}\n\nUse them? No imports the colours and effects only.")
+
         try:
-            imported = self.presets.import_file(Path(path))
+            imported = self.presets.import_file(Path(path), keep_overlays)
         except (PresetError, OSError) as e:
-            QMessageBox.warning(self, "Import preset", str(e))
+            self._warn("Import preset", str(e))
             return
         self._activate_preset(imported.name)
 

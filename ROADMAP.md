@@ -6,9 +6,8 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 
 ## Open
 
-**Needs a decision from you**
-- ❌ Keep or remove `docs/superpowers/` and `CLAUDE.md` in the public repo (it is already public; removing them now
-  doesn't take them out of the history)
+**Decided**
+- ✅ 2026-12-23: `docs/superpowers/` and `CLAUDE.md` stay in the public repo
 
 **USB cable mode** (requested 2026-12-16; built for 0.5.0 on 2026-12-17 through adb, `pc/phonecam/usb.py`)
 - ✅ Card 01 lists a phone on the cable as "<phone> (USB)" next to the Wi-Fi ones: pick it, type the code,
@@ -35,7 +34,10 @@ below point there). Current release: **v0.5.0** (2026-12-18).
   ignored); after a replug those settings hold and the 1080p30 video is back by itself 5 s after tethering is on again
 - ✅ Checked on the Redmi, 2026-12-22: that button opens the right page, the phone shows its USB address with Wi-Fi off, and
   the PC lists it while Pixe11 is reconnecting to the S25 Ultra
-- ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 over the cable (the S25 Ultra too)
+- ✅ Measured against Wi-Fi on the Redmi, 2026-12-22 (USB tethering, 1080p30, two 15 s runs each): 29.7 fps on both;
+  command round trip 0.9 ms on USB, 2.4 ms on Wi-Fi (not camera-to-screen delay); mean jitter 7.3-9.6 ms against
+  9.0-10.9 ms. Its camera offers neither 1080p60 nor 4K30
+- ❌ Measure the S25 Ultra against Wi-Fi: delay, jitter, 1080p60 and 4K30 over the cable
 
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)
 - ✅ 2026-12-22: noise removal on every PC with DeepFilterNet3 (`phonecam/voice.py`, 8.6 MB, bundled, MIT; design in
@@ -59,6 +61,32 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 **Dropped** (the user's call): real Pixel and Android 9-15 phones, a real low-end phone for the 720p fallback, the
 native Zoom and Teams apps and the Windows 10 path, an own microphone driver, a click sound for photos, and the
 idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of the UI (all still there).
+
+## 0.5.1 (built 2026-12-23, not released yet)
+
+- ✅ Updater: swaps only Pixe11's own files, so the user's files in the folder stay; puts everything back when a file
+  is locked; waits until Pixe11 has closed; a message stays on screen when an old copy is kept. The Windows zip is now
+  `Pixe11-windows-x64.zip`; a 0.5.0 PC installs it by hand once
+- ✅ Presets: an imported preset asks before it uses pictures or videos; overlays open only files on this PC
+- ✅ Camera: the call app keeps its picture when the size changes, after Disconnect / Connect and after a restart of
+  Pixe11 (black bars until the app closes the camera). On the real driver with a test reader: picture back after 0.02 s
+  (size change), 0.12 s (close and reopen), 0.07 s (restart at another size)
+- ✅ Recording: a recording cut off by a crash plays up to about 4 s before the end; sound stays in time after Wi-Fi
+  breaks and a late mic; a write error shows at once and says what is in the file
+- ✅ Pairing (phone): wrong codes count for each device, with a shared limit for all; new code after 100 wrong codes
+- ✅ A message that cannot be read leads to a reconnect
+- ✅ Android unit tests: 235 (the test that failed at random is fixed)
+- ✅ Update checked in the packaged app with a local server, 2026-12-23: normal update, the user's own files, locked files,
+  bad downloads and broken zips; every failure gave the old version back. After a failed update the button is now
+  Download (before, the message named a button that was not there)
+- ✅ Tests, 2026-12-23: PC suite 866 passed, the 3 real camera tests too; on the Redmi 0.5.1 installs over 0.5.0, keeps
+  the pairing code and settings, streams 1080p30 and reconnects
+- ✅ Lag on the Redmi: one 60 s run at 1080p30 fell 0.5-0.8 s behind, right after the install and with the PC busy. Repeated
+  the same day, 70 s each: 1080p30 and 720p30 both 29.6 fps, added delay under 25 ms from start to end. Its software
+  H.264 encoder takes 3.3 of 8 cores at 1080p30, 1.8 at 720p30. The cause of the first run was not found
+- ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on the S25 Ultra
+- ❌ Publish v0.5.1
+- ❌ Encrypted pairing and stream (`SECURITY.md`: the stream is not encrypted)
 
 ## Done
 
@@ -105,7 +133,7 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
 
 **Release and repo**
 - ✅ v0.5.0 on GitHub Releases (2026-12-18: USB cable mode, one-click updates; before it v0.4.0 on 2026-12-12):
-  `Pixe11-windows.zip`, `Pixe11-android.apk`, one `VERSION` for both apps
+  a Windows zip (named `Pixe11-windows-x64.zip` from 0.5.1) and `Pixe11-android.apk`, one `VERSION` for both apps
   (`docs/releasing.md`); MIT licence (the packaged PC folder is GPL through FFmpeg's x264/x265), third-party
   notices, `SECURITY.md` (the stream is unencrypted on the LAN)
 - ✅ Public repo: README with screenshots (USB cable and the update bar too) and media kit, `CONTRIBUTING.md`, templates, renamed to Pixe11; CI for the PC

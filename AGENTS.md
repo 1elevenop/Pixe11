@@ -23,7 +23,10 @@ PC (run from `pc/`):
 ```
 uv sync
 uv run python -m phonecam                     # run from source (--connect HOST[:PORT] --code 1234, --settings F.ini, --log F)
-uv run python -m pytest -q                              # full suite (~470 tests, ~20 min; test_ui.py alone ~12 min)
+uv run python -m pytest -q                              # full suite (~870 tests); for speed, run the two parts below at the same time
+uv run python -m pytest -q tests --ignore=tests/test_ui.py  # the rest, about 6 min; CI runs it and test_ui.py as two parallel jobs
+uv run python -m pytest -q tests/test_ui.py                 # about 1.5 min
+uv run python -m pytest -q tests/test_looks.py -k 30_fps    # measures speed: run it alone
 uv run python -m pytest -q tests/test_effects.py -k name   # one file / one test: prefer targeted files while iterating
 uv run python tools/make_mascot_assets.py     # rebuild every logo/icon (PC + Android res) from art/mascot
 uv run python -m tools.screenshots            # README shots of the PC app (idle Midnight/Light, live look)
@@ -37,6 +40,7 @@ uv run python -m PyInstaller --noconfirm phonecam.spec  # packaged build -> pc/d
 Android (run from `android/`): `gradlew.bat testDebugUnitTest --offline`, `gradlew.bat assembleDebug --offline`,
 then `adb install -r app\build\outputs\apk\debug\app-debug.apk`. Reinstalling restarts the phone app and
 drops a live stream. One unit test: `gradlew.bat testDebugUnitTest --tests "dev.phonecam.camera.LensTest"`.
+`StreamServerTest.concurrentWrongCodesAreReportedInOrder` sometimes fails by chance: run it again before you look for a cause.
 - Release: `gradlew.bat assembleRelease --offline -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`
   (offline, the lint task can't download its jar). Signing comes from the gitignored `android/keystore.properties`
   (`docs/android-release.md`). The user's phones run the release build: install the release APK over it to keep
@@ -46,11 +50,12 @@ Cameras (PowerShell, from the repo root): `pc\tools\build_vcam.ps1`, then `pc\to
 
 Version: the root `VERSION` file is the one source (`phonecam/version.py`; the Android build makes versionName and versionCode = major·10000+minor·100+patch from it). Both apps check GitHub `releases/latest` (at most every 6 h, quiet offline) and show "Update available" when the tag is newer (`phonecam/updates.py` + `update_bar.py`, `UpdateCheck.kt`); `docs/releasing.md` is the publish guide. Tests switch the check off in `tests/conftest.py`.
 
-GitHub Release files: `pc\tools\make_release.ps1` (version from `VERSION`) builds `pc\release\Pixe11-windows.zip` (app + camera DLLs + install scripts + `Install cameras.cmd`) and the signed `Pixe11-android.apk`; then `gh release create vX.Y.Z` with both. Keep those file names: the README links `releases/latest/download/<name>`.
+GitHub Release files: `pc\tools\make_release.ps1` (version from `VERSION`) builds `pc\release\Pixe11-windows-x64.zip` (app + camera DLLs + install scripts + `Install cameras.cmd`) and the signed `Pixe11-android.apk`; then `gh release create vX.Y.Z` with both. Keep those file names: the README links `releases/latest/download/<name>`.
 
 One-click update (0.5.0): `phonecam/installer.py` (PC: download, check size + SHA-256 against the GitHub asset
-`digest`, unpack next to the app folder, a PowerShell helper swaps the folders after Pixe11 quits; only in the
-packaged app) and `ApkInstaller.kt` (phone: PackageInstaller). Test them against a local server with
+`digest`, unpack next to the app folder, a PowerShell helper swaps only Pixe11's own files after Pixe11 quits, so
+the user's files stay; `_internal\release-files.txt` lists Pixe11's files; `<folder>.old-<version>` is kept when it
+has other files; only in the packaged app) and `ApkInstaller.kt` (phone: PackageInstaller). Test them against a local server with
 `PIXE11_UPDATE_URL` (PC) or `-Ppixe11UpdateUrl` (Android build); `docs/releasing.md` has the steps.
 
 USB cable mode: `phonecam/usb.py` polls `adb devices` and forwards a local port to the phone's 4747; card 01
@@ -77,13 +82,15 @@ The output chain per frame (`pipeline.Pipeline._transformed`, same for phone and
 ```
 decode (d3d11va) -> nv12_transform (mirror/flip/rotate, + phone auto-rotate)
   -> Zoom & Pan crop/rescale (effects.zoom_crop / pipeline.nv12_zoom)
-  -> ONE colour table          (colour.ColourBaker: LUT -> look colour -> effects colour sliders)
+  -> lens correction           (lens.py)
+  -> ONE colour table          (colour.ColourBaker: LUT -> look colour -> effects colour sliders -> Heat, heat.py)
   -> optical effects           (looks.LookProcessor: glow/halation/leaks -> clarity -> sharpen -> vignette -> grain;
                                 GPU via gpu.GpuEffects, CPU fallback)
+  -> Depth, then ASCII         (depth.py: AI depth map as colours or fog; ascii_fx.py)
   -> overlays                  (overlay.OverlayStack: card 07 layers, never mirrored; GIF/video on their own threads;
                                 a layer marked "under the effects" is blended before the colour table instead)
   -> aspect bars               (pipeline.letterbox_bars / paint_bars, after every effect)
-  -> vcam.send (NV12 -> BGR24) + preview (<=960 px wide, <=30 fps)
+  -> vcam.send (NV12 -> BGR24) + preview (<=960 px wide, <=30 fps; focus peaking, peaking.py, is drawn here only)
   -> capture (Pipeline._capture): a waiting photo, the recording (capture.Recorder)
 ```
 
@@ -92,6 +99,9 @@ table (or a GPU look) cross-fades in by running the old and new chain and blendi
 `FADE_S`). Tests switch both off in `tests/conftest.py`; turn them back on with monkeypatch to test them.
 
 Frames stay **NV12 end to end**; nothing converts to RGB per frame on the CPU.
+
+While an app watches the camera, `vcam.py` keeps the camera's size and fits other sizes into it with black
+bars. The size is remembered over a restart (`camera-size.txt` in `%LOCALAPPDATA%\Pixe11`).
 
 With a GPU, `gpu.GpuEffects.process` runs transform + colour table + effects as one upload and one readback
 (`Pipeline._gpu_chain`). With Zoom or the 720p cap, the transform and swscale resize stay on the CPU and the
@@ -137,12 +147,24 @@ stripes.
 - The Pixe11 design language (2026-12): Midnight and Light themes, cobalt accent, Swiss/editorial type, Lucide line icons, a dot-grid backdrop, and cobalt light only for what is live. Every colour, spacing, radius and motion value is a token in `theme.py`; don't hard-code colours elsewhere. Geist and Geist Mono are bundled in `phonecam/fonts` (no third family).
 - Theme is live module state: `theme.set_theme(mode, accent)` fills `COLORS` from the `PALETTES` (`"dark"` is shown as Midnight) plus derived accent tokens (`accent_text`, `accent_hover`, `accent_soft`); `theme.restyle` re-applies the app stylesheet and recolours every `theme.glow` effect. `danger` stays red whatever the accent; `on_accent` is black or white by luminance. Tests reset it to dark + cobalt in an autouse fixture (`tests/conftest.py`). Switch and chevron images for the stylesheet are drawn per theme into a temp folder (`theme._stylesheet_images`).
 - Text roles live in the stylesheet (`display`, `title`, `eyebrow`, `section`, `value`, `state`, `dot` + `tone`, card tabs); `set_props` also makes `section`/`eyebrow`/`tab` uppercase and tracked through the font (QSS can't). What a stylesheet can't colour is redrawn by `MainWindow._paint_accent_art`: the section icons (`theme.tinted_icon`, Lucide SVGs in `phonecam/assets/lucide` mapped by `theme.LUCIDE`; the older Affinity PNGs in `assets/icons` are only a fallback), the gear and the timer.
-- Photo and Record (`capture_bar.CaptureBar`, under the preview; F9 / F10) save the output frame, after every effect. `capture.py` has no Qt: PNG photos, and MP4 recordings on one encoder thread (NVENC/AMF/QSV, else x264; the phone mic as AAC). The pipeline only copies frames into its queue, which drops from the file, never from the camera. Folders: Settings -> Photos & videos (`capture/photos_dir`, `capture/videos_dir`), default Pictures\Pixe11 and Videos\Pixe11.
+- Photo and Record (`capture_bar.CaptureBar`, under the preview; F9 / F10) save the output frame, after every effect. `capture.py` has no Qt: PNG photos, and MP4 recordings on one encoder thread (NVENC/AMF/QSV, else x264; the phone mic as AAC). The pipeline only copies frames into its queue, which drops from the file, never from the camera. Folders: Settings -> Photos & videos (`capture/photos_dir`, `capture/videos_dir`), default Pictures\Pixe11 and Videos\Pixe11. The MP4 is written in fragments (`hybrid_fragmented`), so a cut-off recording still plays; a normal Stop
+makes it an ordinary MP4. `SoundTrack` keeps the sound in time with the video, and `Recorder.failed` reports a write error at once.
 - The signal path (`signal_path.SignalPath`, above the preview) is fed by `MainWindow._refresh_path` from real state only; don't put invented numbers in it.
 - Cards (`widgets.Card`) are numbered and collapsible, and their open state is remembered; a card's key picks its icon (`widgets.CARD_ICONS`).
 - The right-hand panel has a fixed width measured by `MainWindow._fit_controls` (again on first show). A combo that grows to its contents on show clips every row, so panel combos use `AdjustToMinimumContentsLengthWithIcon`.
-- Bottom-right: the usage timer and the gear that opens `settings_panel.SettingsPanel` (accent, Midnight/Light, usage history). "In use" = Pixe11 is delivering video to the virtual camera / phone audio to VB-Cable (`camera_active` / `mic_active` in the stats); softcam's connected flag never resets, so it can't tell whether an app is watching. Logic in `usage.py` (phone: `UsageLog.kt`, card 02).
+- Bottom-right: the usage timer and the gear that opens `settings_panel.SettingsPanel` (accent, Midnight/Light, usage history). "In use" = Pixe11 is delivering video to the virtual camera / phone audio to VB-Cable (`camera_active` / `mic_active` in the stats); it does not ask whether an app is watching: softcam's connected flag goes off about 0.5 s after the app closes, but it is also on for an app that only waits for another size, and it does not cover the Windows camera or the mic. Logic in `usage.py` (phone: `UsageLog.kt`, card 02).
 - Logo: `art/mascot/bunny-logo.png` (the user's black-and-white angry bunny) is the source of every icon, built by `tools/make_mascot_assets.py`. It has no red, so `theme.accent_logo` leaves it unchanged. The earlier goggles logo (`head-goggles-logo.*`) is kept but not used.
+
+## Android architecture
+
+- `StreamService` (foreground service) owns the server, the camera and the encoder. `MainActivity` binds to it and shows its state; the stream goes on without it.
+- Threads: streaming state lives on the `phonecam-control` HandlerThread, all Camera2 work on `phonecam-camera`. Server callbacks and the Activity only post to the control thread.
+- Surfaces: `CameraController.open` / `close` and `StreamService.detachPreview` block until the camera stops drawing into a surface that is no longer wanted. Stop the camera before `VideoEncoder.stop`.
+- `net/StreamServer` serves one client: a reader thread, and a writer thread that drains `SendQueue`. The PC drops a connection after 3 s of silence, so STATUS goes out every second.
+- `net/AuthGate.kt` decides when a pairing code may be checked: a lock for each address, a shared limit for all,
+  and a new code after 100 wrong ones.
+- The encoder runs only while a PC is paired; the camera runs while there is an encoder or a visible preview.
+- CONTROL (`camera/ControlHandler`): camera settings go to the running session; `stream` / `switch_camera` restart the stream.
 
 ## Phone ↔ PC protocol
 

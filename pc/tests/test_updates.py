@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
 
-from phonecam import updates  # noqa: E402
+from phonecam import installer, updates  # noqa: E402
 from phonecam.updates import Release  # noqa: E402
 from phonecam.version import __version__  # noqa: E402
 from test_ui import make_window, pump, qapp, settings  # noqa: E402,F401
@@ -18,7 +18,7 @@ API_JSON = {
     "tag_name": "v9.1.0", "draft": False, "prerelease": False, "body": "## New\n- faster",
     "html_url": "https://github.com/1elevenop/Pixe11/releases/tag/v9.1.0",
     "assets": [{"name": "Pixe11-android.apk", "browser_download_url": "https://x/apk"},
-               {"name": "Pixe11-windows.zip", "browser_download_url": "https://x/zip"}],
+               {"name": "Pixe11-windows-x64.zip", "browser_download_url": "https://x/zip"}],
 }
 NEWER = Release("9.1.0", "notes", "https://x/page", "https://x/zip")
 
@@ -50,6 +50,10 @@ def test_is_newer_compares_numbers_not_text():
 def test_release_from_api_picks_the_windows_zip():
     r = updates.release_from_api(API_JSON)
     assert r == Release("9.1.0", "## New\n- faster", API_JSON["html_url"], "https://x/zip")
+
+
+def test_the_windows_zip_name():
+    assert updates.WINDOWS_ASSET == "Pixe11-windows-x64.zip"
 
 
 def test_release_without_zip_links_the_page_and_drafts_are_ignored():
@@ -164,4 +168,93 @@ def test_auto_check_can_be_switched_off(qapp, settings, checking):
     win.settings_panel.check_button.click()  # "Check now" still works
     assert pump(qapp, lambda: calls == [1] and win.update_bar.isVisible(), 5)
     win.settings_panel.hide()
+    win.close()
+
+
+@pytest.mark.parametrize("kept", ["", r"C:\Apps\Pixe11.old-0.5.1"])
+def test_update_message_names_a_kept_old_folder(qapp, settings, kept):
+    win, _ = make_window(settings)
+    win._report_last_update(installer.Result(True, "9.1.0", False, "", kept=kept))
+    status = win._update_status
+    assert status.startswith("Updated to Pixe11 9.1.0.")
+    if kept:
+        assert status.endswith(f" The old copy is still in {kept}: it may have files that are not Pixe11's own. "
+                               "Check it, then delete it.")
+    else:
+        assert "old copy" not in status
+    win.close()
+
+
+@pytest.mark.parametrize("kept", ["", r"C:\Apps\Pixe11.old-0.5.1"])
+def test_message_after_an_update_that_did_not_finish(qapp, settings, kept):
+    win, _ = make_window(settings)
+    win.update_bar.set_one_click(True)
+    win._report_last_update(installer.Result(False, "9.1.0", False, "failed: a file is in use", kept=kept))
+    assert win.update_bar.download_button.text() == "Download"  # the message sends the user to it
+    status = win._update_status
+    assert status.startswith("The update to 9.1.0 did not finish (failed: a file is in use).")
+    if kept:  # the app folder may have parts of both versions
+        assert f"The old files are in {kept}." in status
+        assert "Download Pixe11 again" in status and "unzip it over your Pixe11 folder" in status
+        assert "still the old version" not in status
+    else:
+        assert "Pixe11 is still the old version" in status
+    win.close()
+
+
+@pytest.mark.parametrize("error, button", [("wrong checksum", "Download"), ("cancelled", "Update now")])
+def test_download_button_after_a_failed_download(qapp, settings, error, button):
+    win, _ = make_window(settings)
+    win.update_bar.show_release(NEWER)
+    win.update_bar.set_one_click(True)
+    win.update_bar.set_busy("Downloading…")
+    win._on_update_staged(None, error)
+    assert win.update_bar.download_button.text() == button
+    win.close()
+
+
+@pytest.fixture
+def after_an_update(monkeypatch, tmp_path):
+    """The packaged app's first start after an update that kept the old folder; returns that folder."""
+    kept = r"C:\Apps\Pixe11's [1] आ.old-0.5.1"
+    result = installer.Result(False, "9.1.0", False, "failed: a file is in use", kept=kept)
+    monkeypatch.setattr(installer, "app_dir", lambda: tmp_path)
+    monkeypatch.setattr(installer, "take_result", lambda: result)
+    return kept
+
+
+def test_update_notice_stays_until_it_is_closed(qapp, settings, checking, after_an_update):
+    settings.setValue("updates/latest", updates.to_json(NEWER))
+    win, _ = make_window(settings)
+    win.show()
+    qapp.processEvents()
+    assert win.update_notice.isVisible() and after_an_update in win.update_notice_label.text()
+    assert after_an_update in win._update_status  # in Settings too
+    assert win.update_bar.isVisible()  # Download stays next to it
+    win.check_updates()  # the automatic check, a moment after the start
+    assert pump(qapp, lambda: "available" in win._update_status, 5)
+    win._on_message("something else")
+    win.source_seg.setCurrentIndex(win.source_seg.findData("image"))  # clears the message under Connect
+    assert win.update_notice.isVisible() and after_an_update in win.update_notice_label.text()
+    win.update_notice_close.click()
+    assert not win.update_notice.isVisible() and win.update_bar.isVisible()
+    win.close()
+
+
+def test_update_notice_closes_when_the_user_checks_for_updates(qapp, settings, checking, after_an_update):
+    win, _ = make_window(settings)
+    win.show()
+    qapp.processEvents()
+    assert win.update_notice.isVisible()
+    win.check_updates(manual=True)
+    assert not win.update_notice.isVisible()
+    assert pump(qapp, lambda: "available" in win._update_status, 5)
+    win.close()
+
+
+def test_no_update_notice_without_an_update(qapp, settings):
+    win, _ = make_window(settings)
+    win.show()
+    qapp.processEvents()
+    assert not win.update_notice.isVisible()
     win.close()

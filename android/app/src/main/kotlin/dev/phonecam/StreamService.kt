@@ -46,7 +46,7 @@ import dev.phonecam.media.StatsMeter
 import dev.phonecam.media.StreamConfig
 import dev.phonecam.media.VideoEncoder
 import dev.phonecam.net.Advertiser
-import dev.phonecam.net.AuthThrottle
+import dev.phonecam.net.AuthGate
 import dev.phonecam.net.MsgType
 import dev.phonecam.net.ServerListener
 import dev.phonecam.net.StreamServer
@@ -203,12 +203,16 @@ class StreamService : Service() {
         }
         override fun helloJson(): JSONObject = hello
 
-        override fun onAuthFailures(failures: Int, wrongCode: Boolean) {
+        override fun onAuthFailures(failures: Int, sharedUsed: Int, wrongCode: Boolean) {
             // Shown count: every wrong code since the service started, NOT reset by the owner's own
-            // successful pairing (that would hide a stranger's guessing). The throttle's count, which
-            // a success does reset, is what is persisted for the lockout escalation.
-            if (wrongCode) failedPairings++
-            setPairingFailures(this@StreamService, failures)
+            // successful pairing (that would hide a stranger's guessing). [failures], which a success
+            // does reset, and [sharedUsed], which it does not, are what AuthGate starts from after a restart.
+            if (wrongCode) {
+                failedPairings++
+                if (!saveWrongCode(this@StreamService, failures, sharedUsed, System.currentTimeMillis())) {
+                    log("saving the count of wrong codes failed")
+                }
+            } else resetPairingFailures(this@StreamService)
             main.post { refresh() }
         }
 
@@ -257,7 +261,13 @@ class StreamService : Service() {
             }
         }
         camera = CameraController(this, ::log) { why -> post("camera failure") { onStreamFailed("camera: $why", null) } }
-        server = StreamServer(PORT, code, listener, ::log, throttle = AuthThrottle(initialFailures = pairingFailures(this)))
+        val gate = AuthGate(
+            initialFailures = pairingFailures(this),
+            initialUsed = sharedTriesUsed(this, System.currentTimeMillis()),
+            startedAt = SystemClock.elapsedRealtime(),
+        )
+        // elapsedRealtime also runs in deep sleep, so a wait ends when the PC was told that it ends.
+        server = StreamServer(PORT, code, listener, ::log, gate = gate, clock = SystemClock::elapsedRealtime)
         advertiser = Advertiser(this, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
         tether = TetherAddressWatcher(this) { refresh() }

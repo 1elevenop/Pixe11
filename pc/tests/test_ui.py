@@ -1,3 +1,4 @@
+import json
 import os
 import threading
 import time
@@ -209,8 +210,9 @@ def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
     try:
         assert pump(qapp, win.preview.has_frame, 5.0)
         assert pump(qapp, lambda: "fps" in win.fps_label.text() and "--" not in win.fps_label.text(), 3.0)
+        # on a slow PC the first stats come before the first frame, so before the camera opens
+        assert pump(qapp, lambda: win.vcam_label.text() == "Virtual camera: Fake Cam", 5.0), win.vcam_label.text()
         assert win.state_label.text() == "Streaming"
-        assert win.vcam_label.text() == "Virtual camera: Fake Cam"
         # the signal path shows the real stream, and its links flow only while video does
         path = win.signal_path
         assert path.flowing and win.state_dot.property("tone") == "live"
@@ -389,6 +391,33 @@ def test_overlay_layer_settings_drag_and_presets(qapp, settings, tmp_path, monke
     _pick(win, "Kodak Gold 200")
     assert o.layers() == saved
     win.close()
+
+
+def test_the_overlay_error_label_is_plain_text(qapp):
+    _box, panel = _overlay_panel()  # keep the box: it owns the widgets
+    assert panel.error.textFormat() == Qt.TextFormat.PlainText
+
+
+@pytest.mark.parametrize("path", ['C:\\a & b\\<img src="x">.png', "C:\\Me & you\\logo  (2) [final] &amp;.png"])
+def test_the_overlay_tooltip_shows_the_path_as_written(qapp, path):
+    from PySide6.QtGui import QTextDocument, Qt as GuiQt
+    from phonecam.overlay import Layer
+
+    _form, panel = _overlay_panel()
+    panel.set_layers([Layer(path)])
+    tip = panel.list.item(0).toolTip()
+    assert GuiQt.mightBeRichText(tip)  # Qt draws it as rich text, so the escapes are never shown
+    doc = QTextDocument()
+    doc.setHtml(tip)
+    assert doc.toPlainText() == path
+
+
+def _overlay_panel():
+    from PySide6.QtWidgets import QFormLayout, QWidget
+    from phonecam.overlay_panel import OverlayPanel
+
+    box = QWidget()
+    return box, OverlayPanel(QFormLayout(box), parent=box)
 
 
 def test_focus_peaking_while_the_focus_slider_moves(qapp, settings):
@@ -1463,15 +1492,69 @@ def test_rename_user_preset(qapp, settings, monkeypatch):
 
 
 def test_import_bad_file_warns(qapp, settings, monkeypatch, tmp_path):
-    from PySide6.QtWidgets import QMessageBox
     win = make_window(settings)[0]
     bad = tmp_path / "bad.json"
     bad.write_text("nope", encoding="utf-8")
     monkeypatch.setattr(win, "_ask_open_path", lambda: str(bad))
     calls = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(win, "_warn", lambda *a: calls.append(a))
     win.controls.preset_import.emit()
     assert len(calls) == 1
+    win.close()
+
+
+def _answer_message_box(click: str) -> dict:
+    """Click a button of the next message box, by the name of its StandardButton. The dict gets what it showed."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    seen: dict = {}
+    timer = QTimer()
+
+    def look() -> None:
+        box = QApplication.activeModalWidget()
+        if isinstance(box, QMessageBox):
+            timer.stop()
+            seen.update(format=box.textFormat(), title=box.windowTitle(), text=box.text(), icon=box.icon(),
+                        buttons=box.standardButtons(), default=box.defaultButton())
+            box.button(getattr(QMessageBox.StandardButton, click)).click()
+
+    timer.timeout.connect(look)
+    timer.start(10)
+    seen["timer"] = timer  # alive for as long as the caller holds the dict
+    return seen
+
+
+def test_import_message_shows_file_text_as_written(qapp, settings, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+
+    f = tmp_path / "shared.json"
+    f.write_text(json.dumps({"pixe11_preset": '<img src="x">', "name": "Shared", "values": {}}), encoding="utf-8")
+    win = make_window(settings)[0]
+    monkeypatch.setattr(win, "_ask_open_path", lambda: str(f))
+    seen = _answer_message_box("Ok")
+    win.controls.preset_import.emit()
+    assert seen["format"] == Qt.TextFormat.PlainText
+    assert '<img src="x">' in seen["text"]
+    assert seen["title"] == "Import preset"
+    assert seen["icon"] == QMessageBox.Icon.Warning
+    assert seen["buttons"] == QMessageBox.StandardButton.Ok
+    win.close()
+
+
+@pytest.mark.parametrize("click, result", [("Yes", True), ("No", False)])
+def test_ask_message_is_plain_text(qapp, settings, click, result):
+    from PySide6.QtWidgets import QMessageBox
+
+    win = make_window(settings)[0]
+    seen = _answer_message_box(click)
+    assert win._ask_yes("Delete preset", 'Delete the preset "<b>x</b>"?') is result
+    assert seen["format"] == Qt.TextFormat.PlainText
+    assert seen["text"] == 'Delete the preset "<b>x</b>"?'
+    assert seen["title"] == "Delete preset"
+    assert seen["icon"] == QMessageBox.Icon.Question
+    assert seen["buttons"] == QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+    assert seen["default"] is None
     win.close()
 
 
@@ -1486,6 +1569,72 @@ def test_export_then_import(qapp, settings, monkeypatch, tmp_path):
     win.controls.preset_import.emit()
     assert win.controls.current_preset() == "Kodak Gold 200 (2)"
     win.close()
+
+
+@pytest.mark.parametrize("answer", [False, True], ids=["no", "yes"])
+def test_import_asks_before_it_uses_preset_overlays(qapp, settings, monkeypatch, tmp_path, answer):
+    from phonecam.overlay import Layer
+    from phonecam.presets import Preset, to_json
+    from test_overlay import write_png
+
+    logo = write_png(tmp_path / "logo.png", np.full((20, 40, 4), 255, np.uint8))
+    f = tmp_path / "shared.json"
+    f.write_text(to_json(Preset("Shared", {"contrast": 10.0}, overlays=(Layer(logo),))), encoding="utf-8")
+    win = make_window(settings)[0]
+    asked = []
+    monkeypatch.setattr(win, "_ask_open_path", lambda: str(f))
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: asked.append(a) or answer)
+    win.controls.preset_import.emit()
+    assert asked == [("Import preset", "This preset puts these files from your PC on the camera:\n\n"
+                      f"{logo}\n\nUse them? No imports the colours and effects only.")]
+    assert win.controls.current_preset() == "Shared"
+    assert [e.layer.path for e in win._overlays._entries] == ([logo] if answer else [])
+    win.close()
+
+
+@pytest.mark.parametrize("count, more", [(8, 0), (11, 3)])
+def test_import_question_lists_at_most_eight_paths(qapp, settings, monkeypatch, tmp_path, count, more):
+    from phonecam.overlay import Layer
+    from phonecam.presets import Preset, to_json
+
+    paths = [rf"C:\Logos\{i}.png" for i in range(count)]
+    f = tmp_path / "shared.json"
+    f.write_text(to_json(Preset("Shared", {}, overlays=tuple(Layer(p) for p in paths))), encoding="utf-8")
+    win = make_window(settings)[0]
+    asked = []
+    monkeypatch.setattr(win, "_ask_open_path", lambda: str(f))
+    monkeypatch.setattr(win, "_ask_yes", lambda *a: asked.append(a) or False)
+    win.controls.preset_import.emit()
+    listed = "\n".join(paths[:8]) + (f"\nand {more} more" if more else "")
+    assert f":\n\n{listed}\n\nUse them?" in asked[0][1]
+    win.close()
+
+
+def test_the_status_message_is_shown_as_written(qapp, settings):
+    win = make_window(settings)[0]
+    win._on_message('<img src="x">')
+    assert win.message_label.textFormat() == Qt.TextFormat.PlainText
+    assert win.message_label.text() == '<img src="x">'
+    win.close()
+
+
+def test_labels_with_outside_text_are_plain(qapp, settings):
+    win = make_window(settings)[0]
+    labels = [win.state_label, win.image_label, win.decode_label, win.vcam_label, win.audio_label, win.battery_label,
+              win.usb_hint, win.mic_hint, win.controls.lut_name_label, win.controls.voice_hint,
+              win.controls.depth_section.status, win.capture_bar.saved_label, win.settings_panel.update_status,
+              *win.settings_panel.capture_rows.values()]
+    assert [lbl.textFormat() for lbl in labels] == [Qt.TextFormat.PlainText] * len(labels)
+    win.close()
+
+
+def test_release_notes_keep_the_page_address_inside_its_link(qapp):
+    from phonecam.update_bar import ReleaseNotesDialog
+    from phonecam.updates import Release
+
+    page = "https://127.0.0.1/a) <b>x</b> [y](z"
+    dialog = ReleaseNotesDialog(Release("9.0.0", "", page, page))
+    assert dialog.notes.toPlainText().strip() == "No notes. See the release page."
 
 
 def test_missing_remembered_preset(qapp, settings):
@@ -1526,7 +1675,6 @@ def test_import_rounds_to_step_no_marker(qapp, settings, monkeypatch, tmp_path):
 
 
 def test_selecting_removed_preset_warns_and_keeps_sliders(qapp, settings, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
     win = make_window(settings)[0]
     monkeypatch.setattr(win, "_ask_text", lambda *a, **k: "Warm")
     win.controls.set_effects(win.controls.effects().with_value("contrast", 5))
@@ -1535,7 +1683,7 @@ def test_selecting_removed_preset_warns_and_keeps_sliders(qapp, settings, monkey
     for f in win.presets.folder.glob("*.json"):
         f.unlink()
     calls = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(win, "_warn", lambda *a: calls.append(a))
     before = win.controls.effects()
     _pick(win, "Warm")
     assert len(calls) == 1
@@ -1665,6 +1813,55 @@ def test_photo_and_recording_from_the_capture_bar(qapp, settings, fake_phone, tm
         assert not bar.photo_button.isEnabled() and not bar.record_button.isEnabled()
         ok = pump(qapp, lambda: len(list((tmp_path / "videos").glob("*.mp4"))) == 2 and not win._saving_video, 10.0)
         assert ok, (list((tmp_path / "videos").iterdir()), win._saving_video, bar.saved_label.text())
+    finally:
+        win.close()
+
+
+def test_a_recording_that_fails_stops_and_says_why(qapp, settings, fake_phone, tmp_path):
+    settings.setValue("capture/videos_dir", str(tmp_path / "videos"))
+    win, _ = make_window(settings)
+    bar = win.capture_bar
+    try:
+        win.connect_to(f"127.0.0.1:{fake_phone.port}", fake_phone.code)
+        assert pump(qapp, bar.photo_button.isEnabled, 5.0)
+        win.toggle_recording()
+        pump(qapp, lambda: False, 1.0)
+        win._rec_tick.start(60_000)  # this test calls the tick itself
+        win._show_recording()
+        assert win._rec_tick.isActive() and bar.record_button.recording  # all is well: it goes on
+        win._recorder.failed = "No space left on device"
+        win._show_recording()
+        assert not win._rec_tick.isActive() and not bar.record_button.recording
+        assert pump(qapp, lambda: not win._saving_video, 10.0)
+        [video] = list((tmp_path / "videos").glob("*.mp4"))
+        assert bar.saved_label.text() == (
+            f"Recording stopped: No space left on device. The part before that is in {video.name}.")
+        assert bar.saved_label.property("role") == "error"
+        assert bar.open_button.isVisibleTo(win) and win._last_capture == video
+        assert not win._recorder.recording and bar.record_button.isEnabled()  # a new one can start
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize("at_stop, start", [(False, "Recording stopped"), (True, "The recording could not be finished")])
+@pytest.mark.parametrize("playable, kept, end", [
+    (True, True, "The part before that is in a.mp4."),
+    (False, True, "a.mp4 may not play."),
+    (False, False, "Nothing could be saved."),
+])
+def test_a_recording_error_says_what_is_left(qapp, settings, tmp_path, at_stop, start, playable, kept, end):
+    from phonecam.capture import RecordingResult
+
+    win, _ = make_window(settings)
+    bar, photo, video = win.capture_bar, tmp_path / "photo.png", tmp_path / "a.mp4"
+    try:
+        win._on_photo_saved(str(photo), "")  # an earlier capture, with its folder button
+        win._on_recording_done(RecordingResult(video, 1.0, 30, 0, "libx264", "No space left on device",
+                                               at_stop=at_stop, playable=playable, kept=kept))
+        assert bar.saved_label.text() == f"{start}: No space left on device. {end}"
+        assert bar.saved_label.property("role") == "error"
+        assert bar.open_button.isVisibleTo(win) == kept
+        assert win._last_capture == (video if kept else photo)
     finally:
         win.close()
 
@@ -1840,8 +2037,6 @@ def _put_model():
 
 
 def test_effects_depth_asks_before_downloading_and_goes_back_off(qapp, settings, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
-
     made = _fake_depth(monkeypatch)
     win, _ = make_window(settings)
     c = win.controls
@@ -1856,11 +2051,11 @@ def test_effects_depth_asks_before_downloading_and_goes_back_off(qapp, settings,
     assert settings.value("effects/depth", type=float) == 0
     # Yes, but the download fails: a message, and the switch goes back off
     warned = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a))
+    monkeypatch.setattr(win, "_warn", lambda *a: warned.append(a))
     monkeypatch.setattr(win, "_ask_yes", lambda *a: True)
     ds.check.setChecked(True)
     assert _wait(qapp, lambda: warned)
-    assert "could not be downloaded" in warned[0][2] and not ds.check.isChecked() and not made
+    assert "could not be downloaded" in warned[0][1] and not ds.check.isChecked() and not made
     win.close()
 
 

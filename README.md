@@ -41,7 +41,7 @@ then shows the result as a normal camera called **Pixe11**, so any video app can
 | **Framing** | Mirror, flip, rotate, zoom and pan, and aspect bars. |
 | **Fast** | NV12 end to end, colour baked into one table, GPU effects with a CPU fallback. |
 | **Wi-Fi or USB cable** | Phones on the network are found by mDNS; a phone on a USB cable is listed with "USB" and needs no Wi-Fi (USB tethering, or adb). A 4-digit pairing code either way. |
-| **One-click updates** | Both apps say when a new release is out and update themselves: the PC swaps its folder and restarts, the phone hands the checked APK to Android's installer. |
+| **One-click updates** | Both apps say when a new release is out and update themselves: the PC swaps its program files (your own files stay) and restarts, the phone hands the checked APK to Android's installer. |
 | **One design** | Midnight and Light themes, cobalt accent and Geist type on both PC and phone. |
 
 <p align="center">
@@ -66,7 +66,7 @@ Pixe11 PC app (decode -> transform -> colour -> effects)
 
 Get both apps from the [latest release](https://github.com/1elevenop/Pixe11/releases/latest):
 
-- **Windows:** [Pixe11-windows.zip](https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-windows.zip).
+- **Windows:** [Pixe11-windows-x64.zip](https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-windows-x64.zip).
   Unblock the zip (right-click > Properties > Unblock), extract it, double-click **Install cameras.cmd** once,
   then run **Pixe11.exe**. No Visual Studio or Python needed. `README.txt` in the zip has the details.
 - **Android:** [Pixe11-android.apk](https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-android.apk).
@@ -193,7 +193,13 @@ Start / Stop (Connect / Disconnect for the phone) run the chosen source.
 
 1. Start streaming on the phone and note the 4-digit code.
 2. In Pixe11 choose Source "Phone", pick the phone under "Phones found", or type its address (`host` or `host:port`).
-3. Enter the 4-digit code and press Connect. A wrong code shows "Wrong code - check the code shown on the phone". The code is remembered for next time. After 5 wrong codes the phone refuses pairing for a while, and the PC says "Too many wrong codes" with the wait. Each further 5 doubles the wait, up to 1 h. After 20 wrong codes the phone shows a new code, and the phone screen counts failed attempts.
+3. Enter the 4-digit code and press Connect. A wrong code shows "Wrong code - check the code shown on the phone". The code is remembered for next time. After 100 wrong codes the phone shows a new code. The phone screen counts failed attempts.
+
+   After too many wrong codes the PC says "Too many wrong codes" with the wait:
+   - **One device:** after 5 wrong codes the phone refuses that device for a while. Each further 5 doubles the wait, up to 1 h. This lock is for that device only.
+   - **All devices together:** they get 60 wrong codes, then 1 more every 12 minutes. The last 5 are kept for devices that gave fewer than 2 wrong codes since you pressed Start. A PC that has paired since then does not wait for this limit.
+   - **How long:** the longest single wait is 72 minutes. Another device can use a returned try first; then your PC waits longer.
+   - **Stop and Start on the phone** end the lock of your PC and open the last 5 tries to it again. They give no tries back. If a try is left, your PC can pair at once. If none is left, the next one comes 12 minutes after Start.
 
 ### USB cable
 
