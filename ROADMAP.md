@@ -75,6 +75,7 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
   breaks and a late mic; a write error shows at once and says what is in the file
 - ✅ Pairing (phone): wrong codes count for each device, with a shared limit for all; new code after 100 wrong codes
 - ✅ A message that cannot be read leads to a reconnect
+- ✅ Card titles are no longer squeezed when the open cards almost fit the window height: the panel scrolls
 - ✅ Android unit tests: 235 (the test that failed at random is fixed)
 - ✅ Update checked in the packaged app with a local server, 2026-12-23: normal update, the user's own files, locked files,
   bad downloads and broken zips; every failure gave the old version back. After a failed update the button is now
