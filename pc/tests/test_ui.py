@@ -1029,6 +1029,29 @@ def test_card_titles_keep_their_height_when_the_window_is_a_little_too_short(qap
     win.close()
 
 
+@pytest.mark.parametrize("open_at_start", [(), ("stream",), ("stream", "overlays")])
+def test_cards_closed_at_start_are_not_cut_off_when_opened(qapp, settings, tmp_path, open_at_start):
+    """The panel's width was measured from the open cards only, so a card opened later was cut at the right edge."""
+    from test_overlay import write_png
+
+    for key in ("stream", "camera_output", "looks_lut", "effects", "overlays"):
+        settings.setValue(f"cards/{key}", key in open_at_start)
+    win, _ = make_window(settings)
+    win.show()
+    qapp.processEvents()
+    panel_cards = [card for card in win.cards() if win.controls.isAncestorOf(card)]
+    assert [c.key for c in panel_cards if c.is_expanded()] == list(open_at_start)
+    view = win._controls_scroll.viewport()
+    for card in panel_cards:
+        card.set_expanded(True, animate=False)
+        qapp.processEvents()
+        assert win.controls.width() <= view.width(), card.key
+    win.controls.overlays.add_files([write_png(tmp_path / "a.png", np.full((20, 40, 4), 255, np.uint8))])
+    qapp.processEvents()
+    assert win.controls.width() <= view.width()
+    win.close()
+
+
 def test_cards_are_numbered_collapsible_and_remembered(qapp, settings):
     win, _ = make_window(settings)
     cards = win.cards()

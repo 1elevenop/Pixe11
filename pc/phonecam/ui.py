@@ -587,8 +587,13 @@ class MainWindow(QMainWindow):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(10)
         self.controls.ensurePolished()
+        cards = [card for card in self.cards() if self.controls.isAncestorOf(card)]
+        for card in cards:  # closed ones too: opened later, they were cut off at the right edge
+            card.frame.show()
         with self.controls.all_effect_rows_shown():  # as wide as the Advanced effects need, even while hidden
             width = self.controls.sizeHint().width()
+        for card in cards:
+            card.frame.setVisible(card.is_expanded())
         scroll.setFixedWidth(width + scroll.verticalScrollBar().sizeHint().width() + 2 * scroll.frameWidth())
 
     def cards(self) -> list[Card]:
