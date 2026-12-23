@@ -115,7 +115,7 @@ def test_pipeline_end_to_end(fake_phone, make_pipeline):
     audio = FakeAudio()
     p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=audio)
     rec = Recorder(p)
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
 
     assert wait_for(lambda: opener.frame_count() >= 30, 3.0), opener.frame_count()
     assert opener.cams[0].size == (1280, 720)
@@ -146,7 +146,7 @@ def test_pipeline_end_to_end(fake_phone, make_pipeline):
 def test_preview_is_rgb_scaled_to_960_wide(fake_phone, make_pipeline):
     p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
     rec = Recorder(p)
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: len(rec.previews) >= 3, 3.0)
     img = rec.previews[-1]
     assert img.dtype == np.uint8
@@ -161,7 +161,7 @@ def test_preview_rate_is_capped_at_30fps(make_pipeline):
         opener = Opener()
         p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
         rec = Recorder(p)
-        p.connect("127.0.0.1", phone.port, phone.code)
+        p.connect("127.0.0.1", phone.port, phone.code, allow_old=True)
         assert wait_for(lambda: len(rec.previews) >= 5, 3.0)
         start_frames, start_previews = opener.frame_count(), len(rec.previews)
         time.sleep(2.0)
@@ -180,7 +180,7 @@ def test_transform_applies_to_vcam_output(fake_phone, make_pipeline):
     p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
     rec = Recorder(p)
     p.set_transform(mirror=True, flip=False, rotate=90)
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: opener.frame_count() >= 3, 3.0)
     assert opener.cams[0].size == (720, 1280)
     assert opener.cams[0].frames[0].shape == (1280 * 3 // 2, 720)
@@ -204,7 +204,7 @@ def test_vcam_unavailable_reported_once_and_preview_continues(fake_phone, make_p
     audio = FakeAudio()
     p = make_pipeline(vcam=VirtualCamOutput(opener=opener, retry_interval_s=0.0), audio=audio)
     rec = Recorder(p)
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: len(rec.previews) >= 10, 3.0)
     assert len(calls) >= 10  # retried every frame (interval 0) ...
     assert rec.messages.count(next(m for m in rec.messages if "camera in use" in m)) == 1  # ... reported once
@@ -218,7 +218,7 @@ def test_audio_failure_reported_and_video_continues(fake_phone, make_pipeline):
     audio = FakeAudio(ok=False, error="VB-Cable not found")
     p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=audio)
     rec = Recorder(p)
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: opener.frame_count() >= 5, 3.0)
     assert "VB-Cable not found" in rec.messages
     assert audio.pushed == 0
@@ -230,7 +230,7 @@ def test_disconnect_is_idempotent_and_stops_threads(fake_phone, make_pipeline):
     audio = FakeAudio()
     p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=audio)
     p.disconnect()  # never connected: no-op
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: any(t.name == "phonecam-decode" for t in threading.enumerate()), 1.0)
     p.disconnect()
     p.disconnect()
@@ -443,7 +443,7 @@ def test_preview_to_stream_inverts_the_transform(mirror, flip, rotate):
 def test_pipeline_feeds_real_obs_vcam(fake_phone, make_pipeline):
     p = make_pipeline(vcam=VirtualCamOutput(), audio=FakeAudio())
     rec = Recorder(p)
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: rec.stats and rec.stats[-1]["fps"] >= 20, 4.0), rec.stats
     assert "OBS" in rec.stats[-1]["vcam"]
     assert rec.messages == []
@@ -469,7 +469,7 @@ def test_phone_rotation_applies_to_vcam_output(fake_phone, make_pipeline):
     opener = Opener()
     p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
     rec = Recorder(p)
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: any(c.size == (720, 1280) for c in opener.cams), 4.0)
     assert wait_for(lambda: rec.previews and rec.previews[-1].shape == (1280, 720, 3), 2.0)
 
@@ -480,7 +480,7 @@ def test_lut_applies_to_vcam_output_and_can_be_turned_off(fake_phone, make_pipel
 
     opener = Opener()
     p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: opener.frame_count() >= 2, 3.0)
     plain = opener.cams[0].frames[-1].copy()
     tables = Nv12Lut(parse_cube(cube_text(2, INVERT))).tables(1.0)
@@ -899,7 +899,7 @@ def test_vcam_reopens_when_phone_video_comes_back(fake_phone, make_pipeline):
     """After a STATUS video=false closed the virtual camera, the next decoded frame reopens it."""
     opener = Opener()
     p = make_pipeline(vcam=VirtualCamOutput(opener=opener), audio=FakeAudio())
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: opener.frame_count() >= 5, 3.0)
     p.on_status({"battery": 50, "video": False})  # the fake phone keeps streaming; its next STATUS has no key
     assert wait_for(lambda: len(opener.cams) == 2 and opener.cams[1].frames, 3.0), len(opener.cams)
@@ -920,7 +920,7 @@ def test_photo_and_recorder_get_the_output_frames(fake_phone, make_pipeline):
     p = make_pipeline(vcam=VirtualCamOutput(opener=Opener()), audio=FakeAudio())
     rec, photos = FakeRecorder(), []
     p.set_recorder(rec)
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: len(rec.frames) >= 5 and rec.audio > 0, 3.0)
     p.take_photo(lambda buf, w, h: photos.append((buf, w, h)))
     assert wait_for(lambda: photos, 2.0)
@@ -1060,7 +1060,7 @@ def test_reconnect_tries_noise_removal_again(fake_phone, make_pipeline):
     rec = Recorder(p)
     HalfCleaner.fail = True
     p.set_voice(True, 0.8)
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     pcm = np.full(480, 1000, np.int16).tobytes()
     p.on_audio(AudioPacket(0, pcm))
     assert wait_for(lambda: p._voice.active or p._voice.problem, 5)
@@ -1068,7 +1068,7 @@ def test_reconnect_tries_noise_removal_again(fake_phone, make_pipeline):
     assert wait_for(lambda: rec.stats and rec.stats[-1]["voice_problem"], 5)
     assert rec.stats[-1]["voice_problem"] == "Noise removal stopped: the model failed"
     HalfCleaner.fail = False
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     p.on_audio(AudioPacket(0, pcm))
     assert wait_for(lambda: p._voice.active, 5)
     assert wait_for(lambda: rec.stats[-1]["voice_problem"] == "", 5)
@@ -1081,7 +1081,7 @@ def test_automatic_reconnect_starts_noise_removal_afresh(fake_phone, make_pipeli
     p, heard = voice_pipeline(make_pipeline)
     p.set_voice(True, 0.8)
     rec = Recorder(p)
-    p.connect("127.0.0.1", fake_phone.port, fake_phone.code)
+    p.connect("127.0.0.1", fake_phone.port, fake_phone.code, allow_old=True)
     assert wait_for(lambda: "streaming" in rec.states, 5)
     resets = []
     reset = p._voice.reset

@@ -20,6 +20,7 @@ class FoundPhone:
     name: str
     host: str
     port: int
+    tls: bool = False  # it says that it speaks TLS: only a hint for the list, anybody can send it
 
 
 class PhoneBrowser(ServiceListener):
@@ -99,7 +100,7 @@ class PhoneBrowser(ServiceListener):
         host = next((a for a in addresses if "." in a), addresses[0])  # prefer IPv4
         suffix = "." + type_
         short = name[: -len(suffix)] if name.endswith(suffix) else name
-        phone = FoundPhone(short, host, info.port)
+        phone = FoundPhone(short, host, info.port, (info.properties or {}).get(b"tls") == b"1")
         with self._lock:
             if self._stopped.is_set() or self._phones.get(name) == phone:
                 return

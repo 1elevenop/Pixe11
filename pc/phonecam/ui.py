@@ -65,6 +65,8 @@ from .capture_bar import CaptureBar
 from .controls import VOICE_STRENGTH, ControlPanel
 from .discovery import FoundPhone, PhoneBrowser
 from .colour import ColourBaker, ColourState
+from .pair_flow import PairFlow, Target
+from .pair_panel import PairPanel
 from .effects import SLIDERS, Adjustments, film_processor
 from .looks import LOOKS_BY_KEY
 from .lut import CubeError, CubeLut, load_cube
@@ -429,6 +431,14 @@ class MainWindow(QMainWindow):
         self.preview = PreviewWidget()
         self.preview.clicked.connect(self._on_preview_clicked)
         centre.addWidget(self.preview, 1)
+        self.pair_panel = PairPanel(self.preview)
+        over = QVBoxLayout(self.preview)  # the panel covers the whole preview
+        over.setContentsMargins(0, 0, 0, 0)
+        over.addWidget(self.pair_panel)
+        self.pair_flow = PairFlow(self.pair_panel, self._settings, self)
+        self.pair_flow.changed.connect(self._update_buttons)
+        self.pair_flow.paired.connect(self._on_paired)
+        self._target: Target | None = None  # the phone of the last Connect
         self.capture_bar = CaptureBar()
         self.capture_bar.photo_clicked.connect(self.take_photo)
         self.capture_bar.record_clicked.connect(self.toggle_recording)
@@ -750,6 +760,8 @@ class MainWindow(QMainWindow):
         self.code_edit.returnPressed.connect(self._connect)
         form.addRow("Address", self.address_edit)
         form.addRow("Code", self.code_edit)
+        self._phone_form = form
+        form.setRowVisible(self.code_edit, self.allow_old())  # only the old protocol has a code
         lay.addLayout(form)
         return page
 
@@ -883,6 +895,7 @@ class MainWindow(QMainWindow):
         self.settings_panel.check_updates_now.connect(lambda: self.check_updates(manual=True))
         self.settings_panel.auto_updates_changed.connect(self._set_auto_updates)
         self.settings_panel.close_to_tray_changed.connect(self._set_close_to_tray)
+        self.settings_panel.allow_old_changed.connect(self.set_allow_old)
         self.settings_panel.choose_capture_dir.connect(self._choose_capture_dir)
         self.settings_panel.open_capture_dir.connect(lambda kind: self._open_folder(self.capture_dir(kind)))
         self._quitting = False
@@ -914,6 +927,7 @@ class MainWindow(QMainWindow):
         self.settings_panel.set_usage(self.usage_label.text(), self.usage.history)
         self.settings_panel.set_updates(self._settings.value("updates/auto", True, type=bool), self._update_status)
         self.settings_panel.set_close_to_tray(self.close_to_tray())
+        self.settings_panel.set_allow_old(self.allow_old())
         self.settings_panel.set_capture_dirs(str(self.capture_dir("photos")), str(self.capture_dir("videos")))
         corner = self.settings_button.mapToGlobal(QPoint(self.settings_button.width(), 0))
         self.settings_panel.popup_at(corner)
@@ -1130,7 +1144,7 @@ class MainWindow(QMainWindow):
     # -- connection -------------------------------------------------------
 
     def connect_to(self, address: str, code: str) -> None:
-        """Fill in address and code and connect to the phone, as if typed and Connect clicked."""
+        """Fill in the address (and the code, for an old version) and connect, as if typed and Connect clicked."""
         self.source_seg.setCurrentIndex(self.source_seg.findData("phone"))
         self.address_edit.setText(address)
         self.code_edit.setText(code)
@@ -1142,7 +1156,7 @@ class MainWindow(QMainWindow):
     def _on_source_mode(self, index: int) -> None:
         self.source_pages.setCurrentIndex(index)
         self._settings.setValue("source/mode", self.source_mode())
-        if self._connected:
+        if self._connected or self.pair_flow.active:
             self._disconnect()  # one source at a time
         self.message_label.clear()
         self._label_buttons()
@@ -1191,7 +1205,25 @@ class MainWindow(QMainWindow):
             self._update_usage(False, self.usage.mic)
         self._refresh_path()
 
+    def allow_old(self) -> bool:
+        """Settings: phones with Pixe11 0.5 or older, over the unencrypted protocol with a code."""
+        return self._settings.value("security/allow_old", False, type=bool)
+
+    def set_allow_old(self, on: bool) -> None:
+        self._settings.setValue("security/allow_old", bool(on))
+        self._phone_form.setRowVisible(self.code_edit, bool(on))
+        if not on and self._connected and self.source_mode() == "phone" and self._pipeline.phone_f is None:
+            self._disconnect()  # also while it reconnects: this client still may use the old protocol
+
+    def _phone_name(self, key: str) -> str | None:
+        """The name of the phone at this address in the list of phones found."""
+        for phone in getattr(self, "_usb_list", []):
+            if key == usb.ADDRESS_PREFIX + phone.serial:
+                return phone.model
+        return next((p.name for p in getattr(self, "_wifi_phones", []) if key == f"{p.host}:{p.port}"), None)
+
     def _connect(self) -> None:
+        self.pair_flow.cancel()
         mode = self.source_mode()
         if mode == "webcam":
             device = self.webcam_combo.currentText()
@@ -1210,7 +1242,6 @@ class MainWindow(QMainWindow):
             return
         serial = usb.serial_of(self.address_edit.text())
         addr = parse_address(self.address_edit.text()) if serial is None else None
-        code = self.code_edit.text().strip()
         if serial is not None:
             port = self._usb.port_for(serial) or self._usb.ensure_forward(serial)
             if port is None:
@@ -1218,20 +1249,43 @@ class MainWindow(QMainWindow):
                                  "USB debugging, then press Start on it.")
                 return
             addr = ("127.0.0.1", port)
+            key = usb.ADDRESS_PREFIX + serial
+        elif addr is not None:
+            key = f"{addr[0]}:{addr[1]}"
         if addr is None:
             self._on_message("Enter the phone's IP address (and optionally :port).")
             return
-        if len(code) != 4:
-            self._on_message("Enter the 4-digit code shown on the phone.")
-            return
-        host, port = addr
         self._settings.setValue("host", self.address_edit.text().strip())
-        self._settings.setValue("code", code)
+        if self.allow_old():
+            self._settings.setValue("code", self.code_edit.text().strip())
+        self._connect_phone(Target(*addr, key, self._phone_name(key)))
+
+    def _connect_phone(self, target: Target) -> None:
+        self._target = target
+        code = self.code_edit.text().strip()
         self.message_label.clear()
         self._connected = True
         self._update_buttons()
-        log.info("connecting to %s:%d", host, port)
-        self._pipeline.connect(host, port, code)
+        log.info("connecting to %s:%d", target.host, target.port)
+        self._pipeline.connect(target.host, target.port, code, tokens=self.pair_flow.tokens(),
+                               allow_old=self.allow_old() and len(code) == 4, paired=self.pair_flow.known(target))
+
+    def _on_paired(self, target: Target) -> None:
+        if target is self._target and self.source_mode() == "phone" and not self._connected:
+            self._connect_phone(target)
+
+    def _on_phone_refused(self, state: str, f: bytes | None) -> None:
+        """The client gave up for a reason that the user can solve here."""
+        target = self._target
+        if state == "not_paired":
+            self.pair_flow.open(target, f)
+        elif self.pair_flow.known(target) or not self.allow_old():
+            text = "Update Pixe11 on the phone. This version is not encrypted."
+            if not self.pair_flow.known(target):
+                text += " To use it anyway, turn on \"Allow old versions\" in Settings (the gear)."
+            self._on_message(text)
+        else:
+            self._on_message("This phone has an old version. Enter the 4-digit code shown on it.")
 
     def _start_local(self, source) -> None:
         self.message_label.clear()
@@ -1243,6 +1297,7 @@ class MainWindow(QMainWindow):
         self._pipeline.start_source(source)
 
     def _disconnect(self) -> None:
+        self.pair_flow.cancel()
         self._connected = False
         if self._recorder.recording:
             self._stop_recording()  # the video ends with the stream
@@ -1378,8 +1433,9 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _update_buttons(self) -> None:
-        self.connect_button.setEnabled(not self._connected)
-        self.disconnect_button.setEnabled(self._connected)
+        busy = self._connected or self.pair_flow.active
+        self.connect_button.setEnabled(not busy)
+        self.disconnect_button.setEnabled(busy)
         self._sync_usb()
         self._refresh_path()
 
@@ -1542,9 +1598,18 @@ class MainWindow(QMainWindow):
         if not (state == "stopped" and self._last_state in _GAVE_UP):
             self.state_label.setText(STATE_TEXT.get(state, state))
         self._last_state = state
+        f = self._pipeline.phone_f
+        if state == "streaming" and self._connected and self.source_mode() == "phone" and self._target is not None:
+            if f is None:
+                self.state_label.setText(f"{STATE_TEXT[state]} · Not encrypted")
+            else:
+                self.pair_flow.remember(self._target, f)
         self._refresh_path()
         if state in _GAVE_UP:
+            refused = self._connected and state in ("not_paired", "update_needed") and self._target is not None
             self._disconnect()  # the source gave up; free the worker threads and devices
+            if refused:
+                self._on_phone_refused(state, f)
         if state in ("stopped", *_GAVE_UP):
             self.controls.set_hello(None)
             self.preview.clear()
@@ -1620,7 +1685,8 @@ class MainWindow(QMainWindow):
         for phone in getattr(self, "_wifi_phones", []):
             if phone.host in tethered:
                 continue
-            item = QListWidgetItem(f"{phone.name}\n{phone.host}:{phone.port}")
+            old = "" if phone.tls else " (old version)"
+            item = QListWidgetItem(f"{phone.name}{old}\n{phone.host}:{phone.port}")
             item.setData(Qt.ItemDataRole.UserRole, f"{phone.host}:{phone.port}")
             self.phone_list.addItem(item)
 
@@ -1630,7 +1696,7 @@ class MainWindow(QMainWindow):
         box.setWindowTitle("USB cable")
         box.setIcon(QMessageBox.Icon.Information)
         text = ("Plug the phone into this PC, open Pixe11 on it and press Start. It appears in the list with "
-                "\"USB\"; pick it, type the code and Connect. No Wi-Fi needed. There are two ways:\n\n"
+                "\"USB\"; pick it and Connect. No Wi-Fi needed. There are two ways:\n\n"
                 "1. USB tethering (simple). On the phone: Settings › Hotspot & tethering › USB tethering. Turn it on "
                 "again after you unplug the cable. Some mobile plans don't allow it.\n\n"
                 "2. USB debugging. " + usb.ENABLE_HINT +

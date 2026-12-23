@@ -204,6 +204,7 @@ class PhoneClient:
         self._stop = threading.Event()  # of the latest start(); each thread keeps its own, so none comes back to life
         self._thread: threading.Thread | None = None
         self._outbox: _Outbox | None = None
+        self.phone_f: bytes | None = None  # F of the phone at the last connection; None: old protocol, or none yet
         self._attempt = 0
         self._authed_once = False  # the phone accepted this client at least once in its life
         self._tls_worked = False  # a handshake was completed: from now on only TLS
@@ -344,6 +345,7 @@ class PhoneClient:
         opened = None if self._old_worked else self._open(stop)
         if opened is not None:
             sock, f = opened
+            self.phone_f = f
             try:
                 token = self._token_for(f)
             except BaseException:
@@ -357,6 +359,7 @@ class PhoneClient:
             if not self._old_allowed:
                 raise _AuthFailed("update_needed", None)
             sock = self._connect(stop)
+            self.phone_f = None
             log.info("old protocol, not encrypted")
             auth = {"code": self._code, "client": "phonecam-pc", "version": 1}
         outbox = None

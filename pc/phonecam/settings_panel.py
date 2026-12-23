@@ -54,6 +54,7 @@ class SettingsPanel(QFrame):
     check_updates_now = Signal()
     auto_updates_changed = Signal(bool)
     close_to_tray_changed = Signal(bool)
+    allow_old_changed = Signal(bool)
     choose_capture_dir = Signal(str)  # "photos" / "videos": the window asks for a folder
     open_capture_dir = Signal(str)
 
@@ -148,6 +149,13 @@ class SettingsPanel(QFrame):
         self.close_to_tray.toggled.connect(self.close_to_tray_changed.emit)
         lay.addWidget(self.close_to_tray)
 
+        lay.addWidget(set_props(QLabel("Phone connection"), role="section"))
+        self.allow_old = QCheckBox("Allow old versions (not encrypted)")
+        self.allow_old.setToolTip("For a phone with Pixe11 0.5 or older, with its 4-digit code. Others on the network\n"
+                                  "can then see and hear the stream. A paired phone always stays encrypted.")
+        self.allow_old.toggled.connect(self.allow_old_changed.emit)
+        lay.addWidget(self.allow_old)
+
         lay.addWidget(set_props(QLabel(f"Updates · you have {__version__}"), role="section"))
         self.auto_updates = QCheckBox("Check for updates automatically")
         self.auto_updates.setChecked(True)
@@ -208,6 +216,11 @@ class SettingsPanel(QFrame):
         self.close_to_tray.blockSignals(True)
         self.close_to_tray.setChecked(on)
         self.close_to_tray.blockSignals(False)
+
+    def set_allow_old(self, on: bool) -> None:
+        self.allow_old.blockSignals(True)
+        self.allow_old.setChecked(on)
+        self.allow_old.blockSignals(False)
 
     def _pick(self, colour: str) -> None:
         colour = normalise_accent(colour)
