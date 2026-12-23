@@ -127,8 +127,8 @@ class _Session:
 
     def _read_controls(self) -> None:
         reader = FrameReader()
-        self._conn.settimeout(None)
         try:
+            self._conn.settimeout(None)
             while not self.closed.is_set():
                 for msg_type, payload in self._recv_messages(reader):
                     if msg_type != MsgType.CONTROL:

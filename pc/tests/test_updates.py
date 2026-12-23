@@ -188,7 +188,9 @@ def test_update_message_names_a_kept_old_folder(qapp, settings, kept):
 @pytest.mark.parametrize("kept", ["", r"C:\Apps\Pixe11.old-0.5.1"])
 def test_message_after_an_update_that_did_not_finish(qapp, settings, kept):
     win, _ = make_window(settings)
+    win.update_bar.set_one_click(True)
     win._report_last_update(installer.Result(False, "9.1.0", False, "failed: a file is in use", kept=kept))
+    assert win.update_bar.download_button.text() == "Download"  # the message sends the user to it
     status = win._update_status
     assert status.startswith("The update to 9.1.0 did not finish (failed: a file is in use).")
     if kept:  # the app folder may have parts of both versions
@@ -197,6 +199,17 @@ def test_message_after_an_update_that_did_not_finish(qapp, settings, kept):
         assert "still the old version" not in status
     else:
         assert "Pixe11 is still the old version" in status
+    win.close()
+
+
+@pytest.mark.parametrize("error, button", [("wrong checksum", "Download"), ("cancelled", "Update now")])
+def test_download_button_after_a_failed_download(qapp, settings, error, button):
+    win, _ = make_window(settings)
+    win.update_bar.show_release(NEWER)
+    win.update_bar.set_one_click(True)
+    win.update_bar.set_busy("Downloading…")
+    win._on_update_staged(None, error)
+    assert win.update_bar.download_button.text() == button
     win.close()
 
 

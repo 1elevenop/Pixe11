@@ -6,9 +6,8 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 
 ## Open
 
-**Needs a decision from you**
-- ❌ Keep or remove `docs/superpowers/` and `CLAUDE.md` in the public repo (it is already public; removing them now
-  doesn't take them out of the history)
+**Decided**
+- ✅ 2026-12-23: `docs/superpowers/` and `CLAUDE.md` stay in the public repo
 
 **USB cable mode** (requested 2026-12-16; built for 0.5.0 on 2026-12-17 through adb, `pc/phonecam/usb.py`)
 - ✅ Card 01 lists a phone on the cable as "<phone> (USB)" next to the Wi-Fi ones: pick it, type the code,
@@ -35,7 +34,10 @@ below point there). Current release: **v0.5.0** (2026-12-18).
   ignored); after a replug those settings hold and the 1080p30 video is back by itself 5 s after tethering is on again
 - ✅ Checked on the Redmi, 2026-12-22: that button opens the right page, the phone shows its USB address with Wi-Fi off, and
   the PC lists it while Pixe11 is reconnecting to the S25 Ultra
-- ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 over the cable (the S25 Ultra too)
+- ✅ Measured against Wi-Fi on the Redmi, 2026-12-22 (USB tethering, 1080p30, two 15 s runs each): 29.7 fps on both;
+  command round trip 0.9 ms on USB, 2.4 ms on Wi-Fi (not camera-to-screen delay); mean jitter 7.3-9.6 ms against
+  9.0-10.9 ms. Its camera offers neither 1080p60 nor 4K30
+- ❌ Measure the S25 Ultra against Wi-Fi: delay, jitter, 1080p60 and 4K30 over the cable
 
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)
 - ✅ 2026-12-22: noise removal on every PC with DeepFilterNet3 (`phonecam/voice.py`, 8.6 MB, bundled, MIT; design in
@@ -73,14 +75,26 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
   breaks and a late mic; a write error shows at once and says what is in the file
 - ✅ Pairing (phone): wrong codes count for each device, with a shared limit for all; new code after 100 wrong codes
 - ✅ A message that cannot be read leads to a reconnect
+- ✅ Card titles are no longer squeezed when the open cards almost fit the window height: the panel scrolls
+- ✅ The right-hand panel is measured with every card open: cards closed at the start were cut off when opened later
 - ✅ Android unit tests: 235 (the test that failed at random is fixed)
+- ✅ Update checked in the packaged app with a local server, 2026-12-23: normal update, the user's own files, locked files,
+  bad downloads and broken zips; every failure gave the old version back. After a failed update the button is now
+  Download (before, the message named a button that was not there)
+- ✅ Tests, 2026-12-23: PC suite 866 passed, the 3 real camera tests too; on the Redmi 0.5.1 installs over 0.5.0, keeps
+  the pairing code and settings, streams 1080p30 and reconnects
+- ✅ Lag on the Redmi: one 60 s run at 1080p30 fell 0.5-0.8 s behind, right after the install and with the PC busy. Repeated
+  the same day, 70 s each: 1080p30 and 720p30 both 29.6 fps, added delay under 25 ms from start to end. Its software
+  H.264 encoder takes 3.3 of 8 cores at 1080p30, 1.8 at 720p30. The cause of the first run was not found
+- ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on the S25 Ultra
+- ❌ Publish v0.5.1
+- ❌ Encrypted pairing and stream (`SECURITY.md`: the stream is not encrypted)
+
+## Logo "One Pixel" (not released yet)
+
 - ✅ New logo "One Pixel" in cobalt (`art/logo`, the user's choice): PC, phone, README and media kit. The bunny stays as
   the mascot. The slot and the eyes stay open at 16 px
 - ❌ New phone screenshots with the new logo (they need a real phone), then run `tools/make_media_kit.py` again
-- ❌ Check the update in the packaged app with a local server (`docs/releasing.md`)
-- ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on real phones
-- ❌ Publish v0.5.1
-- ❌ Encrypted pairing and stream (`SECURITY.md`: the stream is not encrypted)
 
 ## Done
 
