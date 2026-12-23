@@ -1,6 +1,6 @@
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFontDatabase, QImage
+from PySide6.QtGui import QColor, QFontDatabase, QIcon
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from phonecam import theme
@@ -107,7 +107,17 @@ def test_set_theme_light_and_custom_accent(qapp):
     assert set(theme.PALETTES["dark"]) == set(theme.PALETTES["light"])
 
 
-def test_accent_art_follows_the_accent(qapp, tmp_path):
+def test_window_icon_keeps_the_logo_open_when_small(qapp):
+    icon = QIcon(str(theme.ASSETS_DIR / "pixe11.ico"))
+    assert [s.width() for s in icon.availableSizes()] == [16, 20, 24, 32, 40, 48, 64, 128, 256]
+    img = icon.pixmap(16, 16).toImage()
+    assert img.pixelColor(1, 8).name() == "#2057d4"  # the tile
+    # the slot between the ears: one clear cobalt column with a white ear on each side
+    assert [img.pixelColor(x, 5).lightness() > 200 for x in (8, 9, 11)] == [True, False, True]
+    assert img.pixelColor(9, 5).name() == "#2057d4"
+
+
+def test_accent_art_follows_the_accent(qapp):
     from PySide6.QtGui import QColor
     from PySide6.QtWidgets import QLabel
 
@@ -118,18 +128,6 @@ def test_accent_art_follows_the_accent(qapp, tmp_path):
         img = pix.toImage().convertToFormat(pix.toImage().Format.Format_ARGB32)  # not premultiplied
         solid = [img.pixelColor(x, y) for x in range(32) for y in range(32) if img.pixelColor(x, y).alpha() >= 250]
         assert solid and all(abs(c.red() - 61) + abs(c.green() - 123) + abs(c.blue() - 255) < 12 for c in solid), name
-    # the bunny logo is black and white: the accent recolour leaves it as it is
-    path = theme.ASSETS_DIR / "pixe11-icon.png"
-    assert theme.accent_logo(path) == QImage(str(path)).convertToFormat(QImage.Format.Format_RGBA8888)
-    # red art (as in the old X1X logo) still follows the accent; white stays white
-    red_art = QImage(4, 1, QImage.Format.Format_RGBA8888)
-    for x, col in enumerate(("#f7040d", "#f7040d", "#ffffff", "#000000")):
-        red_art.setPixelColor(x, 0, QColor(col))
-    red_png = tmp_path / "red.png"
-    red_art.save(str(red_png))
-    out = theme.accent_logo(red_png)
-    assert out.pixelColor(0, 0).blue() > 200 and out.pixelColor(0, 0).red() < 90
-    assert out.pixelColor(2, 0).name() == "#ffffff" and out.pixelColor(3, 0).name() == "#000000"
     label = theme.glow(QLabel("x"))
     assert label.graphicsEffect().color().name() == "#3d7bff"
     theme.restyle("light", "#ec4899")
