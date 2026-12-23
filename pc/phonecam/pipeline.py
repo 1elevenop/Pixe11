@@ -4,7 +4,7 @@ The source is the phone (decoded stream, with its mic) or a local source from so
 image or a PC webcam, no audio). Only one runs at a time.
 
 Threads:
-- the PhoneClient reader thread calls the ClientListener methods below. It only enqueues
+- the PhoneClient thread calls the ClientListener methods below. It only enqueues
   video packets / CONFIG markers into a bounded queue and pushes audio straight to AudioOut.
 - one decode thread: decode -> nv12_transform -> vcam.send -> preview, and emits stats
   once per second. When packets pile up (a Wi-Fi burst) it decodes them all but outputs only
@@ -239,7 +239,9 @@ class Pipeline:
         self._stop.clear()
         self._thread = threading.Thread(target=self._decode_loop, name="phonecam-decode", daemon=True)
         self._thread.start()
-        self._client = PhoneClient(host, port, code, self)
+        # Until Task 6 of the secure pairing plan (saved phones, pairing panel) no phone is paired, and until Task 8
+        # (the "Allow old versions" switch) the old protocol is always allowed.
+        self._client = PhoneClient(host, port, self, token_for=lambda f: None, code=code, allow_old=True)
         self._client.start()
 
     def disconnect(self) -> None:

@@ -97,15 +97,18 @@ STATE_TEXT = {
     "reconnecting": "Connection lost - reconnecting...",
     "auth_failed": "Wrong code - check the code shown on the phone",
     "rate_limited": "Too many wrong codes - pairing is locked on the phone for now",
+    "not_paired": "Not paired yet",
+    "update_needed": "Update Pixe11 on the phone",
     "stopped": "Disconnected",
     "source_failed": "Stopped",
 }
 
 # connection state -> status tone (theme dots and the signal path): blue light only while live
 STATE_TONE = {"streaming": "live", "connecting": "wait", "reconnecting": "wait", "auth_failed": "error",
-              "rate_limited": "error", "source_failed": "error", "stopped": "idle"}
+              "rate_limited": "error", "not_paired": "error", "update_needed": "error",
+              "source_failed": "error", "stopped": "idle"}
 
-_AUTH_FAILURES = ("auth_failed", "rate_limited")
+_AUTH_FAILURES = ("auth_failed", "rate_limited", "not_paired", "update_needed")
 _GAVE_UP = (*_AUTH_FAILURES, "source_failed")  # the source ended by itself: free everything
 
 

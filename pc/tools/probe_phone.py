@@ -277,11 +277,17 @@ def main() -> int:
     logging.basicConfig(level=logging.WARNING)
 
     probe = _Probe(want=args.stream)
-    client = PhoneClient(args.host, args.port, args.code, probe)
+    client = PhoneClient(args.host, args.port, probe, token_for=lambda f: None, code=args.code, allow_old=True)
     client.start()
     deadline = time.monotonic() + 10.0
-    while client.state != "streaming" and time.monotonic() < deadline:
+    while client.state in ("connecting", "reconnecting") and time.monotonic() < deadline:
         time.sleep(0.05)
+    if client.state != "streaming":
+        print(f"not connected: {client.state}")
+        client.stop()
+        probe.finish_decoding()
+        print("FAIL")
+        return 1
     if args.camera is not None or args.stream:
         time.sleep(1.0)  # let the session's HELLO / CONFIG arrive first
     for line in describe_cameras(probe.hello):
@@ -341,6 +347,7 @@ def main() -> int:
         # when the run fails or is interrupted (Ctrl+C).
         if args.mic_test:
             client.send_control({"cmd": "mic", "on": True})
+            time.sleep(0.3)  # queued, not sent yet: stop() would drop it and leave the phone muted
         if args.stream and args.stream != DEFAULT_STREAM:
             client.send_control(DEFAULT_STREAM)
             time.sleep(1.5)

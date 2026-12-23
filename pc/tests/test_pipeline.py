@@ -245,7 +245,7 @@ def test_disconnect_is_idempotent_and_stops_threads(fake_phone, make_pipeline):
 class StubClient:
     instances: list["StubClient"] = []
 
-    def __init__(self, host, port, code, listener):
+    def __init__(self, host, port, listener, *, token_for, code="", allow_old=False, paired=False):
         self.listener = listener
         self.sent: list[dict] = []
         self.state = "stopped"

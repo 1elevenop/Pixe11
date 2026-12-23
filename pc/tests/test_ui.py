@@ -18,6 +18,7 @@ from phonecam.pipeline import Pipeline  # noqa: E402
 from phonecam import ui as ui_mod  # noqa: E402
 from phonecam.ui import MainWindow, parse_address  # noqa: E402
 from phonecam.vcam import VirtualCamOutput  # noqa: E402
+from tools.fake_phone import FakePhone  # noqa: E402
 from test_pipeline import FakeAudio, Opener  # noqa: E402
 
 
@@ -279,6 +280,23 @@ def test_wrong_code_shows_message_and_frees_connect(qapp, settings, fake_phone):
         assert "Wrong code" in win.state_label.text()
     finally:
         win.close()
+
+
+@pytest.mark.parametrize("state,text", [("not_paired", "Not paired yet"),
+                                        ("update_needed", "Update Pixe11 on the phone")])
+def test_a_phone_that_needs_pairing_or_an_update_frees_connect(qapp, settings, state, text):
+    phone = FakePhone(tls=True)  # Pixe11 0.6, and this PC is not paired with it
+    phone.start()
+    win, _ = make_window(settings)
+    try:
+        win.connect_to(f"127.0.0.1:{phone.port}", "1234")
+        assert pump(qapp, lambda: win.state_label.text() == "Not paired yet", 5.0)
+        assert pump(qapp, win.connect_button.isEnabled, 1.0) and phone.auths == []
+        win._on_state(state)
+        assert win.state_label.text() == text and ui_mod.STATE_TONE[state] == "error"
+    finally:
+        win.close()
+        phone.stop()
 
 
 def test_locked_out_phone_shows_a_distinct_message(qapp, settings, fake_phone):
