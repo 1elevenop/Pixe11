@@ -48,6 +48,7 @@ import dev.phonecam.media.VideoEncoder
 import dev.phonecam.net.Advertiser
 import dev.phonecam.net.AuthGate
 import dev.phonecam.net.MsgType
+import dev.phonecam.net.PhoneIdentity
 import dev.phonecam.net.ServerListener
 import dev.phonecam.net.StreamServer
 import dev.phonecam.net.TetherAddressWatcher
@@ -267,7 +268,8 @@ class StreamService : Service() {
             startedAt = SystemClock.elapsedRealtime(),
         )
         // elapsedRealtime also runs in deep sleep, so a wait ends when the PC was told that it ends.
-        server = StreamServer(PORT, code, listener, ::log, gate = gate, clock = SystemClock::elapsedRealtime)
+        // allowOld: every PC app is still the old one; the switch for it is Task 8 of the 0.6 plan.
+        server = StreamServer(PORT, code, listener, ::log, gate = gate, clock = SystemClock::elapsedRealtime, allowOld = { true })
         advertiser = Advertiser(this, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
         tether = TetherAddressWatcher(this) { refresh() }
@@ -304,6 +306,12 @@ class StreamService : Service() {
             wifi.start()
             tether.start()
             post("server start") {
+                server.identity = try {
+                    PhoneIdentity.load()   // the first time it makes the key: not on the main thread
+                } catch (e: Exception) {
+                    log("no TLS, making or reading the key failed: $e")
+                    null
+                }
                 try {
                     server.start()
                     serverError = null

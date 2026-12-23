@@ -17,7 +17,8 @@ enum class MsgType(val id: Int) {
     AUDIO(6),
     CONTROL(7),
     STATUS(8),
-    CONFIG(9);
+    CONFIG(9),
+    PAIR(10);   // only inside TLS
 
     companion object {
         private val byId = entries.associateBy { it.id }

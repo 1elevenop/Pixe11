@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLSocket
 
 interface ServerListener {
     /** A client passed auth and is now the current client. Runs on that client's reader thread. */
@@ -57,6 +58,14 @@ interface ServerListener {
  * that fail to authenticate within [authTimeoutMs]. Only [current] is guarded by [lock]; sockets
  * and queues are individually thread-safe. Listener callbacks are never invoked under [lock].
  *
+ * With an [identity] the first byte picks the protocol: TLS (the same frames inside, AUTH with a token that
+ * [tokenOk] knows), or the old unencrypted one with the pairing code, only while [allowOld]. Without an
+ * identity (this phone could not make a key) there is only the old one.
+ *
+ * Closing: always the plain socket first, then the TLS one over it. SSLSocket.close() waits for a blocked
+ * write, which only the plain socket's close ends. [sockets] and the auth timer know the plain ones only; the
+ * connection's own thread then closes the TLS one.
+ *
  * Keep-alive: none. The PC treats >3 s of read idle as a dropped connection, so the service must
  * send STATUS once per second (and audio) while a client is connected.
  */
@@ -71,14 +80,22 @@ class StreamServer(
     private val maxPreAuthPerAddress: Int = 2,
     private val maxAuthPayload: Int = 1024,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Set it before [start]. */
+    @Volatile var identity: PhoneIdentity? = null,
+    private val allowOld: () -> Boolean = { false },
+    private val tokenOk: (ByteArray) -> Boolean = { false },
+    private val firstByte: FirstByte = SocketFirstByte(),
+    private val newServerSocket: () -> ServerSocket = { ServerSocket() },
 ) {
-    private class Client(val socket: Socket, val queue: SendQueue) {
+    /** [io] carries the frames: [socket] itself, or the TLS socket over it. */
+    private class Client(private val socket: Socket, val io: Socket, val queue: SendQueue) {
         @Volatile private var closed = false
         fun close() {
             if (closed) return
             closed = true
             queue.close()
-            try { socket.close() } catch (_: IOException) {}
+            try { socket.close() } catch (_: IOException) {}   // first: see StreamServer
+            if (io !== socket) try { io.close() } catch (_: IOException) {}
         }
     }
 
@@ -110,7 +127,7 @@ class StreamServer(
     @Synchronized
     fun start() {
         if (!stopped) return
-        val ss = ServerSocket()
+        val ss = newServerSocket()
         ss.reuseAddress = true
         ss.bind(InetSocketAddress(port))   // all interfaces
         serverSocket = ss
@@ -140,7 +157,8 @@ class StreamServer(
         old?.close()
         sockets.forEach { try { it.close() } catch (_: IOException) {} }
         acceptThread?.join(2000)
-        threads.toTypedArray().forEach { it.join(2000) }
+        // Twice: a client that passed AUTH just now may have started its writer after the first look.
+        repeat(2) { threads.toTypedArray().forEach { it.join(2000) } }
         acceptThread = null
         timer = null
         serverSocket = null
@@ -228,13 +246,30 @@ class StreamServer(
     /** Serves one connection from [address] (an [addressKey]) until it ends. */
     private fun handle(socket: Socket, address: String) {
         var client: Client? = null
+        var tls: SSLSocket? = null
         var preAuthHeld = true
         fun releasePreAuth() { if (preAuthHeld) { preAuthHeld = false; givePreAuthBack(address) } }
         try {
             socket.tcpNoDelay = true
             socket.sendBufferSize = 1 shl 20
             val deadline = timer?.schedule({ closeQuietly(socket) }, authTimeoutMs, TimeUnit.MILLISECONDS)
-            val input = socket.getInputStream()
+            val id = identity
+            var old = true
+            if (id != null) when (val first = firstByte.peek(socket)) {
+                TLS_HANDSHAKE -> {
+                    old = false
+                    tls = id.wrap(socket)
+                    tls.startHandshake()
+                    log("${tls.session.protocol} ${tls.session.cipherSuite}")
+                }
+                OLD_AUTH -> {}
+                else -> {
+                    log("first byte was $first, closing")
+                    return
+                }
+            }
+            val io: Socket = tls ?: socket
+            val input = io.getInputStream()
 
             // Pre-auth frames are capped (rejected before allocation); full-size reader afterwards.
             val (type, payload) = FrameReader(input, maxAuthPayload).read()
@@ -242,18 +277,22 @@ class StreamServer(
                 log("first message was $type, closing")
                 return
             }
-            val verdict = checkAuth(payload, address)
+            val verdict = when {
+                !old -> checkToken(payload)
+                id == null || allowOld() -> checkAuth(payload, address)
+                else -> JSONObject().put("reason", "update_needed")   // whatever the code: not a wrong one
+            }
             if (verdict != null) {
                 releasePreAuth()   // before the answer: the client may connect again as soon as it reads it
                 log("auth refused: $verdict")
-                socket.getOutputStream().write(Protocol.json(MsgType.AUTH_FAIL, verdict))
-                socket.getOutputStream().flush()
-                socket.shutdownOutput()
+                io.getOutputStream().write(Protocol.json(MsgType.AUTH_FAIL, verdict))
+                io.getOutputStream().flush()
+                socket.shutdownOutput()   // the plain one: older SSLSockets do not support it
                 return
             }
             if (deadline != null && !deadline.cancel(false)) return  // timed out concurrently
 
-            client = register(socket)
+            client = register(socket, io)
             releasePreAuth()
             startWriter(client)
             val reader = FrameReader(input)
@@ -278,6 +317,8 @@ class StreamServer(
             releasePreAuth()
             val wasCurrent = client?.let { release(it) } ?: false
             closeQuietly(socket)
+            tls?.let { closeQuietly(it) }
+            firstByte.release(socket)
             sockets.remove(socket)
             threads.remove(Thread.currentThread())
             if (wasCurrent) notifyGone()
@@ -302,12 +343,12 @@ class StreamServer(
         try { listener.onClientGone() } catch (e: Exception) { log("onClientGone threw: $e") }
     }
 
-    private fun register(socket: Socket): Client {
+    private fun register(socket: Socket, io: Socket): Client {
         val queue = SendQueue(clock = clock)
         queue.onNeedKeyframe = { listener.onKeyframeNeeded() }
         queue.waitForKeyframe()   // a new client must start on a keyframe
         val hello = Protocol.json(MsgType.HELLO, listener.helloJson())
-        val client = Client(socket, queue)
+        val client = Client(socket, io, queue)
         // Writer stalled for too long (peer vanished): drop the client and report it gone.
         queue.onDead = {
             log("send queue stalled, dropping client")
@@ -328,7 +369,7 @@ class StreamServer(
     private fun startWriter(client: Client) {
         val t = Thread({
             try {
-                val out = client.socket.getOutputStream()
+                val out = client.io.getOutputStream()
                 while (true) {
                     val frame = client.queue.take() ?: break
                     out.write(frame)
@@ -382,6 +423,21 @@ class StreamServer(
         return if (failures == 0) null else JSONObject().put("reason", "bad_code")
     }
 
+    /**
+     * AUTH inside TLS: null when [tokenOk] knows the token, else the AUTH_FAIL payload. A code is never
+     * accepted here: a device in the middle could pass it on. A token cannot be guessed, so no count.
+     */
+    private fun checkToken(payload: ByteArray): JSONObject? {
+        val hex = try {
+            JSONObject(String(payload, Charsets.UTF_8)).opt("token") as? String
+        } catch (e: Exception) {
+            null
+        }
+        val known = hex != null && TOKEN.matches(hex) &&
+            tokenOk(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+        return if (known) null else JSONObject().put("reason", "not_paired")
+    }
+
     private fun codeMatches(payload: ByteArray): Boolean = try {
         val given = JSONObject(String(payload, Charsets.UTF_8)).optString("code", "")
         MessageDigest.isEqual(given.toByteArray(Charsets.UTF_8), code.toByteArray(Charsets.UTF_8))
@@ -396,5 +452,12 @@ class StreamServer(
     private companion object {
         /** The largest `retry_after_s` of the protocol. A longer wait is reported again at the next try. */
         const val MAX_RETRY_AFTER_S = 3600L
+
+        /** The first byte of a TLS connection (a handshake record), and of an old one (an AUTH frame). */
+        const val TLS_HANDSHAKE = 0x16
+        val OLD_AUTH = MsgType.AUTH.id
+
+        /** 256 bits as lowercase hex. */
+        val TOKEN = Regex("[0-9a-f]{64}")
     }
 }
