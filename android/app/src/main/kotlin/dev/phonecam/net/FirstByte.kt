@@ -14,7 +14,10 @@ interface FirstByte {
     /** Waits for the first byte (0..255); -1 when the client closed first. Throws once [s] is closed here. */
     fun peek(s: Socket): Int
 
-    /** The connection is over and [s] is closed: lets go of what [peek] kept for it. */
+    /**
+     * The connection is over: lets go of what [peek] kept for it. Only once [s] is closed and no thread uses it
+     * any more: a late write could otherwise reach a new connection that got the same descriptor number.
+     */
     fun release(s: Socket) {}
 }
 

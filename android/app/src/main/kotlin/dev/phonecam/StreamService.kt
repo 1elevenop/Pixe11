@@ -48,7 +48,10 @@ import dev.phonecam.media.VideoEncoder
 import dev.phonecam.net.Advertiser
 import dev.phonecam.net.AuthGate
 import dev.phonecam.net.MsgType
+import dev.phonecam.net.PairedPcs
+import dev.phonecam.net.PairingSession
 import dev.phonecam.net.PhoneIdentity
+import dev.phonecam.net.PrefsPcStorage
 import dev.phonecam.net.ServerListener
 import dev.phonecam.net.StreamServer
 import dev.phonecam.net.TetherAddressWatcher
@@ -86,6 +89,11 @@ class StreamService : Service() {
     private val ctlThread = HandlerThread("phonecam-control").apply { start() }
     private val ctl = Handler(ctlThread.looper)
 
+    /** The PCs that may connect, and the window in which a new one pairs. For the screen; set in onCreate. */
+    lateinit var pairedPcs: PairedPcs
+        private set
+    lateinit var pairing: PairingSession
+        private set
     private lateinit var server: StreamServer
     private lateinit var camera: CameraController
     private lateinit var wifi: WifiAddressWatcher
@@ -267,9 +275,13 @@ class StreamService : Service() {
             initialUsed = sharedTriesUsed(this, System.currentTimeMillis()),
             startedAt = SystemClock.elapsedRealtime(),
         )
+        pairedPcs = PairedPcs(PrefsPcStorage(prefs(this)), ::log)
+        pairing = PairingSession(pairedPcs, { Build.MODEL }, SystemClock::elapsedRealtime, ::log)
         // elapsedRealtime also runs in deep sleep, so a wait ends when the PC was told that it ends.
         // allowOld: every PC app is still the old one; the switch for it is Task 8 of the 0.6 plan.
-        server = StreamServer(PORT, code, listener, ::log, gate = gate, clock = SystemClock::elapsedRealtime, allowOld = { true })
+        server = StreamServer(
+            PORT, code, listener, ::log, gate = gate, clock = SystemClock::elapsedRealtime, allowOld = { true }, pairing = pairing,
+        )
         advertiser = Advertiser(this, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
         tether = TetherAddressWatcher(this) { refresh() }
@@ -307,7 +319,7 @@ class StreamService : Service() {
             tether.start()
             post("server start") {
                 server.identity = try {
-                    PhoneIdentity.load()   // the first time it makes the key: not on the main thread
+                    PhoneIdentity.load(::log)   // the first time it makes the key: not on the main thread
                 } catch (e: Exception) {
                     log("no TLS, making or reading the key failed: $e")
                     null

@@ -6,9 +6,11 @@ import java.math.BigInteger
 import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.KeyStoreException
 import java.security.MessageDigest
 import java.security.Principal
 import java.security.PrivateKey
+import java.security.Signature
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.util.Date
@@ -49,17 +51,40 @@ class PhoneIdentity(private val newContext: () -> SSLContext, val fingerprint: B
         private const val STORE = "AndroidKeyStore"
         private const val NOT_AFTER_MS = 2461449600000L   // 2048-01-01; PCs ignore it
 
-        /** This phone's identity; makes the key the first time. Slow then, so not on the main thread. */
-        fun load(): PhoneIdentity {
+        /**
+         * This phone's identity; makes the key the first time. Slow then, so not on the main thread. A key that
+         * cannot be read or used is replaced: that changes [fingerprint], and [PairedPcs.bindTo] removes the PCs.
+         */
+        fun load(log: (String) -> Unit = {}): PhoneIdentity {
             val store = KeyStore.getInstance(STORE).apply { load(null) }
-            if (store.getKey(ALIAS, null) == null || store.getCertificate(ALIAS) == null) makeKey()
-            val key = store.getKey(ALIAS, null) as PrivateKey
-            val certificate = store.getCertificate(ALIAS) as X509Certificate
+            return load(AndroidKey(store), log)
+        }
+
+        internal fun load(place: KeyPlace, log: (String) -> Unit): PhoneIdentity {
+            val (key, certificate) = try {
+                place.read()?.also(::tryOut)
+            } catch (e: Exception) {
+                log("this phone's key cannot be used ($e): making a new one, PCs must pair again")
+                place.delete()
+                null
+            } ?: run {
+                place.make()
+                (place.read() ?: throw KeyStoreException("the new key is missing")).also(::tryOut)
+            }
             val keys = OneKey(key, certificate)
             return PhoneIdentity(
                 { SSLContext.getInstance("TLS").apply { init(arrayOf(keys), null, null) } },
                 MessageDigest.getInstance("SHA-256").digest(certificate.encoded),
             )
+        }
+
+        /** Throws when the key cannot sign, as TLS would need it to. */
+        private fun tryOut(entry: Pair<PrivateKey, X509Certificate>) {
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(entry.first)
+                update(ByteArray(32))
+                sign()
+            }
         }
 
         private fun makeKey() {
@@ -76,6 +101,24 @@ class PhoneIdentity(private val newContext: () -> SSLContext, val fingerprint: B
                 generateKeyPair()
             }
         }
+    }
+
+    /** Where the one key lives; the tests have their own. */
+    internal interface KeyPlace {
+        /** Null: there is none, or only half of it. */
+        fun read(): Pair<PrivateKey, X509Certificate>?
+        fun delete()
+        fun make()
+    }
+
+    private class AndroidKey(private val store: KeyStore) : KeyPlace {
+        override fun read(): Pair<PrivateKey, X509Certificate>? {
+            val key = store.getKey(ALIAS, null) ?: return null
+            val certificate = store.getCertificate(ALIAS) ?: return null
+            return key as PrivateKey to certificate as X509Certificate
+        }
+        override fun delete() = store.deleteEntry(ALIAS)
+        override fun make() = makeKey()
     }
 
     /** Always the phone's one key. The platform asks for it as EC, EC_EC or ECDSA, by TLS version. */
