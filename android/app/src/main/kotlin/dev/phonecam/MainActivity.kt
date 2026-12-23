@@ -25,8 +25,6 @@ import android.widget.TextView
 import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
-import dev.phonecam.net.PairedPcs
-import dev.phonecam.net.PrefsPcStorage
 import dev.phonecam.net.UsbCableWatcher
 import dev.phonecam.net.openTetherSettings
 import dev.phonecam.ui.AspectSurfaceView
@@ -53,7 +51,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var tether: Button
     private lateinit var codeView: TextView
     private lateinit var codeRow: View
-    private lateinit var pair: Button
+    private lateinit var pairRow: View
     private lateinit var allowOld: Switch
     private var openingPair = false   // PairActivity needs the camera: do not attach the preview again before onStop
     private val stateHook: () -> Unit = { onServiceState() }
@@ -133,8 +131,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         codeView = findViewById(R.id.code)
         codeRow = findViewById(R.id.codeRow)
-        pair = findViewById(R.id.pair)
-        pair.setOnClickListener {
+        pairRow = findViewById(R.id.pairRow)
+        findViewById<Button>(R.id.pair).setOnClickListener {
             openingPair = true
             detach()   // returns when the camera is free for the scanner
             startActivity(Intent(this, PairActivity::class.java))
@@ -430,8 +428,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         tether.visibility = if (usbCable.offer) View.VISIBLE else View.GONE
         status.text = s?.statusLine() ?: "Press Start to stream"
         codeRow.visibility = if (allowOld.isChecked) View.VISIBLE else View.GONE
-        pair.isEnabled = s != null
-        pair.alpha = if (s != null) 1f else 0.5f
+        pairRow.visibility = if (s != null) View.VISIBLE else View.GONE
         codeView.text = s?.code ?: pairingCode(this)   // the service rotates it after many wrong codes
         status.compoundDrawableTintList = ColorStateList.valueOf(getColor(when (
             statusTone(running = s != null, pcConnected = s?.pcConnected == true, error = s?.hasError == true)) {
@@ -481,8 +478,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     /** The PCs that may connect; a tap asks whether to remove one, which also ends its stream. */
     private fun showPairedPcs() {
-        // Stopped: read the stored list; there is no server that could have another one in use.
-        val pcs = service?.pairedPcs ?: PairedPcs(PrefsPcStorage(prefs(this)), StreamService::log)
+        val pcs = service?.pairedPcs ?: return
         val list = pcs.list().sortedByDescending { it.lastUsed }
         val fmt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
         AlertDialog.Builder(this)
