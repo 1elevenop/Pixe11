@@ -15,13 +15,27 @@ We try to answer within 7 days.
 
 ## What is in scope
 
-- The phone app's TCP server (port 4747) and its pairing code check.
+- The phone app's TCP server (port 4747), pairing, and the pairing code check for old versions.
 - The PC app, the protocol parser and the virtual camera drivers.
 
 ## Things to know
 
-- The stream between phone and PC is not encrypted. Use Pixe11 on a network you trust (your home Wi-Fi),
-  or over a USB cable.
+- **Encrypted (since 0.6).** Video, sound and commands between phone and PC go through TLS 1.3 (1.2 on Android 9).
+- **Pairing.** A PC pairs once, with a QR code or by comparing 6 digits, and only while **Pair a PC** is open on the
+  phone. When you compare the digits, look at all six: a device in the middle shows other digits, except for
+  1 chance in 1 000 000.
+- The PC knows a phone by its certificate and tells you when another phone takes its place. The phone knows a PC by a
+  random 256-bit token. The phone stores only a hash of it. The PC stores it encrypted for your Windows user (DPAPI).
+- **Paired PCs** on the phone lists the PCs that may connect. Remove one there and its stream ends.
+- **Not covered:** an unlocked phone in somebody else's hands, a PC with malware on it, and who may use the Pixe11
+  camera on the PC. Others on the network can still see that a Pixe11 phone is there, its name, and how much it sends.
+
+### Old versions (not encrypted)
+
+**Allow old versions (not encrypted)** is off by default on both sides. It is for a phone or PC with Pixe11 0.5 or
+older. While it is on, others on the network can see and hear a stream of an old version, and only the 4-digit code
+protects it. Use it only on a network you trust, or over a USB cable. A paired phone or PC never uses it.
+
 - The 4-digit pairing code stops casual connections. After 5 wrong codes from one network address the
   phone locks pairing for that address for a while. All addresses together get 60 wrong codes, then 1
   more every 12 minutes, also after a restart of the phone app. The last 5 are kept for addresses that

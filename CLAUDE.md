@@ -155,13 +155,24 @@ makes it an ordinary MP4. `SoundTrack` keeps the sound in time with the video, a
 - Bottom-right: the usage timer and the gear that opens `settings_panel.SettingsPanel` (accent, Midnight/Light, usage history). "In use" = Pixe11 is delivering video to the virtual camera / phone audio to VB-Cable (`camera_active` / `mic_active` in the stats); it does not ask whether an app is watching: softcam's connected flag goes off about 0.5 s after the app closes, but it is also on for an app that only waits for another size, and it does not cover the Windows camera or the mic. Logic in `usage.py` (phone: `UsageLog.kt`, card 02).
 - Logo: "One Pixel", `art/logo/master-white.svg` / `master-black.svg` (approved: scale it, never redraw it). `tools/make_mascot_assets.py` builds every icon from it: white on a cobalt `#2057D4` tile, the mark larger at 48 px and below so the slot and the eyes stay open at 16 px. The logo never follows the theme or the accent. The window icon is `pixe11.ico` (one drawing per size), not the PNG. The bunny in `art/mascot` is the mascot (`mascot-figure.png`, shown while there is no video); `bunny-logo.png` and `head-goggles-logo.*` are earlier logos, kept but not built.
 
+**Connection and pairing** (0.6; `protocol.md` has the wire part):
+- `secure.wrap` does TLS and gives `F`, the SHA-256 of the phone's certificate. `net.PhoneClient` looks the token up by
+  `F` before it sends anything. One thread owns the TLS socket (an SSLSocket breaks with two).
+- `pair_client.py` (no Qt) is the conversation, `pair_flow.PairFlow` runs it for the window with `pair_panel.PairPanel`,
+  `paired.PairedPhones` stores tokens with DPAPI, on the GUI thread only (QSettings).
+- The old protocol needs `allow_old` (Settings, `security/allow_old`, off) and never applies to a saved phone, by name
+  or address (`PairFlow.known`). Keep both rules: a paired phone must not be moved to the unencrypted protocol.
+
 ## Android architecture
 
 - `StreamService` (foreground service) owns the server, the camera and the encoder. `MainActivity` binds to it and shows its state; the stream goes on without it.
 - Threads: streaming state lives on the `phonecam-control` HandlerThread, all Camera2 work on `phonecam-camera`. Server callbacks and the Activity only post to the control thread.
 - Surfaces: `CameraController.open` / `close` and `StreamService.detachPreview` block until the camera stops drawing into a surface that is no longer wanted. Stop the camera before `VideoEncoder.stop`.
 - `net/StreamServer` serves one client: a reader thread, and a writer thread that drains `SendQueue`. The PC drops a connection after 3 s of silence, so STATUS goes out every second.
-- `net/AuthGate.kt` decides when a pairing code may be checked: a lock for each address, a shared limit for all,
+- Pairing (0.6): `net/PhoneIdentity.kt` (key and certificate), `net/PairingSession.kt` (the 2-minute window and the
+  conversation), `net/PairedPcs.kt` (saved PCs, token hashes only), `PairActivity` + `PairScreen.kt` (screen; leaving it
+  closes the window), `QrScanner` (closes its camera before `scanned()`: a paired PC opens the stream's camera).
+- `net/AuthGate.kt` is for the old protocol only. It decides when a pairing code may be checked: a lock for each address, a shared limit for all,
   and a new code after 100 wrong ones.
 - The encoder runs only while a PC is paired; the camera runs while there is an encoder or a visible preview.
 - CONTROL (`camera/ControlHandler`): camera settings go to the running session; `stream` / `switch_camera` restart the stream.

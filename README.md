@@ -40,7 +40,7 @@ then shows the result as a normal camera called **Pixe11**, so any video app can
 | **Photo and record** | F9 and F10 save a PNG or an MP4 of exactly what the camera sends, with the phone mic. |
 | **Framing** | Mirror, flip, rotate, zoom and pan, and aspect bars. |
 | **Fast** | NV12 end to end, colour baked into one table, GPU effects with a CPU fallback. |
-| **Wi-Fi or USB cable** | Phones on the network are found by mDNS; a phone on a USB cable is listed with "USB" and needs no Wi-Fi (USB tethering, or adb). A 4-digit pairing code either way. |
+| **Wi-Fi or USB cable** | Phones on the network are found by mDNS; a phone on a USB cable is listed with "USB" and needs no Wi-Fi (USB tethering, or adb). The stream is encrypted either way; you pair a PC once, with a QR code. |
 | **One-click updates** | Both apps say when a new release is out and update themselves: the PC swaps its program files (your own files stay) and restarts, the phone hands the checked APK to Android's installer. |
 | **One design** | Midnight and Light themes, cobalt accent and Geist type on both PC and phone. |
 
@@ -55,7 +55,7 @@ then shows the result as a normal camera called **Pixe11**, so any video app can
 
 ```
 Android phone (Camera2 + MediaCodec)
-   |  H.264/HEVC video + mic, TCP 4747, 4-digit pairing code
+   |  H.264/HEVC video + mic, TLS on TCP 4747, paired once
    v
 Pixe11 PC app (decode -> transform -> colour -> effects)
    |-> "Pixe11" virtual camera (DirectShow, and a Windows 11 camera)
@@ -71,15 +71,15 @@ Get both apps from the [latest release](https://github.com/1elevenop/Pixe11/rele
   then run **Pixe11.exe**. No Visual Studio or Python needed. `README.txt` in the zip has the details.
 - **Android:** [Pixe11-android.apk](https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-android.apk).
   Open it on the phone to install (Android 9 or newer). It installs over an earlier Pixe11 release build and
-  keeps the pairing code and settings.
+  keeps the paired PCs and settings.
 
 Building from source instead is described below.
 
 ## Quick start
 
 1. Install the Pixe11 camera driver once (in the release zip: **Install cameras.cmd**; from source: [below](#install-the-pixe11-camera-once)) and, for the phone mic, [VB-Cable](https://vb-audio.com/Cable/).
-2. Install the phone app ([download](#download) or [build it](#install-the-phone-app)), open it and press **Start**. Note the 4-digit code.
-3. Run the PC app, pick the phone under "Phones found", type the code and press **Connect**.
+2. Install the phone app ([download](#download) or [build it](#install-the-phone-app)), open it and press **Start**.
+3. Run the PC app, pick the phone under "Phones found", press **Connect**, tap **Pair a PC** on the phone and scan the code on the PC.
 4. In your video app, choose the camera **Pixe11** and the microphone **CABLE Output**.
 
 ## Media kit
@@ -145,8 +145,8 @@ gradlew.bat assembleDebug
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
-Open Pixe11 on the phone and grant camera and microphone permission. The phone shows a 4-digit
-pairing code and starts listening on port 4747 (it also advertises itself over mDNS as `_phonecam._tcp`).
+Open Pixe11 on the phone and grant camera and microphone permission. Press Start: the phone
+listens on port 4747 (it also advertises itself over mDNS as `_phonecam._tcp`).
 "Dim screen" blacks out the display while streaming continues.
 
 ## Run the PC app
@@ -191,20 +191,27 @@ Start / Stop (Connect / Disconnect for the phone) run the chosen source.
 
 ## Pair and connect
 
-1. Start streaming on the phone and note the 4-digit code.
+1. Press Start on the phone.
 2. In Pixe11 choose Source "Phone", pick the phone under "Phones found", or type its address (`host` or `host:port`).
-3. Enter the 4-digit code and press Connect. A wrong code shows "Wrong code - check the code shown on the phone". The code is remembered for next time. After 100 wrong codes the phone shows a new code. The phone screen counts failed attempts.
+3. Press Connect. The first time, Pixe11 shows a QR code. On the phone, tap **Pair a PC** and scan it. The video starts.
 
-   After too many wrong codes the PC says "Too many wrong codes" with the wait:
-   - **One device:** after 5 wrong codes the phone refuses that device for a while. Each further 5 doubles the wait, up to 1 h. This lock is for that device only.
-   - **All devices together:** they get 60 wrong codes, then 1 more every 12 minutes. The last 5 are kept for devices that gave fewer than 2 wrong codes since you pressed Start. A PC that has paired since then does not wait for this limit.
-   - **How long:** the longest single wait is 72 minutes. Another device can use a returned try first; then your PC waits longer.
-   - **Stop and Start on the phone** end the lock of your PC and open the last 5 tries to it again. They give no tries back. If a try is left, your PC can pair at once. If none is left, the next one comes 12 minutes after Start.
+Can't scan? Choose **Compare numbers** on the PC. Both screens then show 6 digits. If they are the same, press
+**They match** on both. After that, Connect needs no code.
+
+**Paired PCs** on the phone lists the PCs that may connect; tap one to remove it. If Pixe11 says "This is not the phone
+you paired", pair again only if you reinstalled Pixe11 on the phone.
+
+### Old versions
+
+Update Pixe11 on the phone and on the PC. A version before 0.6 is not encrypted, so the other side refuses it. If you
+must use one, turn on **Allow old versions (not encrypted)** on the side that has 0.6: on the PC in Settings (the gear),
+on the phone in card 01. Then use the 4-digit code that the phone shows. After 5 wrong codes the phone makes that device
+wait; `SECURITY.md` has the limits.
 
 ### USB cable
 
 No Wi-Fi needed, and nothing goes over the network.
-There are two ways. In both, press Start on the phone, pick it in card 01, type the code, Connect.
+There are two ways. In both, press Start on the phone, pick it in card 01, Connect.
 
 **USB tethering** (simple, no developer mode)
 1. Plug the phone into the PC.
@@ -221,7 +228,7 @@ for IPv6 (one permission prompt); the video stays on the cable. Some mobile plan
 1. On the phone, turn on USB debugging once: Settings › About phone › tap Build number 7 times, then
    Settings › Developer options › USB debugging.
 2. Plug it into the PC. The first time, the phone asks "Allow USB debugging?": tap Allow.
-3. Press Start on the phone. Pixe11 lists it as "<phone> (USB)"; pick it, type the code, Connect.
+3. Press Start on the phone. Pixe11 lists it as "<phone> (USB)"; pick it, Connect.
 
 Pixe11 uses Google's adb tool for USB debugging and finds it in the Android SDK or on PATH. Without it, **USB cable…** in
 card 01 offers to download it from Google (about 7 MB, kept in `%LOCALAPPDATA%\Pixe11\platform-tools`).
@@ -325,7 +332,7 @@ reflects what the selected camera and codec can do.
 - **No audio in Zoom/Meet:** install VB-Cable, and select "CABLE Output" as the microphone. The mic switch in the controls must be on.
 - **Pixe11 camera missing:** run `pc\tools\install_vcam.ps1` (see Install the Pixe11 camera), then restart the app that should see it. "Pixe11 camera is in use by another program" means a second Pixe11 app is already sending to it.
 - **Choppy or growing delay at high settings:** lower bitrate or frame rate; 2160p needs a strong 5 GHz link. Watch the fps/Mbit/s readout and phone temperature/battery in the stats bar.
-- **Privacy:** the phone-to-PC stream is not encrypted. Use Pixe11 on a network you trust, or over a [USB cable](#usb-cable). See `SECURITY.md`.
+- **Privacy:** the phone-to-PC stream is encrypted, except with an [old version](#old-versions) that you allow. See `SECURITY.md`.
 - **USB phone not listed:** check USB debugging is on, unlock the phone and tap Allow on "Allow USB debugging?". Card 01 says which step is missing. Some cables only charge: try another. A phone set to "Charging only" may need "File transfer" mode on some brands.
 - **Packaged exe problems:** read `%LOCALAPPDATA%\Pixe11\pixe11.log`.
 

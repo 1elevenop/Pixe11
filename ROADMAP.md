@@ -88,9 +88,21 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
   H.264 encoder takes 3.3 of 8 cores at 1080p30, 1.8 at 720p30. The cause of the first run was not found
 - ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on the S25 Ultra
 - ✅ v0.5.1 published on 2026-12-23
-- ❌ Encrypted pairing and stream (`SECURITY.md`: the stream is not encrypted)
 
-## Logo "One Pixel" (not released yet)
+## 0.6: secure pairing (built, not released)
+
+Design and plan: `docs/superpowers/specs/2026-12-23-secure-pairing-design.md`, `docs/superpowers/plans/2026-12-23-secure-pairing.md`.
+
+- ✅ TLS on port 4747, pairing by QR code or 6 digits, Paired PCs on the phone, old versions only with a switch (off)
+- ✅ Redmi over adb, 2026-12-24: paired by numbers, reconnected without a code, locking the phone ends the pairing on the
+  PC within 1 s, removing a PC ends its stream, the scanner's camera runs. 1080p30 in a dark room at 15 % battery: 19.6 fps
+  with TLS, 19.5 without, in turns
+- ❌ Scan a real QR code from a monitor (both themes, dim room)
+- ❌ Redmi 1080p30 for 70 s in good light (at least 29 fps), S25 Ultra 1080p60, Wi-Fi break, USB tethering, reinstall
+- ❌ 0.6 with the released 0.5.1 on each side, switch off and on, on real devices
+- ❌ v0.6.0 published
+
+## Logo "One Pixel" (goes out with 0.6)
 
 - ✅ New logo "One Pixel" in cobalt (`art/logo`, the user's choice): PC, phone, README and media kit. The bunny stays as
   the mascot. The slot and the eyes stay open at 16 px
