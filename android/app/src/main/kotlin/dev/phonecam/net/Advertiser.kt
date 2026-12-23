@@ -18,7 +18,7 @@ class Advertiser(ctx: Context, private val log: (String) -> Unit) {
 
     private var current: Registration? = null   // guarded by this
 
-    private inner class Registration(val port: Int, val name: String) : NsdManager.RegistrationListener {
+    private inner class Registration(val port: Int, val name: String, val tls: Boolean) : NsdManager.RegistrationListener {
         var retried = false
         var registered = false
         var cancelled = false
@@ -29,6 +29,7 @@ class Advertiser(ctx: Context, private val log: (String) -> Unit) {
                 serviceName = name
                 serviceType = TYPE
                 port = this@Registration.port
+                if (tls) setAttribute("tls", "1")   // only a hint for the PC's list
             }
             try {
                 nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, this)
@@ -68,10 +69,10 @@ class Advertiser(ctx: Context, private val log: (String) -> Unit) {
         }
     }
 
-    fun start(port: Int, name: String = Build.MODEL) {
+    fun start(port: Int, tls: Boolean, name: String = Build.MODEL) {
         val reg = synchronized(this) {
             if (current != null) return
-            Registration(port, name).also { current = it }
+            Registration(port, name, tls).also { current = it }
         }
         reg.register()
     }

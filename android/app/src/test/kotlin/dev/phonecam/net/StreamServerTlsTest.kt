@@ -299,6 +299,32 @@ class StreamServerTlsTest {
     }
 
     @Test(timeout = 20000)
+    fun aPhoneWithoutAKeyStillRefusesTheOldProtocol() {
+        server.identity = null
+        server.start()
+        val pc = plainPc()
+        pc.auth(codeAuth("1234"))
+        assertRefused(pc, "update_needed")
+        assertFalse(server.clientConnected)
+    }
+
+    @Test(timeout = 20000)
+    fun cutOldEndsOnlyAnOldStream() {
+        allowOld = true
+        server.start()
+        val old = plainPc()
+        old.auth(codeAuth("1234"))
+        assertNotNull(listener.authed.poll(3, TimeUnit.SECONDS))
+        server.cutOld()
+        assertClosed(old)
+        assertNotNull(listener.gone.poll(3, TimeUnit.SECONDS))
+        val pc = pairedPc()
+        server.cutOld()
+        server.sendAudio(1L, ByteArray(4))
+        assertEquals(MsgType.AUDIO, pc.read().first)
+    }
+
+    @Test(timeout = 20000)
     fun otherFirstByteCloses() {
         allowOld = true
         server.start()

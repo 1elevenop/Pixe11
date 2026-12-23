@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Pair a PC": the scanner on the left, what to do on the right. PairActivity decides what is shown. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/pairRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/px_bg"
+    android:orientation="horizontal">
+
+    <FrameLayout
+        android:id="@+id/scanWell"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_margin="@dimen/space_16"
+        android:layout_weight="1"
+        android:background="@drawable/bg_well"
+        android:padding="1dp">
+
+        <dev.phonecam.ui.AspectSurfaceView
+            android:id="@+id/scan"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center" />
+    </FrameLayout>
+
+    <ScrollView
+        android:layout_width="@dimen/panel_width"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:paddingTop="@dimen/space_16"
+            android:paddingEnd="@dimen/space_16"
+            android:paddingBottom="@dimen/space_16">
+
+            <LinearLayout
+                style="@style/Px.SectionHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <ImageView
+                    style="@style/Px.SectionIcon"
+                    android:src="@drawable/ic_lucide_smartphone" />
+
+                <TextView
+                    style="@style/Px.Text.Eyebrow.Section"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Pair a PC" />
+            </LinearLayout>
+
+            <LinearLayout
+                style="@style/Px.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/pairTitle"
+                    style="@style/Px.Text.Display"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="2" />
+
+                <TextView
+                    android:id="@+id/pairDigits"
+                    style="@style/Px.Text.Mono.Display"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_16" />
+
+                <TextView
+                    android:id="@+id/pairText"
+                    style="@style/Px.Text.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_12"
+                    android:layout_marginBottom="@dimen/space_8"
+                    android:accessibilityLiveRegion="polite" />
+
+                <Button
+                    android:id="@+id/pairMatch"
+                    style="@style/Px.Button.Toggle"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/touch_target"
+                    android:layout_marginTop="@dimen/space_8"
+                    android:text="They match" />
+
+                <Button
+                    android:id="@+id/pairAgain"
+                    style="@style/Px.Button.Toggle"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/touch_target"
+                    android:layout_marginTop="@dimen/space_8"
+                    android:text="Try again" />
+
+                <Button
+                    android:id="@+id/pairAllowCamera"
+                    style="@style/Px.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/touch_target"
+                    android:layout_marginTop="@dimen/space_8"
+                    android:text="Allow the camera" />
+
+                <Button
+                    android:id="@+id/pairCancel"
+                    style="@style/Px.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/touch_target"
+                    android:layout_marginTop="@dimen/space_8"
+                    android:text="Cancel" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

@@ -68,9 +68,17 @@ fun sharedTriesUsed(ctx: Context, wallNow: Long): Int {
     return AuthGate.usedAtStart(used, savedAt, wallNow)
 }
 
+/** "Allow old versions": PC apps before 0.6 may connect with the code, unencrypted. Off until the user turns it on. */
+fun loadAllowOld(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ALLOW_OLD, false)
+
+fun saveAllowOld(ctx: Context, on: Boolean) {
+    prefs(ctx).edit().putBoolean(KEY_ALLOW_OLD, on).apply()
+}
+
 internal fun prefs(ctx: Context) = ctx.getSharedPreferences("phonecam", Context.MODE_PRIVATE)
 
 private const val KEY_CODE = "pairing_code"
+private const val KEY_ALLOW_OLD = "allow_old"
 private const val KEY_FAILURES = "pairing_failures"
 private const val KEY_SHARED_USED = "pairing_shared_used"
 private const val KEY_SHARED_USED_AT = "pairing_shared_used_at"

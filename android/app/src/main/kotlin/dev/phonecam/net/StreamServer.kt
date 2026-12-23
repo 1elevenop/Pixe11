@@ -67,7 +67,7 @@ interface ServerListener {
  *
  * With an [identity] the first byte picks the protocol: TLS (the same frames inside, AUTH with the token of a
  * paired PC, or PAIR), or the old unencrypted one with the pairing code, only while [allowOld]. Without an
- * identity (this phone could not make a key) there is only the old one.
+ * identity (this phone could not make a key) there is only the old one, and [allowOld] still decides.
  *
  * [pairing] has the pairing window and, in its `pcs`, the paired PCs; null: no PC can pair or use TLS. A PC that
  * was just paired goes on as the current client on the same connection. While it pairs, its writer thread sends
@@ -334,7 +334,7 @@ class StreamServer(
                         pc = findPc(payload)
                         if (pc != null) null else JSONObject().put("reason", "not_paired")
                     }
-                    id == null || allowOld() -> checkAuth(payload, address)
+                    allowOld() -> checkAuth(payload, address)
                     else -> JSONObject().put("reason", "update_needed")   // whatever the code: not a wrong one
                 }
                 if (verdict != null) {
@@ -474,6 +474,13 @@ class StreamServer(
         log("client authed")
         listener.onClientAuthed()
         listener.onKeyframeNeeded()
+    }
+
+    /** "Allow old versions" was turned off: ends the stream of a PC that uses the old protocol. */
+    fun cutOld() {
+        val c = synchronized(lock) { current?.takeIf { it.pcId == null } } ?: return
+        log("old versions are not allowed any more, closing the connection")
+        c.cut()
     }
 
     /** Ends the stream of a PC that was removed from the list. */

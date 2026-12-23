@@ -23,7 +23,7 @@ log = logging.getLogger("phonecam.pair_flow")
 
 ADDRESSES = "paired_at"  # setting: address -> F, as JSON
 MAX_ADDRESSES = 50
-OPEN_ON_PHONE = "On the phone, tap Pair a PC, then Compare numbers."
+OPEN_ON_PHONE = "On the phone, tap Pair a PC. The same number then shows on both."
 PROBLEMS = {
     "cancelled": "Pairing was cancelled on the phone. Nothing was saved.",
     "wrong": "The check between the phone and this PC failed. Nothing was saved. If it happens again, "

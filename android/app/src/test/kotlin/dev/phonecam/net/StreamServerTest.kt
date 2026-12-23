@@ -65,7 +65,7 @@ class StreamServerTest {
     private val listener = FakeListener()
     private var now = 0L
     private val server = StreamServer(
-        port = 0, code = "1234", listener = listener, authTimeoutMs = 500, clock = { now }
+        allowOld = { true }, port = 0, code = "1234", listener = listener, authTimeoutMs = 500, clock = { now }
     )
     private val clients = mutableListOf<TestClient>()
 
@@ -350,7 +350,7 @@ class StreamServerTest {
     @Test(timeout = 20000)
     fun pairedAddressReconnectsWhileTheSharedLimitIsUsedUp() {
         val s2 = StreamServer(
-            port = 0, code = "1234", listener = listener, clock = { now }, gate = AuthGate(burst = 2, reserve = 0),
+            allowOld = { true }, port = 0, code = "1234", listener = listener, clock = { now }, gate = AuthGate(burst = 2, reserve = 0),
         )
         fun answer(code: String, from: String): MsgType {
             val c = client(s2.localPort, from)
@@ -373,7 +373,7 @@ class StreamServerTest {
     /** A server that starts [offMs] after [used] shared tries were saved. [block] gets the answer to a code. */
     private fun afterRestart(used: Int, offMs: Long, block: ((code: String, from: String) -> Pair<MsgType, String>) -> Unit) {
         val gate = AuthGate(initialUsed = AuthGate.usedAtStart(used, savedAt = 0, wallNow = offMs), startedAt = now)
-        val s2 = StreamServer(port = 0, code = "1234", listener = listener, clock = { now }, gate = gate)
+        val s2 = StreamServer(allowOld = { true }, port = 0, code = "1234", listener = listener, clock = { now }, gate = gate)
         try {
             s2.start()
             block { code, from ->
@@ -431,7 +431,7 @@ class StreamServerTest {
                 reported.countDown()
             }
         }
-        val s2 = StreamServer(port = 0, code = "1234", listener = slow, clock = { now })
+        val s2 = StreamServer(allowOld = { true }, port = 0, code = "1234", listener = slow, clock = { now })
         try {
             s2.start()
             val c = client(s2.localPort)
@@ -446,7 +446,7 @@ class StreamServerTest {
     /** The AUTH_FAIL reasons that [n] wrong codes get, all sent at the same moment from one address. */
     private fun reasonsForParallelWrongCodes(n: Int, gate: AuthGate): List<String> {
         val wide = StreamServer(
-            port = 0, code = "1234", listener = listener, authTimeoutMs = 15_000, clock = { now },
+            allowOld = { true }, port = 0, code = "1234", listener = listener, authTimeoutMs = 15_000, clock = { now },
             gate = gate, maxPreAuthPerAddress = n,
         )
         wide.start()
@@ -510,7 +510,7 @@ class StreamServerTest {
     fun codeRotatesAfterTwentyFailures() {
         listener.nextCode = "5678"
         val s2 = StreamServer(
-            port = 0, code = "1234", listener = listener, clock = { now }, gate = AuthGate(rotateAfter = 20),
+            allowOld = { true }, port = 0, code = "1234", listener = listener, clock = { now }, gate = AuthGate(rotateAfter = 20),
         )
         fun answer(code: String): Pair<MsgType, String> {
             val c = client(s2.localPort)
@@ -542,7 +542,7 @@ class StreamServerTest {
                 return "5678"
             }
         }
-        val s2 = StreamServer(port = 0, code = "1234", listener = slow, clock = { now }, gate = AuthGate(rotateAfter = 1))
+        val s2 = StreamServer(allowOld = { true }, port = 0, code = "1234", listener = slow, clock = { now }, gate = AuthGate(rotateAfter = 1))
         try {
             s2.start()
             client(s2.localPort).auth("0000")
@@ -559,7 +559,7 @@ class StreamServerTest {
 
     @Test(timeout = 10000)
     fun silentConnectionsFromOneAddressDoNotBlockAnother() {
-        val s2 = StreamServer(port = 0, code = "1234", listener = listener, authTimeoutMs = 8000)
+        val s2 = StreamServer(allowOld = { true }, port = 0, code = "1234", listener = listener, authTimeoutMs = 8000)
         try {
             s2.start()
             repeat(2) { client(s2.localPort, "127.0.0.2") }
@@ -575,7 +575,7 @@ class StreamServerTest {
     @Test(timeout = 20000)
     fun answeredConnectionFreesItsPlaceBeforeTheAnswer() {
         val s2 = StreamServer(
-            port = 0, code = "1234", listener = listener, clock = { now }, maxPreAuthPerAddress = 1,
+            allowOld = { true }, port = 0, code = "1234", listener = listener, clock = { now }, maxPreAuthPerAddress = 1,
             gate = AuthGate(burst = 1000, newThrottle = { AuthThrottle(failuresPerLockout = 1000) }),
         )
         try {
@@ -592,7 +592,7 @@ class StreamServerTest {
 
     @Test(timeout = 10000)
     fun seventeenthSilentConnectionIsClosed() {
-        val s2 = StreamServer(port = 0, code = "1234", listener = listener, authTimeoutMs = 8000)
+        val s2 = StreamServer(allowOld = { true }, port = 0, code = "1234", listener = listener, authTimeoutMs = 8000)
         try {
             s2.start()
             val silent = List(16) { client(s2.localPort, "127.0.0.${it / 2 + 2}") }
@@ -610,7 +610,7 @@ class StreamServerTest {
 
     @Test(timeout = 10000)
     fun oversizePreAuthHeaderIsRejectedWithoutReadingBody() {
-        val s2 = StreamServer(port = 0, code = "1234", listener = listener, authTimeoutMs = 5000)
+        val s2 = StreamServer(allowOld = { true }, port = 0, code = "1234", listener = listener, authTimeoutMs = 5000)
         try {
             s2.start()
             val c = client(s2.localPort)

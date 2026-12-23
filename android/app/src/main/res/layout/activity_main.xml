@@ -229,18 +229,27 @@
                         android:text="Turn on USB tethering"
                         android:visibility="gone" />
 
-                    <TextView
-                        style="@style/Px.Text.Eyebrow.Field"
-                        android:layout_width="wrap_content"
+                    <!-- Only while old versions are allowed: the new pairing has no code -->
+                    <LinearLayout
+                        android:id="@+id/codeRow"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_16"
-                        android:text="Pairing code" />
+                        android:orientation="vertical"
+                        android:visibility="gone">
 
-                    <TextView
-                        android:id="@+id/code"
-                        style="@style/Px.Text.Mono.Display"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" />
+                        <TextView
+                            style="@style/Px.Text.Eyebrow.Field"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_16"
+                            android:text="Code for old versions" />
+
+                        <TextView
+                            android:id="@+id/code"
+                            style="@style/Px.Text.Mono.Display"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/status"
@@ -258,6 +267,30 @@
                         android:layout_height="@dimen/touch_target"
                         android:text="Start" />
 
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_8"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/pair"
+                            style="@style/Px.Button.Secondary"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/touch_target"
+                            android:layout_weight="1"
+                            android:text="Pair a PC" />
+
+                        <Button
+                            android:id="@+id/pairedPcs"
+                            style="@style/Px.Button.Secondary"
+                            android:layout_width="0dp"
+                            android:layout_height="@dimen/touch_target"
+                            android:layout_marginStart="@dimen/space_8"
+                            android:layout_weight="1"
+                            android:text="Paired PCs" />
+                    </LinearLayout>
+
                     <Button
                         android:id="@+id/dim"
                         style="@style/Px.Button.Secondary"
@@ -265,6 +298,15 @@
                         android:layout_height="@dimen/touch_target"
                         android:layout_marginTop="@dimen/space_8"
                         android:text="Dim screen" />
+
+                    <Switch
+                        android:id="@+id/allowOld"
+                        style="@style/Px.Switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_8"
+                        android:minHeight="@dimen/touch_target"
+                        android:text="Allow old versions (not encrypted)" />
                 </LinearLayout>
 
                 <!-- 02 Send to PC -->

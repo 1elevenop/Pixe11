@@ -94,6 +94,12 @@ class StreamService : Service() {
         private set
     lateinit var pairing: PairingSession
         private set
+    /** "Allow old versions" as stored. Read by the server's threads. */
+    @Volatile private var allowOld = false
+
+    /** This phone has no key, so no PC can pair or connect encrypted. */
+    @Volatile var noTls = false
+        private set
     private lateinit var server: StreamServer
     private lateinit var camera: CameraController
     private lateinit var wifi: WifiAddressWatcher
@@ -182,7 +188,7 @@ class StreamService : Service() {
         server.clientConnected && audio != null -> "Streaming mic only"
         server.clientConnected -> "Connected, sending nothing"
         else -> "Waiting for PC"
-    } + failedPairings.let { n -> if (n > 0) "  ·  $n failed pairing attempt${if (n == 1) "" else "s"}" else "" })
+    } + (if (server.clientConnected && server.currentPcId == null) "  ·  not encrypted" else "") + failedPairings.let { n -> if (n > 0) "  ·  $n failed pairing attempt${if (n == 1) "" else "s"}" else "" })
 
     private val listener = object : ServerListener {
         override fun onClientAuthed() {
@@ -255,6 +261,7 @@ class StreamService : Service() {
     override fun onCreate() {
         super.onCreate()
         code = pairingCode(this)
+        allowOld = loadAllowOld(this)
         failedPairings = pairingFailures(this)
         cameraManager = getSystemService(CameraManager::class.java)
         sending = loadSending(this)
@@ -278,9 +285,8 @@ class StreamService : Service() {
         pairedPcs = PairedPcs(PrefsPcStorage(prefs(this)), ::log)
         pairing = PairingSession(pairedPcs, { Build.MODEL }, SystemClock::elapsedRealtime, ::log)
         // elapsedRealtime also runs in deep sleep, so a wait ends when the PC was told that it ends.
-        // allowOld: every PC app is still the old one; the switch for it is Task 8 of the 0.6 plan.
         server = StreamServer(
-            PORT, code, listener, ::log, gate = gate, clock = SystemClock::elapsedRealtime, allowOld = { true }, pairing = pairing,
+            PORT, code, listener, ::log, gate = gate, clock = SystemClock::elapsedRealtime, allowOld = { allowOld }, pairing = pairing,
         )
         advertiser = Advertiser(this, ::log)
         wifi = WifiAddressWatcher(this) { main.post { refresh() } }
@@ -322,12 +328,13 @@ class StreamService : Service() {
                     PhoneIdentity.load(::log)   // the first time it makes the key: not on the main thread
                 } catch (e: Exception) {
                     log("no TLS, making or reading the key failed: $e")
+                    noTls = true
                     null
                 }
                 try {
                     server.start()
                     serverError = null
-                    advertiser.start(PORT)
+                    advertiser.start(PORT, tls = !noTls)
                 } catch (e: Exception) {
                     serverError = "Port $PORT unavailable: ${e.message}"
                     log(serverError!!)
@@ -382,6 +389,13 @@ class StreamService : Service() {
         } else {
             applyCameraTargets()   // no PC: only the preview follows the camera switch
         }
+        main.post { refresh() }
+    }
+
+    /** The Activity has already stored it. Off: a PC that is connected that way is cut off. */
+    fun setAllowOld(on: Boolean) = post("allow old") {
+        allowOld = on
+        if (!on) server.cutOld()
         main.post { refresh() }
     }
 
@@ -806,7 +820,7 @@ class StreamService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("${address ?: "USB cable only"}  ·  code $code")
+            .setContentTitle("${address ?: "USB cable only"}${if (allowOld) "  ·  code $code" else ""}")
             .setContentText(statusLine())
             .setOngoing(true)
             .setContentIntent(open)
