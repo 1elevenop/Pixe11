@@ -96,10 +96,13 @@ Design and plan: `docs/superpowers/specs/2026-12-23-secure-pairing-design.md`, `
 - ✅ TLS on port 4747, pairing by QR code or 6 digits, Paired PCs on the phone, old versions only with a switch (off)
 - ✅ Redmi over adb, 2026-12-24: paired by numbers, reconnected without a code, locking the phone ends the pairing on the
   PC within 1 s, removing a PC ends its stream, the scanner's camera runs. 1080p30 in a dark room at 15 % battery: 19.6 fps
-  with TLS, 19.5 without, in turns
+  with TLS, 19.5 without, in turns; the released 0.5.1 app gave 18.2 right after, so 0.6 is not slower
+- ✅ 0.6 with the released 0.5.1 on the Redmi, each side: refused with the switch off, streams with it on
+- ✅ Network check over Wi-Fi: 7.8 MB of pairing and stream, no JSON, token, name or H.264 start code readable
+- ✅ The packaged PC app starts, speaks TLS 1.3 and shows the code
 - ❌ Scan a real QR code from a monitor (both themes, dim room)
 - ❌ Redmi 1080p30 for 70 s in good light (at least 29 fps), S25 Ultra 1080p60, Wi-Fi break, USB tethering, reinstall
-- ❌ 0.6 with the released 0.5.1 on each side, switch off and on, on real devices
+- ❌ Review of the security part by a fresh reviewer
 - ❌ v0.6.0 published
 
 ## Logo "One Pixel" (goes out with 0.6)
