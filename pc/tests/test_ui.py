@@ -210,8 +210,9 @@ def test_window_streams_from_fake_phone(qapp, settings, fake_phone):
     try:
         assert pump(qapp, win.preview.has_frame, 5.0)
         assert pump(qapp, lambda: "fps" in win.fps_label.text() and "--" not in win.fps_label.text(), 3.0)
+        # on a slow PC the first stats come before the first frame, so before the camera opens
+        assert pump(qapp, lambda: win.vcam_label.text() == "Virtual camera: Fake Cam", 5.0), win.vcam_label.text()
         assert win.state_label.text() == "Streaming"
-        assert win.vcam_label.text() == "Virtual camera: Fake Cam"
         # the signal path shows the real stream, and its links flow only while video does
         path = win.signal_path
         assert path.flowing and win.state_dot.property("tone") == "live"
