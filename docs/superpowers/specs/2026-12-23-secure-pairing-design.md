@@ -1,6 +1,6 @@
 # Secure pairing and encrypted stream (Pixe11 0.6)
 
-Status: draft, waiting for approval. Date: 2026-12-23.
+Status: approved by the user on 2026-12-23.
 
 ## Why
 
