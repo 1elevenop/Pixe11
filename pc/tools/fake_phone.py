@@ -7,11 +7,13 @@ Probe a server:   uv run python tools/fake_phone.py --probe 127.0.0.1:4747
 import argparse
 import hashlib
 import json
+import os
 import socket
 import ssl
 import sys
 import threading
 import time
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 
@@ -20,6 +22,7 @@ if __package__ in (None, ""):  # run as a script: make `phonecam` importable
 
 import av  # noqa: E402
 
+from phonecam import pairing  # noqa: E402
 from phonecam.protocol import (  # noqa: E402
     FrameReader,
     MsgType,
@@ -200,6 +203,8 @@ class _Session:
             self._secure = True
         while True:
             for msg_type, payload in self._recv_messages(reader):
+                if msg_type == MsgType.PAIR and self._secure:
+                    return self._pair(json.loads(payload), reader)
                 if msg_type != MsgType.AUTH:
                     continue
                 try:
@@ -214,6 +219,83 @@ class _Session:
                     return True
                 self._send(encode_json(MsgType.AUTH_FAIL, refused))
                 return False
+
+    def _pair(self, start: dict, reader: FrameReader) -> bool:
+        """The phone's side of pairing, as PairingSession.kt. True: paired, and AUTH_OK is sent."""
+        phone = self._phone
+        phone.pair_starts.append(start)
+        self._conn.settimeout(None)
+        inbox: list[dict] = []
+        gone = threading.Event()
+
+        def read() -> None:  # so that a wait for the user also sees the PC leave
+            try:
+                while not gone.is_set():
+                    for msg_type, payload in self._recv_messages(reader):
+                        if msg_type != MsgType.PAIR:
+                            gone.set()
+                            return
+                        inbox.append(json.loads(payload))
+            except (OSError, ProtocolError, ValueError):
+                gone.set()
+
+        def say(**msg) -> None:
+            msg = phone.tamper(msg)
+            if msg is None:  # the link breaks here
+                self.close()
+                raise ConnectionError("dropped by the test")
+            self._send(encode_json(MsgType.PAIR, msg))
+
+        def wait(ready) -> None:
+            while not ready():
+                if any(m.get("step") == "fail" for m in inbox):
+                    phone.pair_fails.append(inbox[-1]["reason"])
+                    raise ConnectionError("the PC gave up")
+                if gone.is_set() or self.closed.is_set():
+                    raise ConnectionError("the PC is gone")
+                if not phone.window.is_set():
+                    say(step="fail", reason="cancelled")
+                    raise ConnectionError("the window was closed")
+                time.sleep(0.005)
+
+        def expect(step: str) -> dict:
+            wait(lambda: any(m.get("step") != "fail" for m in inbox))
+            msg = inbox.pop(0)
+            if msg.get("step") != step:
+                raise ConnectionError(f"{msg.get('step')} instead of {step}")
+            return msg
+
+        if not phone.window.is_set():
+            self._send(encode_json(MsgType.PAIR, {"step": "fail", "reason": "closed"}))
+            return False
+        threading.Thread(target=read, name="fakephone-pair", daemon=True).start()
+        f, nh = phone.fingerprint, os.urandom(32)
+        if start["how"] == "qr":
+            np = bytes.fromhex(start["np"])
+            say(step="nonce", nh=nh.hex(), name=phone.name)
+            mac = bytes.fromhex(expect("proof")["mac"])
+            wait(lambda: phone.scanned is not None)
+            if mac != pairing.proof(phone.scanned, "pc", f, np, nh):
+                say(step="fail", reason="wrong")
+                return False
+            say(step="proof", mac=pairing.proof(phone.scanned, "phone", f, np, nh).hex())
+            expect("ok")
+        else:
+            say(step="commit", commit=pairing.commit(nh).hex())
+            np = bytes.fromhex(expect("nonce")["np"])
+            phone.digits = pairing.digits(f, np, nh)
+            say(step="nonce", nh=nh.hex(), name=phone.name)
+            expect("ok")
+            wait(phone.digits_ok.is_set)
+        token = os.urandom(32)
+        say(step="token", token=token.hex())
+        phone.tokens[token] = start["name"]
+        if gone.wait(phone.auth_ok_delay):  # the PC left before it was sure: the real phone forgets it
+            del phone.tokens[token]
+            return False
+        self._send(encode(MsgType.AUTH_OK, b""))
+        gone.wait(5)  # our PC app connects again; the reader above has this connection
+        return False
 
     def _refusal(self, msg: dict) -> dict | None:
         """The AUTH_FAIL payload for this AUTH, or None when it is right."""
@@ -371,6 +453,16 @@ class FakePhone:
         self.auth_fail: dict = {"reason": "bad_code"}  # AUTH_FAIL payload for a wrong code
         self.rotation: int | None = None  # STATUS "rotation" (None: omitted, like an old phone)
         self.first_hello: bytes | None = None  # raw HELLO payload for the next session only
+        # Pairing: `window` is "Pair a PC" open on the phone; `scanned` and `digits_ok` are what its user does.
+        self.name = "Fake phone"
+        self.window = threading.Event()
+        self.scanned: bytes | None = None  # the secret of the QR code
+        self.digits: str | None = None  # what the phone shows
+        self.digits_ok = threading.Event()
+        self.pair_starts: list[dict] = []
+        self.pair_fails: list[str] = []  # the reasons a PC gave
+        self.tamper: Callable[[dict], dict | None] = lambda msg: msg  # changes a PAIR message; None drops the link
+        self.auth_ok_delay = 0.0
         self._listener: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
         self._session: _Session | None = None

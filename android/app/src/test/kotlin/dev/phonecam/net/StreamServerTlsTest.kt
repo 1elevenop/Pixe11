@@ -730,6 +730,8 @@ class StreamServerTlsTest {
         pc.auth(tokenAuth(hex(token)))
         assertClosed(pc)
         assertNull(listener.authed.poll())
+        val end = System.nanoTime() + 3_000_000_000   // the socket closes a moment before the server lets go of the client
+        while (server.clientConnected && System.nanoTime() < end) Thread.sleep(5)
         assertFalse(server.clientConnected)
     }
 

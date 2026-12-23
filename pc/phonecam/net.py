@@ -149,6 +149,40 @@ class _Outbox:
             self._wake.close()
 
 
+def connect(host: str, port: int, stopped: Callable[[], bool]) -> socket.socket:
+    """Like socket.create_connection with CONNECT_TIMEOUT, but it looks at `stopped` every POLL_S (a blocking connect
+    cannot be interrupted, which froze Disconnect for seconds). The socket is non-blocking."""
+    deadline = time.monotonic() + CONNECT_TIMEOUT
+    error: OSError | None = None
+    for family, type_, proto, _, addr in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+        sock = socket.socket(family, type_, proto)
+        try:
+            sock.setblocking(False)
+            rc = sock.connect_ex(addr)
+            if rc not in _IN_PROGRESS:
+                raise OSError(rc, f"connect failed ({rc})")
+            while True:
+                if stopped():
+                    raise ConnectionError("stopped")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("connect timed out")
+                _, writable, failed = select.select([], [sock], [sock], min(POLL_S, remaining))
+                if writable or failed:
+                    err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                    if err:
+                        raise OSError(err, f"connect failed ({err})")
+                    break
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            return sock
+        except OSError as e:
+            error = e
+            sock.close()
+            if stopped():
+                break
+    raise error or OSError(f"cannot resolve {host}")
+
+
 class PhoneClient:
     """`token_for(F)` gives the token for the phone whose certificate has the SHA-256 `F`, or None: not paired. It runs
     on the client's thread, for every connection.
@@ -263,37 +297,7 @@ class PhoneClient:
                 return
 
     def _connect(self, stop: threading.Event) -> socket.socket:
-        """Like socket.create_connection with CONNECT_TIMEOUT, but it looks at `stop` every POLL_S (a blocking connect
-        cannot be interrupted, which froze Disconnect for seconds). The socket is non-blocking."""
-        deadline = time.monotonic() + CONNECT_TIMEOUT
-        error: OSError | None = None
-        for family, type_, proto, _, addr in socket.getaddrinfo(self._host, self._port, type=socket.SOCK_STREAM):
-            sock = socket.socket(family, type_, proto)
-            try:
-                sock.setblocking(False)
-                rc = sock.connect_ex(addr)
-                if rc not in _IN_PROGRESS:
-                    raise OSError(rc, f"connect failed ({rc})")
-                while True:
-                    if stop.is_set():
-                        raise ConnectionError("stopped")
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise TimeoutError("connect timed out")
-                    _, writable, failed = select.select([], [sock], [sock], min(POLL_S, remaining))
-                    if writable or failed:
-                        err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
-                        if err:
-                            raise OSError(err, f"connect failed ({err})")
-                        break
-                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                return sock
-            except OSError as e:
-                error = e
-                sock.close()
-                if stop.is_set():
-                    break
-        raise error or OSError(f"cannot resolve {self._host}")
+        return connect(self._host, self._port, stop.is_set)
 
     def _open(self, stop: threading.Event) -> tuple[ssl.SSLSocket, bytes] | None:
         """Connects with TLS: the socket and F. None: the phone is there, but it is an old one.
