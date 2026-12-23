@@ -38,7 +38,7 @@
 | `pc/phonecam/pairing.py` | proofs, digits, QR text (no I/O) |
 | `pc/phonecam/secure.py` | TLS context, connect and check `F`, pairing conversation |
 | `pc/phonecam/paired.py` | saved phones, DPAPI |
-| `pc/phonecam/pair_panel.py` | QR and digits panel in card 01 |
+| `pc/phonecam/pair_panel.py` | QR and digits panel over the preview |
 | `android/.../net/PairingProof.kt` | proofs, digits, QR text |
 | `android/.../net/PhoneIdentity.kt` | key, certificate, `SSLContext`, `F` |
 | `android/.../net/PairingSession.kt` | pairing window and conversation |
@@ -66,16 +66,9 @@ Old protocol refused: AUTH_FAIL `{"reason":"update_needed"}`.
 
 ---
 
-### Task 0: Throwaway checks (decide before building)
+### Task 0: Throwaway checks (done 2026-12-23)
 
-**Files:** scratch only; write the results into the spec, section "Check before the build".
-
-- [ ] **Step 1:** Phone test app: `SSLServerSocket` with an EC P-256 key from `AndroidKeyStore` (`PURPOSE_SIGN`, digests NONE and SHA-256); connect with Python `ssl`. Run on the Redmi and an Android 9 emulator. Pass: handshake on both. Fail: a software EC key, encrypted with an AES key from the KeyStore.
-- [ ] **Step 2:** Python: one `SSLSocket`, one thread in `recv`, another sends a command every 50 ms while 35 Mbit/s arrives for 60 s. Pass: p99 send under 20 ms, no errors. Fail: one thread owns the socket, non-blocking, with a send queue; use that in Task 3.
-- [ ] **Step 3:** Redmi, 1080p30, 70 s, plain against TLS (`.claude/phone-tests/measure_link.py`). Pass: at least 29 fps and added delay under 50 ms.
-- [ ] **Step 4:** Close the phone's TLS socket from another thread while a write is blocked. Pass: returns within 1 s. Fail: close the plain socket below it first.
-- [ ] **Step 5:** ZXing on 1280x720 Y planes from a monitor, both themes, dim room. Pass: read within 2 s at 30-60 cm.
-- [ ] **Step 6:** Write results and choices into the spec, commit. **Stop and show the user if a fallback changes what they see.**
+Results are in the spec. Scripts and the test app: `.claude/spikes-0.6` in the main folder (not in git). The tasks below use the outcome.
 
 ### Task 1: Proofs, digits and QR text
 
@@ -107,7 +100,7 @@ Old protocol refused: AUTH_FAIL `{"reason":"update_needed"}`.
 
 - [ ] **Step 1: Failing tests:** `tlsClientHelloStartsTls`; `oldAuthIsRefusedWithUpdateNeeded` (allowOld false); `oldAuthWorksWhenAllowed`; `tls12WithoutEcdheIsRefused`; `otherFirstByteCloses`; `slowHandshakeEndsAtTheAuthTimeout`; `stopReturnsWithin2sDuringTlsWrite`.
 - [ ] **Step 2:** Run `--tests "dev.phonecam.net.StreamServerTlsTest"`, expect failures.
-- [ ] **Step 3:** In `handle`, read one byte with the auth deadline running. `0x16`: wrap with `SSLSocketFactory.createSocket(socket, consumedInputStream, true)`, `useClientMode = false`, protocols and ciphers from Global Constraints. `0x02`: the old path when `allowOld()`. All later code uses the wrapped socket; the existing connection limits stay.
+- [ ] **Step 3:** In `handle`, look at the first byte with the auth deadline running. Do not consume it: Android has no `createSocket(socket, consumed, true)`. Peek with `ParcelFileDescriptor.fromSocket(s)`, `Os.poll` and `Os.recvfrom(MSG_PEEK)`, behind an interface `FirstByte { fun peek(s: Socket): Int }` so that JVM tests can replace it. Below API 29 that descriptor IS the socket's: keep it in `Client` until the socket is closed; from API 29 close it at once. `0x16`: `context.socketFactory.createSocket(s, host, port, true)`, `useClientMode = false`. Only TLSv1.2 and TLSv1.3; only `TLS_AES_*`, `TLS_CHACHA20_*` and `TLS_ECDHE_ECDSA_*` with GCM or CHACHA20 (the defaults accept CBC). A new `SSLContext` for each connection (a shared one resumes TLS 1.2). Key: `secp256r1`, `PURPOSE_SIGN`, digests NONE and SHA-256, with an `X509ExtendedKeyManager` that returns the alias for `EC`, `EC_EC` and `ECDSA`. Close the plain socket first, then the TLS one, everywhere (`Client.close`, `stop`, auth timer); `sockets` holds the plain ones. `0x02`: the old path when `allowOld()`. All later code uses the wrapped socket; the existing connection limits stay.
 - [ ] **Step 4:** New tests and the whole of `StreamServerTest` pass. **Step 5:** Commit.
 
 ### Task 3: The PC speaks TLS
@@ -116,9 +109,9 @@ Old protocol refused: AUTH_FAIL `{"reason":"update_needed"}`.
 
 **Produces:** `wrap(sock: socket.socket) -> tuple[ssl.SSLSocket, bytes]` (socket and `F`); `PhoneClient(host, port, listener, *, token_for: Callable[[bytes], bytes | None], code: str = "", allow_old: bool = False)`; new states `"not_paired"` and `"update_needed"`; `FakePhone(tls=True, tokens={...})`.
 
-- [ ] **Step 1: Failing tests:** `test_stream_over_tls`; `test_token_is_never_sent_to_an_unknown_certificate` (the fake phone records every byte); `test_not_paired_stops_without_retry`; `test_old_phone_gives_update_needed`; `test_paired_phone_is_never_reached_without_tls` (fake phone answers in the old protocol, `allow_old=True`); `test_reconnect_after_a_dropped_link`; `test_stop_during_the_handshake_returns_within_1s`.
+- [ ] **Step 1: Failing tests:** `test_stream_over_tls`; `test_token_is_never_sent_to_an_unknown_certificate` (the fake phone records every byte); `test_not_paired_stops_without_retry`; `test_old_phone_gives_update_needed`; `test_paired_phone_is_never_reached_without_tls` (fake phone answers in the old protocol, `allow_old=True`); `test_reconnect_after_a_dropped_link`; `test_stop_during_the_handshake_returns_within_1s`; `test_commands_under_load` (30 s, a command every 5 ms, none lost); `test_quiet_link_ends_after_the_idle_timeout`; `test_peer_that_stops_reading_does_not_block_the_window`; `test_no_plain_bytes_after_the_handshake` (stop while sending); `test_queued_commands_do_not_survive_a_reconnect`.
 - [ ] **Step 2:** Run `tests/test_secure.py`, expect failures.
-- [ ] **Step 3:** `SSLContext(PROTOCOL_TLS_CLIENT)`, `check_hostname=False`, `verify_mode=CERT_NONE`, `getpeercert(binary_form=True)` hashed for `F`. Look the token up by `F`; none: state `not_paired`. Threading as decided in Task 0.
+- [ ] **Step 3:** `SSLContext(PROTOCOL_TLS_CLIENT)`, `check_hostname=False`, `verify_mode=CERT_NONE`, `getpeercert(binary_form=True)` hashed for `F`. Look the token up by `F`; none: state `not_paired`. One thread owns the TLS socket: non-blocking, a send queue for each session, a socket pair to wake it, `select`. Read until want-read before `select`, at most 16 reads before a send gets its turn, AUTH through the queue. `send_control` returns True for "queued". `stop()` only sets the flag and wakes the thread. The handshake is non-blocking and checks the flag. Reference: `.claude/spikes-0.6/pc/client.py`.
 - [ ] **Step 4:** `tests/test_secure.py tests/test_net.py tests/test_pipeline.py` pass. **Step 5:** Commit.
 
 ### Task 4: Pairing on the phone
@@ -155,8 +148,8 @@ Old protocol refused: AUTH_FAIL `{"reason":"update_needed"}`.
 
 **Produces:** `class QrReader { fun read(y: ByteArray, width: Int, height: Int, stride: Int): String? }`.
 
-- [ ] **Step 1: Failing tests:** the panel shows the QR first, black on white in both themes; it renews `S` after 2 minutes; "Can't scan? Compare numbers" switches; `QrReader` reads a segno PNG (test resource) upright and turned by 90 degrees, and returns null for noise.
-- [ ] **Step 2:** Expect failures. **Step 3:** The scanner uses the back camera only while no PC streams. Permission refused, camera busy or no camera: say why and show the digits way.
+- [ ] **Step 1: Failing tests:** the panel shows the QR first, black on white in both themes, level M, with a 4-module quiet zone, at least 385 px wide with it; it renews `S` after 2 minutes; "Can't scan? Compare numbers" switches; `QrReader` reads a segno PNG (test resource) upright and turned by 90 degrees, and returns null for noise.
+- [ ] **Step 2:** Expect failures. **Step 3:** The scanner uses the back camera only while no PC streams: 1280x720, the newest frame only, the centre 720x720, `QRCodeReader` with `HybridBinarizer`, then `GlobalHistogramBinarizer`. Permission refused, camera busy or no camera: say why and show the digits way.
 - [ ] **Step 4:** Tests pass; scan on the Redmi in both themes and a dim room, and with the permission refused. **Step 5:** Commit.
 
 ### Task 8: Old versions

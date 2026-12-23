@@ -40,7 +40,8 @@ middle can pass the code on).
 
 **First time**
 1. The phone shows "Press Start", then its address and **Pair a PC**.
-2. On the PC the user picks the phone and clicks Connect. Card 01 shows a QR code and "Can't scan? Compare numbers".
+2. On the PC the user picks the phone and clicks Connect. A panel over the preview shows a QR code
+   (card 01 is too narrow for one that scans well) and "Can't scan? Compare numbers".
 3. On the phone the user taps **Pair a PC** and points it at the QR code. The video starts.
 
 **Without scanning:** both screens show the same 6 digits, the PC's name (on the phone) and the phone's name (on the PC),
@@ -98,15 +99,17 @@ its lockouts stay only for the old protocol, and the code is hidden while the sw
 - Phone: ZXing core (Apache 2.0), the decoder only. It is the first third-party library in the phone app.
 - PC: segno (BSD) to draw the QR code. Both go into `THIRD-PARTY-NOTICES.md`.
 
-## Check before the build (throwaway tests)
+## Checks before the build (2026-12-23, throwaway code)
 
-1. **TLS server with an Android KeyStore key** on the Redmi, and on Android 9 in an emulator. If it does not work: an
-   encrypted software key instead.
-2. **One Python TLS socket used by two threads** (the reader, and commands from the window). If commands wait for the
-   reader: one network thread with non-blocking reads.
-3. **Speed on the Redmi**, 70 s at 1080p30, against 0.5.1 (29.6 fps, added delay under 25 ms), and 35 Mbit/s to the PC.
-4. **Closing a TLS socket** from another thread must not hang Stop on the phone.
-5. **Scan a QR code from a monitor** in Midnight and Light, in a dim room.
+| Check | Result |
+|---|---|
+| TLS with an Android KeyStore key | Works on the Redmi (Android 16), the S25 Ultra (17) and an Android 9 emulator. TLS 1.3, on Android 9 only 1.2. The same `F` after 6 app restarts. No software key needed |
+| One Python TLS socket, two threads | **Fails**: the reader crashed in 6 of 6 runs with TLS 1.3. One thread that owns the socket: no errors, send p99 0.24 ms at 35 Mbit/s |
+| Speed | Redmi 1080p30: 29.6 fps with and without a 12 Mbit/s TLS stream beside it, 3-4 % of one core. S25 1080p60: 59.1 and 59.2 fps beside 35 Mbit/s |
+| Closing during a blocked write | `SSLSocket.close()` hung over 8 s (Redmi 5 of 10, S25 1 of 3). The plain socket first: under 2 ms |
+| QR code | Decodes drawn pictures in 12-36 ms. Needs at least 65 mm, better 85 mm, on the monitor. A real screen was not scanned yet |
+
+Not measured: Pixe11's own stream inside TLS, 4K30, real Android 9 hardware.
 
 ## Tests
 
