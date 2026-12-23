@@ -13,7 +13,8 @@ log = logging.getLogger("phonecam.secure")
 
 HANDSHAKE_TIMEOUT = 5.0
 POLL_S = 0.1  # how often a waiting handshake checks for a stop
-_TLS_FIRST = (b"\x16", b"\x15")  # what a TLS server's first byte can be: handshake or alert
+# The first byte of a TLS record: handshake or alert, or one of the other two when do_handshake already took the first
+_TLS_FIRST = (b"\x16", b"\x15", b"\x14", b"\x17")
 _NOT_TLS_REASONS = ("WRONG_VERSION_NUMBER", "HTTP_REQUEST", "UNKNOWN_PROTOCOL")
 
 
