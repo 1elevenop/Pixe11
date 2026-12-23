@@ -6,9 +6,8 @@ below point there). Current release: **v0.5.0** (2026-12-18).
 
 ## Open
 
-**Needs a decision from you**
-- ❌ Keep or remove `docs/superpowers/` and `CLAUDE.md` in the public repo (it is already public; removing them now
-  doesn't take them out of the history)
+**Decided**
+- ✅ 2026-12-23: `docs/superpowers/` and `CLAUDE.md` stay in the public repo
 
 **USB cable mode** (requested 2026-12-16; built for 0.5.0 on 2026-12-17 through adb, `pc/phonecam/usb.py`)
 - ✅ Card 01 lists a phone on the cable as "<phone> (USB)" next to the Wi-Fi ones: pick it, type the code,
@@ -35,7 +34,10 @@ below point there). Current release: **v0.5.0** (2026-12-18).
   ignored); after a replug those settings hold and the 1080p30 video is back by itself 5 s after tethering is on again
 - ✅ Checked on the Redmi, 2026-12-22: that button opens the right page, the phone shows its USB address with Wi-Fi off, and
   the PC lists it while Pixe11 is reconnecting to the S25 Ultra
-- ❌ Measure against Wi-Fi on both phones: delay, jitter, 1080p60 and 4K30 over the cable (the S25 Ultra too)
+- ✅ Measured against Wi-Fi on the Redmi, 2026-12-22 (USB tethering, 1080p30, two 15 s runs each): 29.7 fps on both;
+  command round trip 0.9 ms on USB, 2.4 ms on Wi-Fi (not camera-to-screen delay); mean jitter 7.3-9.6 ms against
+  9.0-10.9 ms. Its camera offers neither 1080p60 nor 4K30
+- ❌ Measure the S25 Ultra against Wi-Fi: delay, jitter, 1080p60 and 4K30 over the cable
 
 **Voice effects for the phone mic** (§5; on the PC, between the phone audio (48 kHz mono) and VB-Cable)
 - ✅ 2026-12-22: noise removal on every PC with DeepFilterNet3 (`phonecam/voice.py`, 8.6 MB, bundled, MIT; design in
