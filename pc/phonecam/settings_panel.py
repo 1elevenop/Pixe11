@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .theme import (ASSETS_DIR, COLORS, DEFAULT_ACCENT, LEGACY_ACCENT, THEME_NAMES, accent_logo, mono,
+from .theme import (ASSETS_DIR, COLORS, DEFAULT_ACCENT, LEGACY_ACCENT, THEME_NAMES, mono,
                     normalise_accent, set_props)
 from .usage import Session, format_duration
 from .version import __version__
@@ -67,8 +67,11 @@ class SettingsPanel(QFrame):
 
         head = QHBoxLayout()
         head.setSpacing(10)
-        self._mark = QLabel()
-        head.addWidget(self._mark)
+        mark = QLabel()
+        pix = QPixmap(str(ASSETS_DIR / "pixe11-mark.png")).scaledToHeight(56, Qt.TransformationMode.SmoothTransformation)
+        pix.setDevicePixelRatio(2.0)  # 28 px, sharp on HiDPI
+        mark.setPixmap(pix)
+        head.addWidget(mark)
         head.addWidget(set_props(QLabel("Settings"), role="title"), 1)
         lay.addLayout(head)
 
@@ -160,15 +163,6 @@ class SettingsPanel(QFrame):
         row.addWidget(self.check_button)
         lay.addLayout(row)
         self._accent = DEFAULT_ACCENT
-        self.refresh_art()
-
-    def refresh_art(self) -> None:
-        """The small mark with its X1X in the current accent."""
-        img = accent_logo(ASSETS_DIR / "pixe11-mark.png")
-        if not img.isNull():
-            pix = QPixmap.fromImage(img).scaledToHeight(56, Qt.TransformationMode.SmoothTransformation)
-            pix.setDevicePixelRatio(2.0)  # 28 px, sharp on HiDPI
-            self._mark.setPixmap(pix)
 
     @staticmethod
     def _swatch_qss(colour: str) -> str:

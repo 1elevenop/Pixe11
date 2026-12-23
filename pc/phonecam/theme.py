@@ -5,7 +5,8 @@ dynamic properties (`mono`, `role`, `segment`, `tone`) that the stylesheet selec
 
 The language: Swiss/editorial typography (Geist + Geist Mono), warm ivory and deep charcoal
 surfaces, fine borders, a faint dot grid, Lucide line icons, and cobalt light that is kept for
-what is live (streaming, the active connection, focus) rather than spread as decoration.
+what is live (streaming, the active connection, focus) rather than spread as decoration. The logo tile is the one
+exception: it stays cobalt in both themes and under any accent.
 """
 from __future__ import annotations
 
@@ -16,7 +17,6 @@ from pathlib import Path
 
 import weakref
 
-import numpy as np
 from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QImage, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QApplication, QGraphicsDropShadowEffect, QWidget
 log = logging.getLogger(__name__)
 
 FONTS_DIR = Path(__file__).resolve().parent / "fonts"
-ASSETS_DIR = Path(__file__).resolve().parent / "assets"  # logo PNGs (pixe11-icon, pixe11-mark)
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"  # the logo (pixe11-icon, pixe11-mark, pixe11.ico)
 ICONS_DIR = ASSETS_DIR / "icons"  # the earlier neon section icons (Affinity, art/icons): fallback only
 LUCIDE_DIR = ASSETS_DIR / "lucide"  # Lucide line icons (ISC licence, LICENSE-ISC.txt beside them)
 # icon name -> Lucide file: card sections, status bar and the signal path
@@ -194,24 +194,6 @@ def tinted_icon(name: str, colour: str | None = None, size: int = 20, ratio: flo
     pix = QPixmap.fromImage(img)
     pix.setDevicePixelRatio(ratio)
     return pix
-
-
-def accent_logo(path: Path, colour: str | None = None) -> QImage:
-    """The logo with any red in it recoloured to `colour` (default: the accent); white and black kept."""
-    img = QImage(str(path)).convertToFormat(QImage.Format.Format_RGBA8888)
-    if img.isNull():
-        return img
-    a = np.array(img.constBits(), np.uint8).reshape(img.height(), img.width(), 4).copy()
-    r, g, b = (a[..., i].astype(np.int32) for i in range(3))
-    red = np.clip(r - np.maximum(g, b), 0, 255)  # how red a pixel is (0 for white, black, grey)
-    if red.any():
-        c = QColor(colour or COLORS["accent"])
-        k = red / 255.0
-        grey = np.minimum(g, b)  # the white/grey part of an anti-aliased edge
-        for i, v in enumerate((c.red(), c.green(), c.blue())):
-            a[..., i] = np.clip(grey + k * (v - grey), 0, 255).astype(np.uint8) * (red > 0) + a[..., i] * (red == 0)
-    out = QImage(a.data, a.shape[1], a.shape[0], a.shape[1] * 4, QImage.Format.Format_RGBA8888)
-    return out.copy()
 
 
 _glows: "weakref.WeakSet[QGraphicsDropShadowEffect]" = weakref.WeakSet()

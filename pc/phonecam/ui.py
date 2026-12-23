@@ -364,7 +364,7 @@ class MainWindow(QMainWindow):
                  tether_factory=None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.setWindowIcon(QIcon(str(ASSETS_DIR / "pixe11-icon.png")))
+        self.setWindowIcon(QIcon(str(ASSETS_DIR / "pixe11.ico")))
         self.resize(1500, 820)
         self._pipeline = pipeline if pipeline is not None else Pipeline()
         self._settings = settings if settings is not None else QSettings("PhoneCam", "PhoneCam")
@@ -628,18 +628,20 @@ class MainWindow(QMainWindow):
         return scroll
 
     def _build_brand(self) -> QHBoxLayout:
-        """Editorial masthead: the mascot, a large wordmark and a tracked mono strapline."""
+        """Editorial masthead: the logo, a large wordmark and a tracked mono strapline."""
         row = QHBoxLayout()
         row.setContentsMargins(4, 0, 0, 4)
         row.setSpacing(12)
         self.logo_label = QLabel()
+        logo = QPixmap(str(ASSETS_DIR / "pixe11-icon.png")).scaledToHeight(96, Qt.TransformationMode.SmoothTransformation)
+        logo.setDevicePixelRatio(2.0)  # 48 px tall, sharp on HiDPI screens
+        self.logo_label.setPixmap(logo)
         row.addWidget(self.logo_label)
         words = QVBoxLayout()
         words.setSpacing(0)
         words.addWidget(set_props(QLabel(APP_NAME), role="display"))
         words.addWidget(set_props(QLabel("Phone → PC camera"), role="eyebrow"))
         row.addLayout(words)
-        self._paint_logo()
         row.addStretch(1)
         return row
 
@@ -896,27 +898,13 @@ class MainWindow(QMainWindow):
 
     # -- settings: theme, accent, usage timer --------------------------------
 
-    def _paint_logo(self) -> None:
-        """The mascot logo (any red in it in the accent): top-left, window icon, settings popup."""
-        img = theme.accent_logo(ASSETS_DIR / "pixe11-icon.png")
-        if img.isNull():
-            return
-        self.setWindowIcon(QIcon(QPixmap.fromImage(img)))
-        if getattr(self, "_tray", None) is not None:
-            self._tray.setIcon(self.windowIcon())
-        pix = QPixmap.fromImage(img).scaledToHeight(96, Qt.TransformationMode.SmoothTransformation)
-        pix.setDevicePixelRatio(2.0)  # 48 px tall, sharp on HiDPI screens
-        self.logo_label.setPixmap(pix)
-
     def _paint_accent_art(self) -> None:
-        """Everything drawn in theme colours that a stylesheet can't colour: logo, icons, the path."""
-        self._paint_logo()
+        """Everything drawn in theme colours that a stylesheet can't colour: the icons, the path."""
         for card in self.cards():
             card.refresh_icon()
         if hasattr(self, "settings_button"):
             self.settings_button.setIcon(QIcon(theme.tinted_icon("gear", theme.COLORS["text_2"], size=16)))
             self.usage_icon.setPixmap(theme.tinted_icon("timer", theme.COLORS["text_2"], size=14))
-            self.settings_panel.refresh_art()
         if hasattr(self, "capture_bar"):
             self.capture_bar.refresh_art()
 
