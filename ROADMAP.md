@@ -81,8 +81,9 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
   Download (before, the message named a button that was not there)
 - ✅ Tests, 2026-12-23: PC suite 866 passed, the 3 real camera tests too; on the Redmi 0.5.1 installs over 0.5.0, keeps
   the pairing code and settings, streams 1080p30 and reconnects
-- ❌ The Redmi falls 0.5-0.8 s behind after about 25 s at 1080p30 (28-29 fps, 2-5 % of the frames missing), on the phone
-  and not on the link. Battery at 3-4 %, software H.264 encoder: repeat it charged, and at 720p30
+- ✅ Lag on the Redmi: one 60 s run at 1080p30 fell 0.5-0.8 s behind, right after the install and with the PC busy. Repeated
+  the same day, 70 s each: 1080p30 and 720p30 both 29.6 fps, added delay under 25 ms from start to end. Its software
+  H.264 encoder takes 3.3 of 8 cores at 1080p30, 1.8 at 720p30. The cause of the first run was not found
 - ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on the S25 Ultra
 - ❌ Publish v0.5.1
 - ❌ Encrypted pairing and stream (`SECURITY.md`: the stream is not encrypted)
