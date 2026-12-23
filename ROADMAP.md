@@ -94,7 +94,7 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
 
 - ✅ New logo "One Pixel" in cobalt (`art/logo`, the user's choice): PC, phone, README and media kit. The bunny stays as
   the mascot. The slot and the eyes stay open at 16 px
-- ❌ New phone screenshots with the new logo (they need a real phone), then run `tools/make_media_kit.py` again
+- ✅ New phone screenshots with the new logo (Redmi Note 8 Pro), and the media kit rebuilt with them
 
 ## Done
 

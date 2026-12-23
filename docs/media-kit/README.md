@@ -78,7 +78,7 @@ Both are by Vercel under the SIL Open Font License 1.1 and ship with the apps.
 | [PC, live look](../screenshots/live.png) | The PC app with a picture as the source, through Kodak Portra 400. |
 | [PC, Midnight](../screenshots/midnight.png) | The PC app, idle. |
 | [PC, Light](../screenshots/light.png) | The PC app, idle, Light theme. |
-| [Phone, Midnight](../screenshots/phone-midnight.png) | The phone app, ready to start. |
+| [Phone, Midnight](../screenshots/phone-midnight.png) | The phone app before the stream, with a USB cable plugged in. |
 | [Phone, Light](../screenshots/phone-light.png) | The same in light mode. |
 
 The PC shots are rendered at 3200 x 1800 (2x) by `pc/tools/screenshots.py`, with the plush render
