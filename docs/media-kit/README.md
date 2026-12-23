@@ -16,14 +16,18 @@ Write the name as **Pixe11**: capital P, two ones at the end, no space.
 
 | File | Use |
 |---|---|
-| [`logo/pixe11-mark-rounded.png`](logo/pixe11-mark-rounded.png) | The bunny on its rounded black tile, 1024 px, transparent corners. The default. |
-| [`logo/pixe11-mark-square.png`](logo/pixe11-mark-square.png) | The same on a square black tile, for places that round or crop it themselves. |
+| [`logo/pixe11-mark-rounded.png`](logo/pixe11-mark-rounded.png) | One Pixel, white on its rounded cobalt tile, 1024 px, transparent corners. The default. |
+| [`logo/pixe11-mark-square.png`](logo/pixe11-mark-square.png) | The same on a square cobalt tile, for places that round or crop it themselves. |
 | [`logo/pixe11-lockup-midnight.png`](logo/pixe11-lockup-midnight.png) | Mark, wordmark and tagline on Midnight. |
 | [`logo/pixe11-lockup-light.png`](logo/pixe11-lockup-light.png) | The same on Light. |
 
-The bunny is black with a white outline and always sits on black. Don't recolour it, outline it again, stretch
-it or put it straight onto a light background without its tile. Source:
-[`art/mascot/bunny-logo.png`](../../art/mascot/bunny-logo.png).
+The logo is **One Pixel**: a rounded pixel with one slot that makes two ears, and two eye cuts that make a scowl.
+Use it white on the cobalt `#2057D4` tile. Without the tile, use one colour: cobalt on a light background, white on
+a dark one. Don't redraw, outline, stretch or tilt it, and don't use another colour. Sources:
+[`art/logo/master-black.svg`](../../art/logo/master-black.svg) and
+[`art/logo/master-white.svg`](../../art/logo/master-white.svg).
+
+The black-and-white bunny is the app's mascot, not its logo. It stands where there is no picture yet.
 
 ## App icons
 
@@ -31,15 +35,15 @@ it or put it straight onto a light background without its tile. Source:
 |---|---|
 | [`icons/pixe11-app-icon.png`](icons/pixe11-app-icon.png) | The PC app's window icon. |
 | [`icons/pixe11.ico`](icons/pixe11.ico) | Windows icon, 16 to 256 px. |
-| [`icons/pixe11-mascot-figure.png`](icons/pixe11-mascot-figure.png) | The full-body bunny, transparent, for empty states. |
+| [`icons/pixe11-mascot-figure.png`](icons/pixe11-mascot-figure.png) | The mascot: the full-body bunny, transparent, for empty states. |
 
 ## Colour
 
 ![Colour](brand/palette.png)
 
 Two themes, **Midnight** (deep charcoal, ivory ink) and **Light** (warm ivory paper, charcoal ink), with one
-accent, **cobalt `#2057D4`**. Cobalt is kept for what is live: streaming, the active connection, focus. It is
-never decoration. Danger stays red whatever the accent.
+accent, **cobalt `#2057D4`**. Cobalt is kept for what is live: streaming, the active connection, focus. The
+logo tile is the one exception. It is never decoration. Danger stays red whatever the accent.
 
 | Token | Midnight | Light |
 |---|---|---|

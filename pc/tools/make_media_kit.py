@@ -3,7 +3,7 @@
     uv run python -m tools.make_media_kit        (from pc/; run `-m tools.screenshots` first for fresh PC shots)
 
 Everything is drawn with Qt from the same sources the apps use, so the kit cannot drift from them:
-- logos and icons from art/mascot/bunny-logo.png (and the app icon built by make_mascot_assets.py)
+- the logo tile from make_mascot_assets.py (art/logo/master-white.svg), and the app icons it built
 - colours from theme.PALETTES and theme.DEFAULT_ACCENT, type in the bundled Geist / Geist Mono
 - screenshots from docs/screenshots (PC: tools/screenshots.py; phone: adb, pairing code masked)
 
@@ -24,11 +24,11 @@ from PySide6.QtGui import (QColor, QFont, QFontDatabase, QImage, QPainter, QPain
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from phonecam import theme  # noqa: E402
+from tools.make_mascot_assets import tile  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "docs" / "media-kit"
 SHOTS = ROOT / "docs" / "screenshots"
-LOGO = ROOT / "art" / "mascot" / "bunny-logo.png"
 ASSETS = ROOT / "pc" / "phonecam" / "assets"
 TAGLINE = "Phone → PC camera"
 PITCH = "Your Android phone as a Windows webcam and mic, over Wi-Fi."
@@ -75,17 +75,6 @@ def dot_grid(p: QPainter, w: int, h: int, colour: str, step: int = 24, r: float 
     p.restore()
 
 
-def tile(p: QPainter, logo: QImage, rect: QRectF, radius_frac: float = 0.22) -> None:
-    """The bunny on its black tile with rounded corners (the app icon shape)."""
-    path = QPainterPath()
-    path.addRoundedRect(rect, rect.width() * radius_frac, rect.width() * radius_frac)
-    p.save()
-    p.setClipPath(path)
-    p.fillRect(rect, QColor("#000000"))
-    p.drawImage(rect, logo)
-    p.restore()
-
-
 def save(img: QImage, p: QPainter, rel: str) -> None:
     p.end()
     path = OUT / rel
@@ -94,11 +83,11 @@ def save(img: QImage, p: QPainter, rel: str) -> None:
     print(path.relative_to(ROOT))
 
 
-def lockup(logo: QImage, mode: str) -> None:
+def lockup(mode: str) -> None:
     """Mark + wordmark + tagline, on the Midnight or Light background."""
     c = theme.PALETTES[mode]
     img, p = canvas(1600, 480, c["bg"])
-    tile(p, logo, QRectF(120, 100, 280, 280))
+    p.drawImage(120, 100, tile(280))
     p.setPen(QColor(c["text"]))
     p.setFont(font(theme.SANS, 168, QFont.Weight.Medium, 97))
     p.drawText(QRectF(460, 92, 1100, 200), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Pixe11")
@@ -108,12 +97,12 @@ def lockup(logo: QImage, mode: str) -> None:
     save(img, p, f"logo/pixe11-lockup-{'midnight' if mode == 'dark' else 'light'}.png")
 
 
-def mark(logo: QImage) -> None:
+def mark() -> None:
     img, p = canvas(1024, 1024, None)
-    tile(p, logo, QRectF(0, 0, 1024, 1024))
+    p.drawImage(0, 0, tile(1024))
     save(img, p, "logo/pixe11-mark-rounded.png")
-    img, p = canvas(1024, 1024, "#000000")
-    p.drawImage(QRectF(0, 0, 1024, 1024), logo)
+    img, p = canvas(1024, 1024, None)
+    p.drawImage(0, 0, tile(1024, rounded=False))
     save(img, p, "logo/pixe11-mark-square.png")
 
 
@@ -170,7 +159,7 @@ def palette_sheet() -> None:
     p.setPen(ink2)
     p.setFont(font(theme.SANS, 16))
     p.drawText(QRectF(x + sw * 2 + gap + 24, y + 10, 1000, 56), Qt.AlignmentFlag.AlignVCenter,
-               "The one accent: streaming, the active connection, focus. Never decoration.")
+               "The one accent: streaming, the active connection, focus, and the logo. Never decoration.")
     save(img, p, "brand/palette.png")
 
 
@@ -212,7 +201,7 @@ def framed(p: QPainter, shot: QImage, rect: QRectF, border: QColor, radius: floa
     p.drawRoundedRect(rect, radius, radius)
 
 
-def social(logo: QImage) -> None:
+def social() -> None:
     """1280x640 GitHub social preview (plus a 2560x1280 copy for the README), laid out in 1280x640 units.
     Keeps the text inside a 64 px margin (GitHub crops the edges)."""
     c = theme.PALETTES["dark"]
@@ -223,7 +212,7 @@ def social(logo: QImage) -> None:
     glow.setColorAt(0, qc(theme.DEFAULT_ACCENT, 0.22))
     glow.setColorAt(1, qc(theme.DEFAULT_ACCENT, 0.0))
     p.fillRect(QRectF(0, 0, 1280, 640), glow)
-    tile(p, logo, QRectF(72, 84, 112, 112))
+    p.drawImage(QRectF(72, 84, 112, 112), tile(224))  # drawn at 2x
     p.setPen(QColor(c["text"]))
     p.setFont(font(theme.SANS, 92, QFont.Weight.Medium, 97))
     p.drawText(QRectF(68, 222, 600, 110), Qt.AlignmentFlag.AlignVCenter, "Pixe11")
@@ -269,16 +258,13 @@ def main() -> int:
     for f in sorted((ROOT / "pc" / "phonecam" / "fonts").glob("*.ttf")):
         QFontDatabase.addApplicationFont(str(f))
     theme.set_theme("dark")
-    logo = QImage(str(LOGO))
-    if logo.isNull():
-        raise SystemExit(f"missing {LOGO}")
-    mark(logo)
-    lockup(logo, "dark")
-    lockup(logo, "light")
+    mark()
+    lockup("dark")
+    lockup("light")
     icons()
     palette_sheet()
     type_sheet()
-    social(logo)
+    social()
     del app
     return 0
 
