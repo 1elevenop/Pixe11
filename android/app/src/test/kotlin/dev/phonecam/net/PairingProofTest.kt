@@ -85,6 +85,7 @@ class PairingProofTest {
             prefix + "%41",
             prefix + "%2a",
             prefix + "a".repeat(25),
+            prefix + "a".repeat(100_000),
             prefix + "PC\n",
             prefix + "आ",
             prefix + "\uD800",

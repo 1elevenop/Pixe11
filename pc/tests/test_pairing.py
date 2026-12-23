@@ -65,6 +65,7 @@ def test_long_name_is_cut_between_characters(name, kept):
         PREFIX + "%41",
         PREFIX + "%2a",
         PREFIX + "a" * 25,
+        PREFIX + "a" * 100_000,
         PREFIX + "PC\n",
         PREFIX + "आ",
         PREFIX + "\ud800",

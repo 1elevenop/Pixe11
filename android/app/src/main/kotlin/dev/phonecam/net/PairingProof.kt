@@ -14,7 +14,8 @@ object PairingProof {
     private const val HASH_LEN = 32 // F and both nonces
     private const val MAX_QR_NAME = 24 // characters after percent encoding; a long code is hard to scan
     private const val QR_PREFIX = "pixe11:1:"
-    private val QR = Regex("$QR_PREFIX([0-9a-f]{32}):((?:[A-Za-z0-9._~-]|%[0-9A-F]{2})*)")
+    // An unbounded repeat of a group overflows the stack on a long text.
+    private val QR = Regex("$QR_PREFIX([0-9a-f]{32}):((?:[A-Za-z0-9._~-]|%[0-9A-F]{2}){0,$MAX_QR_NAME})")
 
     /** What [who] ("pc" or "phone") sends to show that it knows the QR secret. */
     fun proof(secret: ByteArray, who: String, f: ByteArray, np: ByteArray, nh: ByteArray): ByteArray {

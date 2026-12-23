@@ -14,7 +14,10 @@ SECRET_LEN = 16
 HASH_LEN = 32  # F and both nonces
 MAX_QR_NAME = 24  # characters after percent encoding; a long code is hard to scan
 _QR_PREFIX = "pixe11:1:"
-_QR = re.compile(_QR_PREFIX + r"([0-9a-f]{32}):((?:[A-Za-z0-9._~-]|%[0-9A-F]{2})*)")
+# The repeat is bounded because the Kotlin copy of this pattern needs it.
+_QR = re.compile(
+    _QR_PREFIX + r"([0-9a-f]{32}):((?:[A-Za-z0-9._~-]|%%[0-9A-F]{2}){0,%d})" % MAX_QR_NAME
+)
 
 
 def _check(value: bytes, length: int, name: str) -> None:
