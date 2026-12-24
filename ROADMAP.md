@@ -89,7 +89,7 @@ idea of taking Halation, Chromatic aberration, Light leaks and Grain size out of
 - ❌ A real call in Zoom or Teams, a recording with a phone mic, and pairing on the S25 Ultra
 - ✅ v0.5.1 published on 2026-12-23
 
-## 0.6: secure pairing (built, not released)
+## 0.6: secure pairing (released as v0.6.0)
 
 Design and plan: `docs/superpowers/specs/2026-12-23-secure-pairing-design.md`, `docs/superpowers/plans/2026-12-23-secure-pairing.md`.
 
@@ -102,12 +102,14 @@ Design and plan: `docs/superpowers/specs/2026-12-23-secure-pairing-design.md`, `
 - ✅ The packaged PC app starts, speaks TLS 1.3 and shows the code
 - ✅ The signed 0.6.0 APK installs over 0.5.1 on the Redmi. With the packaged PC app, 2026-12-24: a real QR code
   scanned from the monitor, streams 1080p over USB, and comes back about 5 s after the cable drops (twice)
+- ✅ The signed 0.6.0 APK on the S25 Ultra over Wi-Fi, 2026-12-24: installed over 0.5.1, paired, 720p30 for over 6 minutes
+  without a drop; 70 s of it measured in the PC app: mean 29.9 fps, one second at 22.5, the rest 28.7 or more
 - ❌ Scan the QR code in both themes and in a dim room
 - ❌ Redmi 1080p30 for 70 s in good light (at least 29 fps), S25 Ultra 1080p60, Wi-Fi break, USB tethering, reinstall
 - ✅ Review by a fresh reviewer, 2026-12-24: no break in the pairing itself. Fixed: the old protocol at a new address of a
   paired phone, a waiting PC that blocked others, "Paired" on the phone although the PC never got the token
 - ❌ A list on the PC to forget a phone (an old version of the same model as a paired phone is refused until then)
-- ❌ v0.6.0 published
+- ✅ v0.6.0 published, 2026-12-24
 
 ## Logo "One Pixel" (goes out with 0.6)
 
