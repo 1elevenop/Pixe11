@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixe11: use your Android phone as your PC webcam</title>
+<meta name="description" content="Pixe11 turns an Android phone into a Windows webcam and microphone, with film looks and colour controls. Free and open source.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#111317" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F6F4EC" media="(prefers-color-scheme: light)">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Pixe11: use your Android phone as your PC webcam">
+<meta property="og:description" content="A Windows webcam and microphone from the phone you already have. Free and open source.">
+<meta property="og:image" content="https://preview-rav6--pixe11.amplify.app/img/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/geist-Medium.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="looks.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap top">
+  <a class="brand" href="./"><img src="img/mark.svg" alt="" width="36" height="36">Pixe11</a>
+  <nav aria-label="Main">
+    <a href="#setup">Set up</a>
+    <a href="https://github.com/1elevenop/Pixe11">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="wrap hero">
+    <h1>Use your Android phone as your PC webcam</h1>
+    <div class="pitch">
+      <p>Pixe11 sends your phone's camera and mic to Windows. Pick it in Zoom, Meet, Teams, Discord, OBS or WhatsApp like any other camera. Free and open source.</p>
+      <div class="buttons">
+        <a class="button primary" href="https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-windows-x64.zip">Download for Windows</a>
+        <a class="button" href="https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-android.apk">Download for Android</a>
+      </div>
+      <p class="note">You need both: one on the PC, one on the phone.</p>
+    </div>
+  </section>
+
+  <section class="wrap looks" aria-labelledby="looks-title">
+    <div class="finder">
+      <img id="shot" src="img/look-original.webp" alt="The Pixe11 mascot, a blue toy with two uneven ears and a scowl, at a desk with an orange lamp and plants" width="1600" height="900" fetchpriority="high">
+      <i></i><i></i><i></i><i></i>
+    </div>
+    <div class="caption">
+      <h2 id="looks-title">Try a film look</h2>
+      <p id="look-note" aria-live="polite">This is the camera picture with no look. All 11 looks below come from the app.</p>
+    </div>
+    <fieldset class="strip" id="strip" hidden>
+      <legend class="sr">Film look</legend>
+      <label><input type="radio" name="look" value="original" checked data-note="This is the camera picture with no look. All 11 looks below come from the app."><img src="img/look-original-thumb.webp" alt="" width="240" height="135"><span>No look</span></label>
+      <label><input type="radio" name="look" value="portra400" data-note="Soft contrast, flattering skin, pastel greens."><img src="img/look-portra400-thumb.webp" alt="" width="240" height="135"><span>Kodak Portra 400</span></label>
+      <label><input type="radio" name="look" value="gold200" data-note="Warm golden daylight, olive greens, rich skin."><img src="img/look-gold200-thumb.webp" alt="" width="240" height="135"><span>Kodak Gold 200</span></label>
+      <label><input type="radio" name="look" value="superia400" data-note="Cool green-cyan shadows, vivid greens and blues."><img src="img/look-superia400-thumb.webp" alt="" width="240" height="135"><span>Fuji Superia 400</span></label>
+      <label><input type="radio" name="look" value="cinestill800t" data-note="Teal under warm light, with a red glow around highlights."><img src="img/look-cinestill800t-thumb.webp" alt="" width="240" height="135"><span>CineStill 800T</span></label>
+      <label><input type="radio" name="look" value="bw" data-note="Black and white, deep blacks, film grain."><img src="img/look-bw-thumb.webp" alt="" width="240" height="135"><span>Black &amp; White Film</span></label>
+      <label><input type="radio" name="look" value="polaroid" data-note="Milky blacks, cyan shadows, creamy highlights."><img src="img/look-polaroid-thumb.webp" alt="" width="240" height="135"><span>Polaroid Vintage</span></label>
+      <label><input type="radio" name="look" value="disposable" data-note="Yellow-green cast, punchy reds, heavy grain."><img src="img/look-disposable-thumb.webp" alt="" width="240" height="135"><span>90s Disposable Camera</span></label>
+      <label><input type="radio" name="look" value="y2k" data-note="Cool colour, clipped highlights, crisp and saturated."><img src="img/look-y2k-thumb.webp" alt="" width="240" height="135"><span>Y2K Digicam</span></label>
+      <label><input type="radio" name="look" value="instax" data-note="Bright, airy pastels, cyan shadows, pink highlights."><img src="img/look-instax-thumb.webp" alt="" width="240" height="135"><span>Instax Pastel</span></label>
+      <label><input type="radio" name="look" value="faded90s" data-note="Matte blacks, muted warm colour."><img src="img/look-faded90s-thumb.webp" alt="" width="240" height="135"><span>Faded 90s Film</span></label>
+      <label><input type="radio" name="look" value="dreamy" data-note="Glowing highlights, soft pastel haze."><img src="img/look-dreamy-thumb.webp" alt="" width="240" height="135"><span>Dreamy Soft Focus</span></label>
+    </fieldset>
+  </section>
+
+  <section class="wrap app">
+    <h2>Control the phone's camera from your PC</h2>
+    <picture>
+      <source srcset="img/app-light.webp" media="(prefers-color-scheme: light)">
+      <img class="screen" src="img/app-dark.webp" alt="The Pixe11 PC app: source and virtual camera on the left, the picture in the middle, stream and camera settings on the right" width="2000" height="1125" loading="lazy">
+    </picture>
+    <dl class="facts">
+      <div><dt>Sharp video</dt><dd>Up to 4K at 30 fps or 1080p at 60 fps, if your phone supports it.</dd></div>
+      <div><dt>Every lens</dt><dd>Set zoom, focus, exposure, white balance, ISO and shutter. The torch works too.</dd></div>
+      <div><dt>Cleaner sound</dt><dd>Noise removal takes fan and keyboard noise out of the phone mic.</dd></div>
+      <div><dt>More than a phone</dt><dd>A PC webcam, a picture, a GIF or a video can be the camera. Add logos, frames and background blur.</dd></div>
+    </dl>
+  </section>
+
+  <section class="wrap private">
+    <div>
+      <h2>The video goes straight from phone to PC</h2>
+      <p>Pixe11 has no account and no cloud. The stream is encrypted, and only a PC that you paired can connect.</p>
+      <p>Pair once by scanning a QR code. After that, press Connect.</p>
+      <p>No Wi-Fi? Use a USB cable.</p>
+    </div>
+    <img src="img/mascot-cable.webp" alt="The mascot pulls a white USB cable tight" width="1000" height="1000" loading="lazy">
+  </section>
+
+  <section class="wrap setup" id="setup">
+    <h2>Set up Pixe11</h2>
+    <ol>
+      <li>
+        <img src="img/mascot-laptop.webp" alt="" width="520" height="520" loading="lazy">
+        <h3>Install it on the PC</h3>
+        <p>Right-click the zip, open Properties and tick Unblock. Extract it, run <b>Install cameras.cmd</b> once, then open <b>Pixe11.exe</b>.</p>
+      </li>
+      <li>
+        <picture><source srcset="img/mascot-phone-still.webp" media="(prefers-reduced-motion: reduce)"><img src="img/mascot-phone.webp" alt="" width="312" height="312" loading="lazy"></picture>
+        <h3>Install it on the phone</h3>
+        <p>Open the APK on the phone. Android may ask you to allow installs from your browser. Then open Pixe11 and press <b>Start</b>.</p>
+      </li>
+      <li>
+        <picture><source srcset="img/mascot-pair-still.webp" media="(prefers-reduced-motion: reduce)"><img src="img/mascot-pair.webp" alt="" width="312" height="312" loading="lazy"></picture>
+        <h3>Pair them</h3>
+        <p>On the PC, pick your phone and press <b>Connect</b>. On the phone, tap <b>Pair a PC</b> and scan the code.</p>
+      </li>
+      <li>
+        <img src="img/mascot-call.webp" alt="" width="520" height="520" loading="lazy">
+        <h3>Choose Pixe11 in your call app</h3>
+        <p>Select the camera named <b>Pixe11</b>. In WhatsApp it is <b>Pixe11 (Windows Virtual Camera)</b>, on Windows 11 only.</p>
+      </li>
+    </ol>
+    <p class="mic">To use the phone's mic, also install <a href="https://vb-audio.com/Cable/">VB-Cable</a>, then choose <b>CABLE Output</b> as the microphone. The camera works without it.</p>
+  </section>
+
+  <section class="wrap get">
+    <picture><source srcset="img/mascot-wave-still.webp" media="(prefers-reduced-motion: reduce)"><img src="img/mascot-wave.webp" alt="The mascot waves" width="312" height="312" loading="lazy"></picture>
+    <div>
+    <h2>Get both apps</h2>
+    <div class="pair">
+      <div>
+        <h3>Windows</h3>
+        <p>Windows 10 or 11, 64-bit. About 130 MB.</p>
+        <a class="button primary" href="https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-windows-x64.zip">Download for Windows</a>
+      </div>
+      <div>
+        <h3>Android</h3>
+        <p>Android 9 or newer, no root. About 3 MB.</p>
+        <a class="button" href="https://github.com/1elevenop/Pixe11/releases/latest/download/Pixe11-android.apk">Download for Android</a>
+      </div>
+    </div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <nav aria-label="More">
+    <a href="https://github.com/1elevenop/Pixe11/releases/latest">What's new</a>
+    <a href="https://github.com/1elevenop/Pixe11/issues">Report a problem</a>
+    <a href="https://github.com/1elevenop/Pixe11/blob/master/SECURITY.md">Security</a>
+    <a href="https://github.com/1elevenop/Pixe11/blob/master/LICENSE">MIT licence</a>
+  </nav>
+  <p>Film, camera and app names belong to their owners. Pixe11 is not connected to them.</p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "pixe11",
+  // Unknown addresses show the "page not found" page (Amplify answers 200, so the page has noindex)
+  "spa_fallback": "/404.html",
+  "env": {
+    "production": {},
+    "preview": {}
+  }
+}
