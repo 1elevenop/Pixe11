@@ -100,7 +100,9 @@ Design and plan: `docs/superpowers/specs/2026-12-23-secure-pairing-design.md`, `
 - ✅ 0.6 with the released 0.5.1 on the Redmi, each side: refused with the switch off, streams with it on
 - ✅ Network check over Wi-Fi: 7.8 MB of pairing and stream, no JSON, token, name or H.264 start code readable
 - ✅ The packaged PC app starts, speaks TLS 1.3 and shows the code
-- ❌ Scan a real QR code from a monitor (both themes, dim room)
+- ✅ The signed 0.6.0 APK installs over 0.5.1 on the Redmi. With the packaged PC app, 2026-12-24: a real QR code
+  scanned from the monitor, streams 1080p over USB, and comes back about 5 s after the cable drops (twice)
+- ❌ Scan the QR code in both themes and in a dim room
 - ❌ Redmi 1080p30 for 70 s in good light (at least 29 fps), S25 Ultra 1080p60, Wi-Fi break, USB tethering, reinstall
 - ✅ Review by a fresh reviewer, 2026-12-24: no break in the pairing itself. Fixed: the old protocol at a new address of a
   paired phone, a waiting PC that blocked others, "Paired" on the phone although the PC never got the token

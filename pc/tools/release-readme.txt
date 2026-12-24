@@ -29,7 +29,8 @@ Needs Windows 10 or 11 (64-bit).
 
 4. Run
    Start Pixe11.exe. Install the Pixe11 phone app (Pixe11-android.apk from the same release),
-   tap Start on the phone and pair with the code it shows.
+   and tap Start on the phone. Press Connect on the PC, tap "Pair a PC" on the phone and scan
+   the QR code (or choose "Compare numbers"). You pair only once.
 
 Logs: %LOCALAPPDATA%\Pixe11\pixe11.log
 More help: https://github.com/1elevenop/Pixe11
