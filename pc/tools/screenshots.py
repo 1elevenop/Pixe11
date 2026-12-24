@@ -1,5 +1,5 @@
 """Renders the README screenshots of the PC app without a phone or a GPU: idle in Midnight and Light, and
-"live": the mascot render (art/mascot/figure-plush.png) as a Media source through a film look, and the
+"live": the mascot render (art/mascot/one-pixel/portrait.png) as a Media source through a film look, and the
 right-hand panel at card 06 Effects in its Simple view (effects.png). Then card 01 with a phone on a USB cable
 and one on Wi-Fi (usb.png), and the one-click update bar (update.png).
 
@@ -33,7 +33,7 @@ pipeline.PREVIEW_MAX_W = 1920  # the preview at full output width, not the app's
 
 tether.ENABLED = False  # no look at this PC's network adapters while rendering
 
-LIVE_PICTURE = Path(__file__).resolve().parents[2] / "art" / "mascot" / "figure-plush.png"
+LIVE_PICTURE = Path(__file__).resolve().parents[2] / "art" / "mascot" / "one-pixel" / "portrait.png"
 
 
 class _NoBrowser:

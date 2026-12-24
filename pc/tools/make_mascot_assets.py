@@ -6,12 +6,10 @@ Sources:
 - art/logo/master-white.svg, master-black.svg: THE LOGO, "One Pixel" (since 2026-12-23, the user's choice): a rounded
   pixel with one slot that makes two ears, and two eye cuts. Don't redraw it: only scale it and set its colour.
   Every icon is the white mark on a cobalt tile (`tile`), or the bare mark where Android wants one colour
-- art/mascot: the bunny, the app's mascot, and the earlier logos
-  - figure-flat.webp: full-body silhouette with a white outline on black (small mascot art)
-  - bunny-logo.png, head-goggles-logo.svg / .webp / .afdesign, head-goggles-dark.webp: the logos before One Pixel,
-    kept, not built
-  - head-goggles-light.webp, figure-plush.png: the 3D plush render, the live picture of the README screenshots
-    (pc/tools/screenshots.py)
+- art/mascot/one-pixel: the app's mascot, the One Pixel character in cobalt vinyl (since 2026-12-25, the user's choice)
+  - figure.png: full body, transparent, for empty states (cut out by site/tools/cut_mascot.py)
+  - portrait.png: in a dark studio, the live picture of the README screenshots (pc/tools/screenshots.py)
+- art/mascot, the other files: the black bunny, the mascot before, and the earlier logos. Kept, not built
 
 Writes:
 - pc/phonecam/assets: pixe11-icon.png (top-left logo), pixe11-mark.png (small mark), pixe11.ico (window, exe and
@@ -26,30 +24,17 @@ import struct
 import sys
 from pathlib import Path
 
-import numpy as np
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
 ROOT = Path(__file__).resolve().parents[2]
-ART = ROOT / "art" / "mascot"
+ART = ROOT / "art" / "mascot" / "one-pixel"
 LOGO = ROOT / "art" / "logo" / "master-white.svg"
 COBALT = "#2057D4"  # the brand colour; the logo keeps it whatever accent the user picks
 PC_ASSETS = ROOT / "pc" / "phonecam" / "assets"
 RES = ROOT / "android" / "app" / "src" / "main" / "res"
 DENSITIES = {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4.0}
-
-
-def load(name: str) -> np.ndarray:
-    img = QImage(str(ART / name)).convertToFormat(QImage.Format.Format_RGBA8888)
-    if img.isNull():
-        sys.exit(f"cannot read {ART / name}")
-    return np.array(img.constBits(), dtype=np.uint8).reshape(img.height(), img.width(), 4).copy()
-
-
-def to_qimage(a: np.ndarray) -> QImage:
-    a = np.ascontiguousarray(a)
-    return QImage(a.data, a.shape[1], a.shape[0], a.shape[1] * 4, QImage.Format.Format_RGBA8888).copy()
 
 
 def mark(size: int, frac: float, snap: bool = False) -> QImage:
@@ -84,45 +69,6 @@ def tile(size: int, frac: float | None = None, rounded: bool = True) -> QImage:
     p.drawImage(0, 0, mark(size, frac, snap=size <= 48))
     p.end()
     return img
-
-
-def outside_transparent(a: np.ndarray, dark: int = 90) -> np.ndarray:
-    """The dark background connected to the image border made transparent (flood fill), so a figure
-    with a light outline keeps its dark body. Edge pixels get partial alpha from their brightness."""
-    lum = a[..., :3].max(axis=2)
-    dark_mask = lum < dark
-    reach = np.zeros_like(dark_mask)
-    reach[0, :], reach[-1, :], reach[:, 0], reach[:, -1] = (dark_mask[0, :], dark_mask[-1, :],
-                                                             dark_mask[:, 0], dark_mask[:, -1])
-    while True:  # grow through dark pixels until nothing changes
-        grown = reach.copy()
-        grown[1:, :] |= reach[:-1, :]
-        grown[:-1, :] |= reach[1:, :]
-        grown[:, 1:] |= reach[:, :-1]
-        grown[:, :-1] |= reach[:, 1:]
-        grown &= dark_mask
-        if (grown == reach).all():
-            break
-        reach = grown
-    out = a.copy()
-    out[..., 3] = np.where(reach, 0, 255)
-    # soften: background-adjacent pixels keep alpha by brightness (the outline's anti-aliasing)
-    near = np.zeros_like(reach)
-    near[1:, :] |= reach[:-1, :]
-    near[:-1, :] |= reach[1:, :]
-    near[:, 1:] |= reach[:, :-1]
-    near[:, :-1] |= reach[:, 1:]
-    edge = near & ~reach
-    out[..., 3][edge] = np.clip(lum[edge].astype(int) * 255 // 200, 0, 255)
-    out[..., :3][edge] = 255
-    return trim(out)
-
-
-def trim(a: np.ndarray, pad: int = 8) -> np.ndarray:
-    ys, xs = np.nonzero(a[..., 3] > 8)
-    y0, y1 = max(0, ys.min() - pad), min(a.shape[0], ys.max() + pad + 1)
-    x0, x1 = max(0, xs.min() - pad), min(a.shape[1], xs.max() + pad + 1)
-    return a[y0:y1, x0:x1]
 
 
 def save(img: QImage, path: Path) -> None:
@@ -160,12 +106,14 @@ def main() -> None:
     QGuiApplication.instance() or QGuiApplication([])
     if not QSvgRenderer(str(LOGO)).isValid():
         sys.exit(f"cannot read {LOGO}")
-    figure = outside_transparent(load("figure-flat.webp"))
+    figure = QImage(str(ART / "figure.png"))
+    if figure.isNull():
+        sys.exit(f"cannot read {ART / 'figure.png'}")
 
     print("PC")
     save(tile(256), PC_ASSETS / "pixe11-icon.png")
     save(tile(112, 0.8), PC_ASSETS / "pixe11-mark.png")  # shown at 28 px
-    fig = to_qimage(figure).scaledToHeight(480, Qt.TransformationMode.SmoothTransformation)
+    fig = figure.scaledToHeight(480, Qt.TransformationMode.SmoothTransformation)
     save(fig, PC_ASSETS / "mascot-figure.png")
     write_ico([tile(s) for s in (16, 20, 24, 32, 40, 48, 64, 128, 256)], PC_ASSETS / "pixe11.ico")
 
