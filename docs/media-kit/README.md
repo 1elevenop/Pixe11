@@ -27,7 +27,8 @@ a dark one. Don't redraw, outline, stretch or tilt it, and don't use another col
 [`art/logo/master-black.svg`](../../art/logo/master-black.svg) and
 [`art/logo/master-white.svg`](../../art/logo/master-white.svg).
 
-The black-and-white bunny is the app's mascot, not its logo. It stands where there is no picture yet.
+The mascot is the same character with a body, in cobalt vinyl. It is not the logo. It stands where there is no
+picture yet. Sources: [`art/mascot/one-pixel`](../../art/mascot/one-pixel).
 
 ## App icons
 
@@ -35,7 +36,7 @@ The black-and-white bunny is the app's mascot, not its logo. It stands where the
 |---|---|
 | [`icons/pixe11-app-icon.png`](icons/pixe11-app-icon.png) | The PC app's window icon. |
 | [`icons/pixe11.ico`](icons/pixe11.ico) | Windows icon, 16 to 256 px. |
-| [`icons/pixe11-mascot-figure.png`](icons/pixe11-mascot-figure.png) | The mascot: the full-body bunny, transparent, for empty states. |
+| [`icons/pixe11-mascot-figure.png`](icons/pixe11-mascot-figure.png) | The mascot: full body, transparent, for empty states. |
 
 ## Colour
 
@@ -43,7 +44,7 @@ The black-and-white bunny is the app's mascot, not its logo. It stands where the
 
 Two themes, **Midnight** (deep charcoal, ivory ink) and **Light** (warm ivory paper, charcoal ink), with one
 accent, **cobalt `#2057D4`**. Cobalt is kept for what is live: streaming, the active connection, focus. The
-logo tile is the one exception. It is never decoration. Danger stays red whatever the accent.
+logo tile and the mascot are the two exceptions. It is never decoration. Danger stays red whatever the accent.
 
 | Token | Midnight | Light |
 |---|---|---|
@@ -81,9 +82,9 @@ Both are by Vercel under the SIL Open Font License 1.1 and ship with the apps.
 | [Phone, Midnight](../screenshots/phone-midnight.png) | The phone app before the stream, with a USB cable plugged in. |
 | [Phone, Light](../screenshots/phone-light.png) | The same in light mode. |
 
-The PC shots are rendered at 3200 x 1800 (2x) by `pc/tools/screenshots.py`, with the plush render
-`art/mascot/figure-plush.png` as the live picture. The phone shots come from a real phone over adb; the
-pairing code is masked.
+The PC shots are rendered at 3200 x 1800 (2x) by `pc/tools/screenshots.py`, with the mascot
+`art/mascot/one-pixel/portrait.png` as the live picture. The phone shots come from a real phone over adb,
+with the notification icons removed.
 
 ## Social preview
 

@@ -294,10 +294,7 @@ class PreviewWidget(QWidget):
             w = h * self._mascot.width() / self._mascot.height()
             top = (self.height() - h - 20 - block) / 2
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            p.setOpacity(0.8 if theme.current_mode() == "dark" else 0.9)
-            mascot = self._mascot if theme.current_mode() == "dark" else self._mascot_ink()
-            p.drawImage(QRectF((self.width() - w) / 2, top, w, h), mascot)
-            p.setOpacity(1.0)
+            p.drawImage(QRectF((self.width() - w) / 2, top, w, h), self._mascot)
             top += h + 20
         head = theme.eyebrow_font(self.font(), 12)
         p.setFont(head)
@@ -311,14 +308,6 @@ class PreviewWidget(QWidget):
         for k, line in enumerate(self.EMPTY_ASCII):
             text = fm.elidedText(line, Qt.TextElideMode.ElideRight, self.width() - 40)
             p.drawText(QRectF(0, top + 22 + 18 * k, self.width(), 18), Qt.AlignmentFlag.AlignCenter, text)
-
-    def _mascot_ink(self) -> QImage:
-        """The white-line mascot inverted to ink for the Light theme (cached)."""
-        if getattr(self, "_ink", None) is None:
-            ink = self._mascot.convertToFormat(QImage.Format.Format_ARGB32)
-            ink.invertPixels(QImage.InvertMode.InvertRgb)
-            self._ink = ink
-        return self._ink
 
     def _norm(self, pos: QPointF) -> tuple[float, float] | None:
         rect = self._image_rect()
