@@ -21,5 +21,5 @@ setup in four steps; downloads and requirements.
   `site/tools/shoot_app.py` takes the app pictures. Sources: `logo-dna/pixe11/Assets`.
 - `og:image` in `index.html` holds the full site address. Change it when the address changes.
 
-**Deploy.** From `site/`: `aws amplifygen3 deploy --prebuilt public --profile eleven` (preview). Production needs the
-owner's yes.
+**Deploy.** From `site/`: `aws amplifygen3 deploy --prebuilt public --profile eleven` (preview). Production is
+https://pixe11.amplify.app: add `--env production`, only with the owner's yes.

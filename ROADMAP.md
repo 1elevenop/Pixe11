@@ -122,7 +122,7 @@ Design and plan: `docs/superpowers/specs/2026-12-23-secure-pairing-design.md`, `
 - ✅ The One Pixel character in cobalt replaces the black bunny (2026-12-25, the user's choice): the PC app's empty
   preview, the phone app's "Press Start", the PC screenshots and the media kit. Same picture in Midnight and Light
 - ✅ New phone screenshots with the new mascot (Redmi Note 8 Pro, the signed release build), and the media kit rebuilt
-- ❌ Publish it in the next release
+- ✅ v0.6.1 published, 2026-12-25. The website is live at https://pixe11.amplify.app
 
 ## Done
 

@@ -4,6 +4,8 @@
 
 <sub>PHONE &rarr; PC CAMERA &nbsp;&middot;&nbsp; H.264 / HEVC up to 4K &nbsp;&middot;&nbsp; film looks &amp; LUTs &nbsp;&middot;&nbsp; works in Zoom, Meet, Teams, Discord, OBS and WhatsApp</sub>
 
+**[pixe11.amplify.app](https://pixe11.amplify.app)**: try the film looks and download both apps
+
 [![MIT licence](https://img.shields.io/badge/licence-MIT-2057d4?style=flat-square)](LICENSE)
 ![Android 9+](https://img.shields.io/badge/Android-9%2B-17191d?style=flat-square&logo=android)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-17191d?style=flat-square&logo=windows)
@@ -94,6 +96,7 @@ Logos, app icons, the colour and type sheets, screenshots and the social preview
 - `pc/` - Python/PySide6 Windows app (sources, decode, preview, LUT, looks, virtual camera, audio out).
 - `pc/native/pixe11-cam/` and `pc/native/pixe11-mfcam/` - the virtual camera drivers (built from softcam and VCamSample, both MIT).
 - `art/logo/` - the One Pixel logo (source of every icon). `art/mascot/one-pixel/` - the app's mascot.
+- `site/` - the website, [pixe11.amplify.app](https://pixe11.amplify.app) (plain HTML on AWS Amplify).
 - `docs/media-kit/` - press and brand assets. `docs/screenshots/` - the screenshots above.
 - `protocol.md` - the phone-to-PC wire protocol. `docs/superpowers/` - design specs and plans.
 
